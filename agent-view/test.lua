@@ -67,7 +67,7 @@ local function pane(program)
   return {
     session_id = "here",
     process = function()
-      return { foreground = { name = program } }
+      return { child = { pid = 1 }, foreground = { name = program, pid = 1 } }
     end,
   }
 end
@@ -383,6 +383,11 @@ assert(not restart(), "nor does an option")
 block.agents.builder.session = "talk-1"
 panes.builder = pane("ssh")
 assert(not restart(), "another computer's shell gets nothing")
+panes.builder = pane("bash")
+panes.builder.process = function()
+  return { child = { pid = 1 }, foreground = { name = "bash", pid = 2 } }
+end
+assert(not restart(), "a script that waits for an answer gets nothing")
 panes.builder = nil
 assert(not restart() and footer("closed"), "a closed pane can't be typed into")
 panes.builder = pane("claude")
