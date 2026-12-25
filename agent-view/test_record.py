@@ -71,8 +71,14 @@ for line in lines:
 assert happen("builder", "UserPromptSubmit", prompt="continue")[0]["from"] == "you"
 
 # Commands that don't type into a pane aren't recorded.
-assert runs("planner", "rex block list") == []
-assert runs("planner", 'rex send-key -b "$critic" enter') == []
+assert runs("planner", "rex block list")[0]["kind"] == "agent"
+assert runs("planner", 'rex send-key -b "$critic" enter')[0]["kind"] == "agent"
+
+# A command shows while it runs, by what it's for if the agent said so.
+assert runs("planner", "make")[0]["doing"] == "make"
+test = {"command": "npm test", "description": "Run the tests"}
+assert happen("planner", "PreToolUse", tool_input=test)[0]["doing"] == "Run the tests"
+assert happen("planner", "PostToolUse")[0]["doing"] is None
 
 # An agent needs a person until something else happens.
 asks = {"questions": [{"question": "Which cup?"}]}
@@ -96,8 +102,11 @@ path = Path(home, ".agent-view", "record.jsonl")
 path.parent.mkdir()
 old = json.dumps({"kind": "agent", "id": "critic", "at": 1}) + "\n"
 path.write_text(old * (record.RECENT // len(old) + 100))
+Path(home, "rex").write_text("#!/bin/sh\necho 'label: planner'\n")
+Path(home, "rex").chmod(0o755)
 event = {"hook_event_name": "PreToolUse", "tool_input": {"command": "rex send -b critic hello"}}
 subprocess.run([sys.executable, record.__file__], input=json.dumps(event), text=True, check=True,
-               env={**os.environ, "HOME": home, "REX_BLOCK": "planner"})
+               env={**os.environ, "HOME": home, "REX_BLOCK": "planner",
+                    "PATH": f"{home}:{os.environ['PATH']}"})
 assert path.read_text().startswith(old)
-assert json.loads(path.read_text().splitlines()[-1])["from"] == "planner"
+assert json.loads(path.read_text().splitlines()[-1])["name"] == "planner"

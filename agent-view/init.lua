@@ -45,8 +45,8 @@ local function sort_out(agent, now)
     group, why = "Needs you", agent.ask
   elseif agent.state == "idle" then
     group = "Done"
-  elseif age > QUIET then
-    group, why = "Quiet", "Nothing recorded lately. It may be stuck, or slow."
+  elseif age > QUIET and not agent.doing then
+    group, why = "Quiet", "It should be working, but it isn't running a command."
   else
     group = "Working"
   end
@@ -63,7 +63,8 @@ local function listed(block)
   for _, agent in pairs(block.agents) do
     local group, why = sort_out(agent, now)
     if group then
-      shown[#shown + 1] = { id = agent.id, name = agent.name, at = agent.at, group = group, why = why }
+      shown[#shown + 1] = { id = agent.id, name = agent.name, at = agent.at, group = group, why = why,
+        doing = agent.doing }
     end
   end
   local rank = {}
@@ -232,6 +233,11 @@ local function draw(block, screen)
       screen:print(2, y, paint(rex.text.pad(rex.text.truncate(text, width - 8), width - 2), line.color,
         background, line.bold))
       if line.time then
+        if line.agent.doing and not line.agent.why then
+          local left = math.max(24, rex.text.width(text) + 4)
+          local doing = rex.text.truncate((line.agent.doing:gsub("%c", " ")), width - left - 6)
+          screen:print(left, y, paint(doing, SOFT, background))
+        end
         screen:print(width - #line.time, y, paint(line.time, SOFT, background))
         screen:print(2, y, paint(MARKS[line.agent.group], COLORS[line.agent.group], background, true))
       end

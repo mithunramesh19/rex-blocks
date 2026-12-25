@@ -38,7 +38,7 @@ rex = {
       focused = target.block_id
     end,
   },
-  text = { pad = same, truncate = same },
+  text = { pad = same, truncate = same, width = string.len },
   time = {
     now = function()
       return now
@@ -67,15 +67,19 @@ local function record(text)
   file:close()
 end
 
-local function add(name, state, minutes, ask)
+local function add(name, state, minutes, ask, doing)
   panes[name] = pane("claude")
   record(
-    ('{"kind": "agent", "id": "%s", "name": "%s", "state": "%s", "at": %d, "ask": %s}\n'):format(
+    (
+      '{"kind": "agent", "id": "%s", "name": "%s", "state": "%s", "at": %d, "ask": %s, "doing": %s}'
+      .. "\n"
+    ):format(
       name,
       name,
       state,
       now - minutes * 60,
-      ask and '"' .. ask .. '"' or "nil"
+      ask and '"' .. ask .. '"' or "nil",
+      doing and '"' .. doing .. '"' or "nil"
     )
   )
 end
@@ -165,6 +169,13 @@ for _ = 1, 9 do
   agents.key(block, { key = "up" })
 end
 assert(visible("waiting"), "the list scrolls up")
+
+-- A slow command isn't quiet, and the list says what it is.
+add("runner", "working", 40, nil, "Run the tests")
+timers[1]()
+screen.height = 30
+assert(shown():find("Working: runner") and visible("Run the tests"), "a slow command shows")
+screen.height = 9
 
 -- When the chosen agent ends, the next one is chosen, not the first.
 agents.key(block, { key = "down" })

@@ -47,8 +47,8 @@ it too. An agent can ask who needs you with `rex block call -b agents agents`.
 |---|---|
 | Needs you | It asked a question with choices, or asked for permission. |
 | Failed | Claude Code reported an error, or stopped before it finished. |
-| Quiet | It should be working, but nothing was recorded for 15 minutes. |
-| Working | It's working on your message, or another agent's. |
+| Quiet | It should be working, but it isn't running a command, and nothing was recorded for 15 minutes. |
+| Working | It's working on your message, or another agent's. If it's running a command, the list says which. |
 | Done | It finished its last turn. |
 
 Agents that failed or finished more than a day ago are left out.

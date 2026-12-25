@@ -3,7 +3,8 @@
 
   send     an agent ran a command that types into another pane
   message  an agent got a prompt or gave a reply: id, from, to, text, reply_to, sent, at
-  agent    an agent changed state: id, name, state, ask, at. If it failed, ask is the error.
+  agent    an agent changed state: id, name, state, ask, doing, at. If it failed, ask is the error.
+           While it runs a command, doing says what the command is for.
 
 Agents are named by their full Rex block id. A person is "you".
 """
@@ -65,16 +66,15 @@ def rows(event, me, lines):
     """Return the lines to add for one event."""
     now = time.time()
     name = event["hook_event_name"]
-    if name == "PreToolUse":
-        command = event["tool_input"]["command"]
-        if not re.search(r"\brex\b.*\bsend\s", command):
-            return []
-        return [{"kind": "send", "at": now, "from": me, "command": command}]
-
-    ask = None
+    ask = doing = None
     added = []
     message = {"kind": "message", "id": uuid.uuid4().hex, "at": now}
-    if name == "UserPromptSubmit":
+    if name == "PreToolUse":
+        command = event["tool_input"]["command"]
+        doing = event["tool_input"].get("description") or command
+        if re.search(r"\brex\b.*\bsend\s", command):
+            added.append({"kind": "send", "at": now, "from": me, "command": command})
+    elif name == "UserPromptSubmit":
         send = find_send(lines, me, event["prompt"])
         sender, sent = (send["from"], send["at"]) if send else ("you", now)
         added.append({**message, "from": sender, "to": me, "text": event["prompt"],
@@ -99,7 +99,8 @@ def rows(event, me, lines):
     state = STATES.get(name) or ("planning" if planning else "working")
     if event.get("reason") == "clear":  # Typing /clear ends the session, but not the agent.
         state = "idle"
-    added.append({"kind": "agent", "at": now, "id": me, "state": state, "ask": ask})
+    added.append({"kind": "agent", "at": now, "id": me, "state": state, "ask": ask,
+                  "doing": doing})
     return added
 
 
