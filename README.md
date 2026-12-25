@@ -1,24 +1,24 @@
 # rex-blocks
 
-Two tools for [Rex](https://www.superlogical.com/rex) that a person and their agents can use together.
+This is a plan for two [Rex](https://www.superlogical.com/rex) tools that a person and their agents
+can use together. Neither is written yet.
+
+- **Agent map:** see which agents are communicating, and open their panes.
+- **Spark block:** see the progress of each stage of a local query, so you can find the slow ones and
+  compare runs. An agent can do the same.
+
 Rex is a terminal app whose panes are called blocks. In the Rex Server 1.1 preview, a block can also be
-a small custom tool, but it can only draw text-style screens. That's why the map is a web page.
-
-- **Agent map:** a local web page beside Rex that shows which agents are talking to each other and what
-  each one is doing. Clicking an agent opens its pane. A small Rex block shows which agents need you.
-- **Spark block:** the stages of a query on a local Spark server, shown while it runs. An agent can read
-  the same stages, change the query and run it again.
-
-Nothing here runs yet. This is the plan.
+a small custom tool, but it can only draw text-style screens. That's why the map will be a local web
+page beside Rex, with a small block that shows which agents need you.
 
 ## Plan
 
 Each step is at least one pull request. Later steps may change as we learn.
 
 1. This plan and the review rules.
-2. A tiny block that opens in Rex and answers one question from an agent. Its code is the introduction
-   to Lua and Rex. It brings the first tests and automatic checks, and a rule on `main` that requires
-   them to pass.
+2. A tiny block, as the introduction to Lua and Rex. It's done when the block opens in Rex, an agent
+   sends it `ping` and gets back `pong`, and a test covers that exchange. This step also adds the
+   automatic checks, and a rule on `main` that requires them to pass.
 
 **Agent map**
 

@@ -1,16 +1,14 @@
 # How we build this
 
-The goal is code that mit, who owns this repository, can explain line by line, starting without any Lua or Rex.
+The goal is code that mit, who owns this repository, can explain line by line, starting without any
+Lua or Rex. Instructions for agents are in [AGENTS.md](AGENTS.md).
 
 ## Each pull request
 
 1. Has one idea, small enough to read in one sitting.
-2. Says what changed, why, how to try it, what was tested and what wasn't.
-3. Walks through any new code in the order it runs, for someone who can program but is new to Lua and
-   Rex. A new language feature is explained the first time it appears.
-4. Comes with tests for any behavior it adds, and names one line to change to see a test fail.
-5. Is explained back by mit, in a comment in mit's own words, before mit merges it. If that's hard, we
-   simplify the code or the walkthrough first.
+2. Follows the pull request template, including a walkthrough of any new code in the order it runs.
+3. Is explained by mit in a pull request comment, in mit's own words, before it merges. If any step is
+   unclear, we simplify the code or the walkthrough first.
 
 ## Comments in the code
 
@@ -18,14 +16,15 @@ The goal is code that mit, who owns this repository, can explain line by line, s
 - Other comments give a reason the code can't show, such as a Rex limit or a choice we made.
 - Don't repeat the code in words. Teaching belongs in the walkthrough.
 
-## Automatic checks
+## Automatic checks (planned)
 
-From the first pull request with code, GitHub runs the tests and a style check on every pull request.
-A rule on `main` blocks merging while they fail. Automatic releases start when there's something to install.
+The first pull request with code will add tests and style checks that GitHub runs on every pull
+request, and a rule on `main` that blocks merging while they fail. Automatic releases start when
+there's something to install.
 
-## Slop review
+## Independent review
 
-A fresh Claude session or another person, not the one who wrote the change, reviews it and looks for:
+A person or a fresh agent session that didn't write the change reviews it for slop:
 
 - Code, settings or files that nothing uses.
 - Helpers and options added for a future that may not come.
@@ -34,7 +33,7 @@ A fresh Claude session or another person, not the one who wrote the change, revi
 - Claims that nobody tested.
 - Tests that would still pass if the code were broken.
 
-Each finding is fixed, or answered with a reason, and listed in the pull request description.
+The pull request description lists each finding, and the fix or the reason it stays.
 
 ## Safety
 

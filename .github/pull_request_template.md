@@ -1,17 +1,19 @@
-<!-- No code in this change? Write "No code" under the walkthrough and break-it headings. -->
+## Summary
 
-## What changed, and why
+<!-- What changed, and why. -->
 
-## Try it
+## Walkthrough
 
-## Code walkthrough
+<!-- Trace one input through the new code to its output. Docs only? Leave this section out. -->
 
-## Tested, and not tested
+## Verification
 
-## Break it on purpose
+<!--
+Steps to reproduce, what should happen, what did happen, and what you couldn't check.
+For code, also name one change that would break the behavior and the test that would catch it.
+Docs only? Say what you checked.
+-->
 
-<!-- One line to change, and the test that should then fail. -->
-
-## Slop review
+## Independent review
 
 <!-- Each finding, and the fix or the reason it stays. -->
