@@ -70,6 +70,14 @@ for line in lines:
     line["sent"] = line.get("sent", 0) - 100
 assert happen("builder", "UserPromptSubmit", prompt="continue")[0]["from"] == "you"
 
+# Commands are never saved, not even the part around a message. The message is found all the same.
+runs("planner", "export KEY=fake-secret; rex send -b critic 'Is it hot?' && curl -H fake-secret x.test")
+assert happen("critic", "UserPromptSubmit", prompt="Is it hot?")[0]["from"] == "planner"
+runs("planner", 'rex send -b critic "$(curl -H fake-secret x.test)"')
+assert "fake-secret" not in json.dumps(lines)
+assert record.fingerprint("fake-secret") not in json.dumps(lines), "it could be guessed from that"
+happen("planner", "PostToolUse")
+
 # Commands that don't type into a pane aren't messages.
 assert runs("planner", "rex block list")[0]["kind"] == "agent"
 assert runs("planner", 'rex send-key -b "$critic" enter')[0]["kind"] == "agent"
@@ -92,12 +100,29 @@ for line in lines:
     line["at"] -= 5
 assert happen("critic", "UserPromptSubmit", prompt="A long text")[0]["from"] == "tester"
 
+# A running command can have a password in it too, and it has to show as running all the same.
+assert runs("planner", "PASSWORD=fake-secret make")[0]["doing"] == "a command"
+assert runs("planner", "curl fake-secret")[0]["doing"] == "curl"
+happen("planner", "PostToolUse")
+
 # An agent needs a person until something else happens.
 asks = {"questions": [{"question": "Which cup?"}]}
 state = happen("critic", "PermissionRequest", tool_name="AskUserQuestion", tool_input=asks)[0]
 assert (state["state"], state["ask"]) == ("needs you", "Which cup?")
 state = happen("critic", "PermissionRequest", tool_name="Bash", tool_input={"command": "boil"})[0]
 assert state["ask"] == "Allow Bash? boil"
+
+# A command can have a password in it, so only its description or its program's name is saved.
+login = {"command": "PASSWORD=fake-secret curl -H 'Key: fake-secret' x.test", "description": "Log in"}
+state = happen("critic", "PermissionRequest", tool_name="Bash", tool_input=login)[0]
+assert state["ask"] == "Allow Bash? Log in"
+del login["description"]
+state = happen("critic", "PermissionRequest", tool_name="Bash", tool_input=login)[0]
+assert state["ask"] == "Allow Bash?"
+curl = {"command": "curl fake-secret"}
+state = happen("critic", "PermissionRequest", tool_name="Bash", tool_input=curl)[0]
+assert state["ask"] == "Allow Bash? curl"
+
 state = happen("critic", "PermissionRequest", tool_name="mcp__quiz", tool_input={"questions": ["?"]})[0]
 assert state["ask"] == "Allow mcp__quiz?"
 state = happen("critic", "PostToolUse", permission_mode="plan")[0]
