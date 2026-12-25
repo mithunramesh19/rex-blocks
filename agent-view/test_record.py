@@ -142,9 +142,21 @@ old = json.dumps({"kind": "agent", "id": "critic", "at": 1}) + "\n"
 path.write_text(old * (record.RECENT // len(old) + 100))
 Path(home, "rex").write_text("#!/bin/sh\necho 'label: planner'\n")
 Path(home, "rex").chmod(0o755)
-event = {"hook_event_name": "PreToolUse", "tool_input": {"command": "rex send -b critic hello"}}
-subprocess.run([sys.executable, record.__file__], input=json.dumps(event), text=True, check=True,
-               env={**os.environ, "HOME": home, "REX_BLOCK": "planner",
-                    "PATH": f"{home}:{os.environ['PATH']}"})
+
+
+def run():
+    event = {"hook_event_name": "PreToolUse", "tool_input": {"command": "rex send -b critic hello"}}
+    subprocess.run([sys.executable, record.__file__], input=json.dumps(event), text=True, check=True,
+                   env={**os.environ, "HOME": home, "REX_BLOCK": "planner",
+                        "PATH": f"{home}:{os.environ['PATH']}"})
+
+
+run()
 assert path.read_text().startswith(old)
 assert json.loads(path.read_text().splitlines()[-1])["name"] == "planner"
+
+# A line that was only half written, or isn't text, doesn't stop the recorder or spoil the next line.
+path.write_bytes(old.encode() + b"\xff\n" + old[:20].encode())
+run()
+assert path.read_bytes().startswith(old.encode() + b"\xff\n" + old[:20].encode() + b"\n")
+assert json.loads(path.read_text(errors="replace").splitlines()[-1])["name"] == "planner"
