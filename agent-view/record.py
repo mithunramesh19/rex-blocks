@@ -138,7 +138,7 @@ def rows(event, me, lines):
     asker, tool = event.get("agent_id"), event.get("tool_name")
     if name in ("PermissionRequest", "PostToolUse", "PostToolUseFailure"):
         still_open = [question for question in was_open if question[:2] != [asker, tool]]
-    elif name in ("Stop", "SubagentStop"):
+    elif name in ("Stop", "StopFailure", "SubagentStop"):
         still_open = [question for question in was_open if question[0] != asker]
     else:
         still_open = was_open if name == "PreToolUse" else []
