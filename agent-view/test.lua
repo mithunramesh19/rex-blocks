@@ -40,7 +40,13 @@ rex = {
       focused = target.block_id
     end,
   },
-  text = { pad = same, truncate = same, width = string.len },
+  text = { pad = same, truncate = same, width = string.len, wrap = function(text)
+    local lines = {}
+    for line in text:gmatch("[^\n]+") do
+      lines[#lines + 1] = line
+    end
+    return lines
+  end },
   time = {
     now = function()
       return now
@@ -163,7 +169,7 @@ agents.key(block, { key = "enter" })
 assert(focused == "new", "Enter opens the chosen agent's pane")
 for y, text in pairs(screen.rows) do
   if text:find("limited") then
-    agents.on.mouse(block, { kind = "press", y = y })
+    agents.on.mouse(block, { kind = "press", x = 5, y = y })
   end
 end
 assert(focused == "limited", "a click opens that agent's pane")
@@ -209,6 +215,29 @@ add("new", "ended", 0)
 timers[1]()
 agents.draw(block, screen)
 assert(block.shown and block.shown ~= "waiting", "the choice stays in place")
+
+-- A wide block shows the chosen agent in detail.
+add("waiting", "working", 1, nil, "Boil water")
+add("waiting", "needs you", 1, "Is it hot?")
+timers[1]()
+screen.width, screen.height = 120, 30
+block.selected = "waiting"
+assert(visible("Needs you, last heard 1m ago"), "it says how the agent is doing")
+assert(visible("1m  Is it hot%?") and visible("1m  Boil water"), "it shows what happened")
+
+-- Clicking the detail opens nothing.
+focused = nil
+for y = 1, screen.height do
+  agents.on.mouse(block, { kind = "press", x = 100, y = y })
+end
+assert(not focused, "a click on the right side isn't a click on the list")
+
+-- A long question doesn't hide what happened.
+add("waiting", "needs you", 1, ("more\\n"):rep(40))
+timers[1]()
+assert(visible("Boil water"), "what happened still shows")
+screen.width = 80
+assert(not visible("What happened"), "a narrow block shows the list alone")
 
 -- An agent can write anything, but not control the terminal.
 add("sly", "needs you", 60 * 26, "\27[2J")
