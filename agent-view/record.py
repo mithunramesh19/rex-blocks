@@ -142,16 +142,24 @@ def main():
     # Agents' conversations are private, so only this account can read the record.
     os.umask(0o077)
     RECORD.parent.mkdir(exist_ok=True)
-    with RECORD.open("a+") as record:
+    with RECORD.open("a+", errors="replace") as record:
         fcntl.flock(record, fcntl.LOCK_EX)  # Several agents write at once.
         start = max(0, os.path.getsize(RECORD) - RECENT)
         record.seek(start)
         if start:
             record.readline()  # The first line is probably cut in half.
-        added = rows(json.load(sys.stdin), me, [json.loads(line) for line in record])
+        lines, last = [], "\n"
+        for last in record:
+            try:
+                lines.append(json.loads(last))
+            except ValueError:
+                pass  # This line is damaged, such as when the disk was full. The others still count.
+        added = rows(json.load(sys.stdin), me, lines)
         for line in added:
             if line["kind"] == "agent":
                 line["name"] = pane_name(me)
+        if not last.endswith("\n"):
+            record.write("\n")  # The last line was only half written, so start a new one.
         record.write("".join(json.dumps(line) + "\n" for line in added))
 
 
