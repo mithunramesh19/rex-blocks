@@ -111,7 +111,7 @@ def rows(event, me, lines):
                           "reply_to": asked[-1]["id"], "sent": now})
     elif name == "PermissionRequest":
         given = event["tool_input"]
-        detail = given.get("file_path") or about(given)
+        detail = about(given) if event["tool_name"] == "Bash" else given.get("file_path") or ""
         ask = f"Allow {event['tool_name']}? {detail}".strip()
         if event["tool_name"] == "AskUserQuestion":
             ask = " ".join(question["question"] for question in given["questions"])
