@@ -12,6 +12,8 @@ local COLORS = {
   Working = "#62a8ff",
   Done = "#4cc38a",
 }
+-- Each group has its own mark, so that nobody has to tell them apart by color alone.
+local MARKS = { ["Needs you"] = "?", Failed = "✗", Quiet = "…", Working = "●", Done = "✓" }
 local INK, SOFT, PAPER, PICKED = "#e8edf4", "#93a1b5", "#10161f", "#1d2a3c"
 
 local function paint(text, color, background, bold)
@@ -82,12 +84,13 @@ end
 -- Read what the recorder has added since the last time.
 local function read(block)
   local file = io.open(rex.fs.home_dir() .. "/.agent-view/record.jsonl")
+  local size = file and file:seek("end") or 0
+  if not block.offset or size < block.offset then -- The first time, or the record was erased.
+    block.agents, block.checked = {}, nil
+    block.offset = math.max(0, size - RECENT)
+  end
   if not file then
     return
-  end
-  local size = file:seek("end")
-  if not block.offset or size < block.offset then
-    block.offset = math.max(0, size - RECENT)
   end
   file:seek("set", block.offset)
   -- The recorder may be halfway through its last line, so that one waits until it's complete.
@@ -98,7 +101,6 @@ local function read(block)
     if line:find('"kind": "agent"', 1, true) then
       local whole, agent = pcall(rex.json.decode, line) -- The first line may be cut in half.
       if whole then
-        agent.stopped = false
         block.agents[agent.id] = agent
       end
     end
@@ -124,14 +126,14 @@ end
 local function check_next(block)
   local id, agent = next(block.agents, block.checked)
   block.checked = id
-  if not agent or agent.state == "ended" then
-    return
+  if not agent or agent.state == "ended" or agent.stopped then
+    return -- A new line in the record clears `stopped`.
   end
   local process, closed = running(id)
   if process then
     -- Back at the shell prompt, Claude Code is no longer running there.
     local program = process.foreground and process.foreground.name or ""
-    agent.stopped = type(process.last_exit) == "table" or program:find("sh$") ~= nil
+    agent.stopped = process.last_exit ~= nil or program:find("sh$") ~= nil
   else
     agent.stopped = closed == true -- With no answer, wait for the next check.
   end
@@ -159,14 +161,15 @@ local function draw(block, screen)
   block.clicks = {}
   local agents = listed(block)
 
-  local counts, selected = {}, 1
+  -- If the selected agent is gone, the one that took its place is selected.
+  local counts, selected = {}, math.min(block.position or 1, math.max(1, #agents))
   for i, agent in ipairs(agents) do
     counts[agent.group] = (counts[agent.group] or 0) + 1
     if agent.id == block.selected then
       selected = i
     end
   end
-  block.selected = agents[selected] and agents[selected].id
+  block.selected, block.position = agents[selected] and agents[selected].id, selected
 
   local x = 2
   for _, group in ipairs(GROUPS) do
@@ -181,18 +184,19 @@ local function draw(block, screen)
     screen:print(2, 1, paint(hint, SOFT))
   end
 
-  -- One square for each agent. They're in the order the panes were opened, so none moves around.
-  local squares = {}
+  -- One mark for each agent, sorted by id, so that an agent keeps its place when its group changes.
+  local marks = {}
   for i, agent in ipairs(agents) do
-    squares[i] = agent
+    marks[i] = agent
   end
-  table.sort(squares, function(a, b)
+  table.sort(marks, function(a, b)
     return a.id < b.id
   end)
   local across = math.max(1, math.floor((width - 2) / 2))
-  for i, agent in ipairs(squares) do
+  for i, agent in ipairs(marks) do
     local left, y = 2 + (i - 1) % across * 2, 3 + math.floor((i - 1) / across)
-    screen:print(left, y, paint(agent.id == block.selected and "◆" or "■", COLORS[agent.group]))
+    local background = agent.id == block.selected and SOFT or PAPER
+    screen:print(left, y, paint(MARKS[agent.group], COLORS[agent.group], background, true))
   end
 
   -- Lay out every line first, then show the part that has the selected agent in it.
@@ -206,7 +210,7 @@ local function draw(block, screen)
     if picked then
       first = #lines
     end
-    lines[#lines + 1] = { text = "● " .. agent.name, color = INK, agent = agent, picked = picked,
+    lines[#lines + 1] = { text = "  " .. agent.name, color = INK, agent = agent, picked = picked,
       time = ago(rex.time.now() - agent.at) }
     if agent.why then
       lines[#lines + 1] = { text = "  " .. agent.why, color = COLORS[agent.group], agent = agent,
@@ -216,9 +220,9 @@ local function draw(block, screen)
       last = #lines
     end
   end
-  local top = 3 + math.ceil(#squares / across)
+  local top = 3 + math.ceil(#marks / across)
   local room = height - top - 1
-  block.scroll = math.max(math.min(block.scroll or 0, first - 1, #lines - 1), last - room, 0)
+  block.scroll = math.max(math.min(block.scroll or 0, first - 1, #lines - room), last - room, 0)
   for row = 1, room do
     local line = lines[row + block.scroll]
     if line and line.text then
@@ -229,7 +233,7 @@ local function draw(block, screen)
         background, line.bold))
       if line.time then
         screen:print(width - #line.time, y, paint(line.time, SOFT, background))
-        screen:print(2, y, paint("●", COLORS[line.agent.group], background))
+        screen:print(2, y, paint(MARKS[line.agent.group], COLORS[line.agent.group], background, true))
       end
       block.clicks[y] = line.agent and line.agent.id
     end

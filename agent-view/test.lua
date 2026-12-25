@@ -125,6 +125,15 @@ for _ = 1, 20 do
 end
 assert(shown():find("Failed: builder, Failed: limited, Failed: tester, Quiet: stuck$"), shown())
 
+-- It stays failed when something else runs in its pane, until the agent does something again.
+panes.builder = pane("vim")
+timers[0.2]()
+timers[0.2]()
+assert(shown():find("Failed: builder"), "vim isn't the agent")
+add("builder", "working", 1)
+timers[1]()
+assert(shown():find("Working: builder"), "the agent is back")
+
 -- Down and Enter open the second agent's pane, and a click opens the one under it.
 local screen = { width = 80, height = 30, rows = {} }
 function screen:print(_, y, text)
@@ -141,10 +150,37 @@ for y, text in pairs(screen.rows) do
 end
 assert(focused == "limited", "a click opens that agent's pane")
 
--- On a short screen, the list scrolls to the agent you chose.
+-- On a short screen, the list scrolls to the agent you chose, down and then up.
+local function visible(name)
+  screen.rows = {}
+  agents.draw(block, screen)
+  return table.concat(screen.rows, "\n", 4, screen.height - 1):find(name) ~= nil
+end
+screen.height = 9
 for _ = 1, 9 do
   agents.key(block, { key = "down" })
 end
-screen.height, screen.rows = 9, {}
+assert(visible("builder") and not visible("waiting"), "the list scrolls down")
+for _ = 1, 9 do
+  agents.key(block, { key = "up" })
+end
+assert(visible("waiting"), "the list scrolls up")
+
+-- When the chosen agent ends, the next one is chosen, not the first.
+agents.key(block, { key = "down" })
 agents.draw(block, screen)
-assert(table.concat(screen.rows, "\n", 4, 8):find("stuck"), "the list scrolls")
+add("new", "ended", 0)
+timers[1]()
+agents.draw(block, screen)
+assert(block.selected and block.selected ~= "waiting", "the choice stays in place")
+
+-- An agent can write anything, but not control the terminal.
+add("sly", "needs you", 60 * 26, "\27[2J")
+timers[1]()
+screen.height = 30
+assert(visible("%[2J") and not visible("\27"), "control characters are removed")
+
+-- Erasing the record empties the list.
+os.remove(home .. "/.agent-view/record.jsonl")
+timers[1]()
+assert(shown() == "", "nothing is left")

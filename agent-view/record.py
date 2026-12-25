@@ -1,5 +1,5 @@
 """Claude Code runs this on every event listed in hooks/hooks.json. It adds lines to
-~/.agent-view/record.jsonl, which the page will read. There are three kinds of line:
+~/.agent-view/record.jsonl, which the block in init.lua reads. There are three kinds of line:
 
   send     an agent ran a command that types into another pane
   message  an agent got a prompt or gave a reply: id, from, to, text, reply_to, sent, at
