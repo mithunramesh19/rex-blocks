@@ -144,6 +144,8 @@ def rows(event, me, my_name, lines):
         ask = event["error"]
     planning = event.get("permission_mode") == "plan"
     state = STATES.get(name) or ("planning" if planning else "working")
+    if event.get("reason") == "other":
+        return added  # You didn't end the session, so it isn't over for you.
     if event.get("reason") == "clear":  # Typing /clear ends the session, but not the agent.
         state = "idle"
     # The agent and its helpers can each have a question open, while the others go on with their work.
