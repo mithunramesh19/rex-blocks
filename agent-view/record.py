@@ -120,6 +120,8 @@ def rows(event, me, my_name, lines):
     ask = doing = None
     added = []
     message = {"kind": "message", "id": uuid.uuid4().hex, "at": now}
+    # Claude Code itself tells an agent when a helper has finished.
+    from_helper = event.get("prompt", "").startswith("<task-notification>")
     if name == "PreToolUse":
         command = event["tool_input"]["command"]
         doing = about(event["tool_input"]) or "a command"
@@ -127,7 +129,7 @@ def rows(event, me, my_name, lines):
         for i, send in enumerate(typed(command)):
             # Messages point to a send by its time, so each one needs its own.
             added.append({"kind": "send", "at": now + i / 1000, "from": me, **send, "unknown": unknown})
-    elif name == "UserPromptSubmit" and not event["prompt"].startswith("<task-notification>"):
+    elif name == "UserPromptSubmit" and not from_helper:
         send = find_send(lines, me, my_name, event["prompt"])
         sender, sent = (send["from"], send["at"]) if send else ("you", now)
         added.append({**message, "from": sender, "to": me, "text": event["prompt"],
@@ -162,7 +164,7 @@ def rows(event, me, my_name, lines):
     elif name in ("Stop", "StopFailure", "SubagentStop"):
         still_open = [question for question in was_open if question[0] != asker]
     else:
-        still_open = was_open if name == "PreToolUse" else []
+        still_open = was_open if name == "PreToolUse" or from_helper else []
     if name == "PermissionRequest":
         still_open.append([asker, tool, ask])
     elif still_open == was_open and (was_open or name == "SubagentStop"):
