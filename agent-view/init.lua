@@ -415,7 +415,7 @@ local function write(block, event)
 end
 
 rex.block_type({
-  name = "io.github.mithunramesh19.agents",
+  name = "io.github.mithunramesh19.agent-view.agents",
   title = "Agents",
   create = function(block)
     block.agents = {}
