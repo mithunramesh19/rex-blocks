@@ -14,15 +14,16 @@
   h1 { font-size: 20px; margin: 0; flex: 1 }
   #asks { display: flex; flex-wrap: wrap; gap: 8px }
   #asks button { padding: 10px 18px; border-radius: 22px; background: #ffb629; color: #14202e;
-                 font-weight: 600; max-width: 480px }
+                 font-weight: 600; max-width: 480px; overflow: hidden; white-space: nowrap;
+                 text-overflow: ellipsis }
   #problem { margin: 0; padding: 10px 24px; background: #ffe0dc }
   #problem:empty { display: none }
   main { flex: 1; min-height: 0; display: flex }
   #board { flex: 1; overflow: auto; margin: 16px; border-radius: 16px; background: #fff }
-  #heads { position: sticky; top: 0; z-index: 1; display: flex; min-width: max-content;
-           padding-left: 64px; background: #fff; border-bottom: 1px solid #dce2e8 }
+  #heads { position: sticky; top: 0; z-index: 1; display: flex; padding-left: 64px;
+           background: #fff; border-bottom: 1px solid #dce2e8 }
   #heads > * { flex: 1; min-width: 150px; padding: 12px 4px; background: none; text-align: center }
-  #heads b { display: block; font-size: 18px }
+  #heads b { display: block; font-size: 18px; overflow-wrap: anywhere }
   #heads .needs { background: #ffe9bd }
   #heads button:hover { text-decoration: underline }
   #rows button { display: block; position: relative; width: 100%; height: 58px; background: none }
@@ -73,17 +74,30 @@ function make(tag, props, ...children) {
   return element;
 }
 
+// Leave the page alone when nothing changed, so it keeps your selected text and scroll position.
+function fill(box, children) {
+  const html = children.map((child) => child.outerHTML).join("");
+  if (html !== box.drawn) box.replaceChildren(...children);
+  box.drawn = html;
+}
+
 function people() {
   return [{ id: "you", name: "You", color: "#14202e" },
-    ...data.agents.map((agent, i) => ({ ...agent, color: COLORS[i % COLORS.length] }))];
+    ...data.agents.map((agent) => ({ ...agent, color: COLORS[agent.number % COLORS.length] }))];
 }
 const find = (id) => people().find((person) => person.id === id);
 const clock = (at) =>
   new Date(at * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
 
 async function openPane(id) {
-  const answer = await fetch("/open/" + id, { method: "POST" });
-  $("problem").textContent = answer.ok ? "" : "Rex couldn't open the pane. " + await answer.text();
+  let problem = "";
+  try {
+    const answer = await fetch("/open/" + id, { method: "POST" });
+    if (!answer.ok) problem = await answer.text();
+  } catch {
+    problem = "Check that page.py is running, and that the rex command works in its terminal.";
+  }
+  $("problem").textContent = problem && "Couldn't open the pane. " + problem;
 }
 
 // The Timeline tab: a column for each agent, and a row for each message.
@@ -93,13 +107,14 @@ function row(message) {
   const from = middle(message.from), to = middle(message.to);
   const width = Math.abs(from - to) + "%";
   const sender = find(message.from);
+  const start = message.text.slice(0, 200);  // A whole reply in each row would be slow to draw.
   const lanes = make("span", { className: "lanes" },
     ...all.map((person) => {
       const lane = make("i", {});
       lane.style.left = middle(person.id) + "%";
       return lane;
     }));
-  const text = make("span", { className: "text", textContent: message.text });
+  const text = make("span", { className: "text", textContent: start });
   text.style.cssText = `left: ${(from + to) / 2}%; width: max(${width}, 150px); padding: 0 12px`;
   const arrow = make("span", { className: "arrow " + (to > from ? "right" : "left") });
   arrow.style.cssText = `left: ${Math.min(from, to)}%; width: ${width}; color: ${sender.color}`;
@@ -108,8 +123,8 @@ function row(message) {
     id: message.id,
     className: seen && !seen.has(message.id) ? "new" : "",
     ariaPressed: String(message.id === picked),
-    ariaLabel: `${sender.name} to ${find(message.to).name}: ${message.text}`,
-    onclick: () => { picked = message.id; draw(); },
+    ariaLabel: `${sender.name} to ${find(message.to).name}: ${start}`,
+    onclick: () => { picked = message.id; draw(); $("detail").scrollTop = 0; },
   }, make("time", { textContent: clock(message.at) }), lanes);
   return button;
 }
@@ -138,12 +153,12 @@ function detail() {
 function draw() {
   const board = $("board"), focused = document.activeElement.id;
   const atEnd = board.scrollHeight - board.scrollTop - board.clientHeight < 20;
-  $("asks").replaceChildren(...data.agents.filter((agent) => agent.state === "needs you")
+  fill($("asks"), data.agents.filter((agent) => agent.state === "needs you")
     .map((agent) => make("button", {
       id: "ask-" + agent.id, textContent: `${agent.name} needs you: ${agent.ask}`,
       onclick: () => openPane(agent.id),
     })));
-  $("heads").replaceChildren(...people().map((person) => {
+  fill($("heads"), people().map((person) => {
     const name = make("b", { textContent: person.name });
     name.style.color = person.color;
     if (person.id === "you") return make("div", {}, name);
@@ -152,11 +167,12 @@ function draw() {
       className: person.state === "needs you" ? "needs" : "", onclick: () => openPane(person.id),
     }, name, make("span", { className: "quiet", textContent: person.state }));
   }));
-  $("rows").replaceChildren(...data.messages.map(row));
-  $("rows").style.minWidth = 64 + 150 * people().length + "px";
-  $("detail").replaceChildren(...detail());
+  fill($("rows"), data.messages.map(row));
+  $("heads").style.minWidth = $("rows").style.minWidth = 64 + 150 * people().length + "px";
+  fill($("detail"), detail());
   seen = new Set(data.messages.map((message) => message.id));
-  if (focused) $(focused)?.focus();  // Drawing again replaces the button that had the focus.
+  // Drawing again replaces the button that had the focus.
+  if (focused) $(focused)?.focus({ preventScroll: true });
   if (atEnd) board.scrollTop = board.scrollHeight;
 }
 

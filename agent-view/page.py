@@ -15,15 +15,16 @@ DAY = 24 * 60 * 60
 
 def view(lines, now):
     """Return the agents that haven't ended, and the messages between them, from the last day."""
-    lines = [line for line in lines if line["at"] > now - DAY]
     latest = {line["id"]: line for line in lines if line["kind"] == "agent"}  # The last line wins.
-    agents = [agent for agent in latest.values() if agent["state"] != "ended"]
+    # The page picks a color by this number, so an agent keeps its color when another one ends.
+    agents = [{**agent, "number": number} for number, agent in enumerate(latest.values())
+              if agent["state"] != "ended" and agent["at"] > now - DAY]
     names = [agent["name"] for agent in agents]
     # Panes can share a name, so those also get the end of their id.
     agents = [{**agent, "name": f"{agent['name']} {agent['id'][-4:]}"}
               if names.count(agent["name"]) > 1 else agent for agent in agents]
     shown = {"you"} | {agent["id"] for agent in agents}
-    messages = [line for line in lines if line["kind"] == "message"
+    messages = [line for line in lines if line["kind"] == "message" and line["at"] > now - DAY
                 and line["from"] in shown and line["to"] in shown]
     return {"agents": agents, "messages": messages}
 
@@ -50,6 +51,7 @@ class Page(BaseHTTPRequestHandler):
         self.send_response(status)
         self.send_header("Content-Type", f"{kind}; charset=utf-8")
         self.send_header("Content-Length", str(len(body)))
+        self.send_header("X-Frame-Options", "DENY")  # Other websites can't put this page in theirs.
         self.end_headers()
         self.wfile.write(body)
 

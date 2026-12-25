@@ -1,9 +1,11 @@
 """Tests for page.py, with made-up conversations. Run: python3 agent-view/test_page.py"""
 
+import tempfile
 import threading
 import urllib.error
 import urllib.request
 from http.server import ThreadingHTTPServer
+from pathlib import Path
 
 import page
 
@@ -32,6 +34,14 @@ shown = page.view(lines, now)
 assert [(a["name"], a["state"]) for a in shown["agents"]] == [
     ("planner", "needs you"), ("critic 2222", "working"), ("critic 3333", "idle")]
 assert [m["to"] for m in shown["messages"]] == ["block:1111", "block:2222"]
+
+# Colors stay the same when another agent ends.
+assert [a["number"] for a in shown["agents"]] == [1, 2, 3]
+
+# A line that is still being written waits.
+page.RECORD = Path(tempfile.mkdtemp(), "record.jsonl")
+page.RECORD.write_text('{"kind": "send", "at": 1}\n{"kind": "mess')
+assert page.read() == {"agents": [], "messages": []}
 
 # Only the page itself can read the record or open a pane. Another website can't.
 opened = []

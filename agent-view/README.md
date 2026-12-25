@@ -28,9 +28,9 @@ The page shows the last day, and leaves out agents that have ended.
 ## Your data
 
 The record stays on your computer. It holds your prompts and your agents' replies in full, so don't
-share it. Other websites can't read the page, but other accounts on your computer can while it's
-running. To stop recording, run `claude plugin uninstall agent-view@rex-blocks`. To erase it, delete
-`~/.agent-view`.
+share it. Other websites can't read the page, but other accounts on your computer can use it
+while it's running. To stop recording, run `claude plugin uninstall agent-view@rex-blocks`. To erase
+it, delete `~/.agent-view`.
 
 ## What it can miss
 
