@@ -223,7 +223,9 @@ assert happen("critic", "Stop")[-1]["state"] == "idle"
 failed = happen("critic", "StopFailure", error="rate_limit")[0]
 assert (failed["state"], failed["ask"]) == ("failed", "rate_limit")
 assert happen("critic", "SessionEnd", reason="clear")[0]["state"] == "idle"
-assert happen("critic", "SessionEnd", reason="other")[0]["state"] == "ended"
+assert happen("critic", "SessionEnd", reason="prompt_input_exit")[0]["state"] == "ended"
+# You didn't close it when Rex restarts, for example. The block then notices that it stopped.
+assert happen("critic", "SessionEnd", reason="other") == []
 
 # A long record stays whole, even though the recorder reads only the end of it.
 home = tempfile.mkdtemp()
