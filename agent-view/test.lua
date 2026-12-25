@@ -107,7 +107,7 @@ local function shown()
   return table.concat(list, ", ")
 end
 
-record('"id": "cut", {"kind": "agent"}\n') -- Reading can start in the middle of a line.
+record('"id": "cut", {"kind": "agent"}\n5\n') -- A line can be cut in half, or make no sense.
 add("writer", "idle", 1)
 add("old", "idle", 60 * 25)
 add("closed", "ended", 1)

@@ -180,7 +180,8 @@ key = path.with_name("key")
 assert len(key.read_bytes()) == 32 and key.stat().st_mode & 0o077 == 0, "only you can read the key"
 
 # A line that was only half written, or isn't text, doesn't stop the recorder or spoil the next line.
-path.write_bytes(old.encode() + b"\xff\n" + old[:20].encode())
+damaged = old.encode() + b"\xff\n5\nnull\n{}\n" + old[:20].encode()
+path.write_bytes(damaged)
 run()
-assert path.read_bytes().startswith(old.encode() + b"\xff\n" + old[:20].encode() + b"\n")
+assert path.read_bytes().startswith(damaged + b"\n")
 assert json.loads(path.read_text(errors="replace").splitlines()[-1])["name"] == "planner"
