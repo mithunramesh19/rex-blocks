@@ -5,7 +5,7 @@ local home = os.tmpname()
 os.remove(home)
 assert(os.execute("mkdir -p " .. home .. "/.agent-view") == 0, "the test folder exists")
 local now = 1000000
-local panes = {}
+local panes, elsewhere, send_fails = {}, nil, false
 local focused, ran
 
 local function same(text)
@@ -23,7 +23,9 @@ rex = {
     assert(table.concat(command, " ", 1, 4) == "env -u REX_BLOCK rex", "it looks in every session")
     ran = { select(4, unpack(command)) }
     if ran[2]:find("^send") then
-      return { code = 0 }
+      return { code = send_fails and 3 or 0 }
+    elseif ran[3] == "call" and elsewhere then
+      return elsewhere
     end
     return { code = 3, stderr = "Error: block target not found" }
   end,
@@ -393,6 +395,30 @@ assert(not restart(), "a script that waits for an answer gets nothing")
 panes.builder = nil
 assert(not restart() and footer("closed"), "a closed pane can't be typed into")
 panes.builder = pane("claude")
+add("builder", "working", 0)
+timers[1]()
+
+-- An agent in another session is reached through the rex command. It counts as stopped only if its pane
+-- is gone or Claude Code isn't there, and not if Rex just doesn't answer.
+panes.builder = nil
+elsewhere = { code = 0, stdout = '{"foreground": {"name": "claude"}}' }
+write("builder", "tea")
+agents.key(block, { key = "enter" })
+assert(sent() == "tea", "another session's agent gets a message")
+send_fails = true
+write("builder", "tea")
+agents.key(block, { key = "enter" })
+assert(footer("Couldn't send it to builder"), "it says when a message didn't arrive")
+send_fails = false
+elsewhere = { code = 1, stderr = "timeout" }
+write("builder", "tea")
+agents.key(block, { key = "enter" })
+assert(not sent() and shown():find("Working: [^F]*builder"), "no answer isn't a stop")
+elsewhere = { code = 0, stdout = '{"foreground": {"name": "claude"}, "last_exit": {"code": 1}}' }
+write("builder", "tea")
+agents.key(block, { key = "enter" })
+assert(not sent() and shown():find("Failed: [^W]*builder"), "a pane whose program ended is stopped")
+elsewhere = nil
 add("builder", "working", 0)
 timers[1]()
 
