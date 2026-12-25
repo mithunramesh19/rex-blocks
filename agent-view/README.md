@@ -37,7 +37,7 @@ You need Rex Server 1.1.0-preview.2 or later, which `rex server status` shows.
 3. Open it. If Rex says `unknown block flavor`, it's still loading, so run this again.
 
    ```sh
-   rex block new --label agents io.github.mithunramesh19.agents
+   rex block new --label agents io.github.mithunramesh19.agent-view.agents
    ```
 
 An agent can ask who needs you with `rex block call -b agents agents`.
