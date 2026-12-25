@@ -290,7 +290,7 @@ local function draw(block, screen)
   local across = math.max(1, math.floor((width - 2) / 2))
   for i, agent in ipairs(marks) do
     local left, y = 2 + (i - 1) % across * 2, 3 + math.floor((i - 1) / across)
-    local background = agent.id == block.shown and SOFT or PAPER
+    local background = agent.id == block.shown and INK or PAPER
     screen:print(left, y, paint(MARKS[agent.group], COLORS[agent.group], background, true))
   end
 
