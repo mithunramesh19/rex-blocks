@@ -21,6 +21,17 @@ state = happen("critic", "PermissionRequest", tool_name="AskUserQuestion", tool_
 assert (state["state"], state["ask"]) == ("needs you", "Which cup?")
 state = happen("critic", "PermissionRequest", tool_name="Bash", tool_input={"command": "boil"})
 assert state["ask"] == "Allow Bash? boil"
+
+# A command can have a password in it, so only its description or its program's name is saved.
+login = {"command": "PASSWORD=fake-secret curl -H 'Key: fake-secret' x.test", "description": "Log in"}
+state = happen("critic", "PermissionRequest", tool_name="Bash", tool_input=login)
+assert state["ask"] == "Allow Bash? Log in"
+del login["description"]
+state = happen("critic", "PermissionRequest", tool_name="Bash", tool_input=login)
+assert state["ask"] == "Allow Bash?"
+state = happen("critic", "PermissionRequest", tool_name="Bash", tool_input={"command": "curl fake-secret"})
+assert state["ask"] == "Allow Bash? curl"
+
 state = happen("critic", "PermissionRequest", tool_name="mcp__quiz", tool_input={"questions": ["?"]})
 assert state["ask"] == "Allow mcp__quiz?"
 state = happen("critic", "PostToolUse", permission_mode="plan")
