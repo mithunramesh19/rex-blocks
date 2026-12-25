@@ -17,5 +17,6 @@ jobs:
           sudo unzip -q /tmp/selene.zip -d /usr/local/bin
           sudo chmod +x /usr/local/bin/selene
           sudo apt-get update -q && sudo apt-get install -q -y luajit
-      - run: selene ping
+      - run: selene ping agent-view
       - run: luajit ping/test.lua
+      - run: luajit agent-view/test.lua
