@@ -1,8 +1,7 @@
 -- A Rex block that answers "ping" with "pong" and counts the pings on screen.
 --
 -- It's the smallest useful block: one method for agents and one screen for
--- people, both using the same saved count. The bigger blocks in this repository
--- will have the same three parts: state, methods and draw.
+-- people, both using the same saved count.
 
 ---What Rex saves for one ping block.
 ---@class PingState
