@@ -166,6 +166,17 @@ local function running(id)
   return nil, asked and asked.stderr:find("not found") ~= nil
 end
 
+-- Say whether a program is Claude Code. It can be installed under a version number, or run by Node.
+local function is_claude(program)
+  for _, field in ipairs({ "name", "argv0", "invoked_path", "script" }) do
+    local path = program[field] or ""
+    if path:find("^claude$") or path:find("/claude$") or path:find("/claude%-code/") then
+      return true
+    end
+  end
+  return false
+end
+
 -- The recorder can't tell when an agent is killed, but Rex can. Return whether it's surely running.
 local function check(agent)
   if agent.stopped then
@@ -179,7 +190,7 @@ local function check(agent)
   else
     agent.stopped = closed == true -- With no answer, wait for the next check.
   end
-  return process ~= nil and process.foreground ~= nil and not agent.stopped
+  return process ~= nil and not agent.stopped and is_claude(process.foreground or {})
 end
 
 -- Check one agent at a time, because the block handles no keys while it waits for an answer.
