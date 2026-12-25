@@ -1,6 +1,6 @@
 ## Summary
 
-<!-- In plain words: what it adds, how it works, and how to see it work. -->
+<!-- In plain words: what it adds, how one input travels through the new code, and how to see it work. -->
 
 ## Verification
 
