@@ -6,6 +6,7 @@
   agent    an agent changed state: id, name, state, ask, doing, at. If it failed, ask is the error.
            While it runs a command, doing says what the command is for. Open lists its
            questions that you haven't answered: the helper that asked, if any, the tool, and the text.
+           Session is the id of its conversation.
 
 Agents are named by their full Rex block id. A person is "you".
 """
@@ -26,7 +27,7 @@ RECORD = Path.home() / ".agent-view" / "record.jsonl"
 RECENT = 2_000_000  # Bytes. This holds hours of messages, and keeps every event fast.
 TOO_OLD = 6 * 60 * 60  # A busy agent reads a message late, but after this long it never arrived.
 KEY = b""  # For the fingerprints. main() reads it from its own file.
-STATES = {"PermissionRequest": "needs you", "Interrupt": "idle", "Stop": "idle",
+STATES = {"SessionStart": "idle", "PermissionRequest": "needs you", "Interrupt": "idle", "Stop": "idle",
           "StopFailure": "failed", "SessionEnd": "ended"}
 
 
@@ -166,7 +167,7 @@ def rows(event, me, my_name, lines):
     if still_open:
         state, ask, doing = "needs you", still_open[-1][2], None
     added.append({"kind": "agent", "at": now, "id": me, "name": my_name, "state": state, "ask": ask,
-                  "doing": doing, "open": still_open})
+                  "doing": doing, "open": still_open, "session": event["session_id"]})
     return added
 
 

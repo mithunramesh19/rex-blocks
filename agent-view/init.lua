@@ -166,6 +166,13 @@ local function running(id)
   return nil, asked and asked.stderr:find("not found") ~= nil
 end
 
+local SHELLS = { sh = true, bash = true, zsh = true, fish = true, dash = true, ksh = true, nu = true }
+
+local function at_shell(process)
+  -- A login shell's name starts with "-".
+  return process.foreground ~= nil and SHELLS[process.foreground.name:gsub("^%-", "")] == true
+end
+
 -- The recorder can't tell when an agent is killed, but Rex can. Return whether it's surely running.
 local function check(agent)
   if agent.stopped then
@@ -174,8 +181,7 @@ local function check(agent)
   local process, closed = running(agent.id)
   if process then
     -- Back at the shell prompt, Claude Code is no longer running there.
-    local program = process.foreground and process.foreground.name or ""
-    agent.stopped = process.last_exit ~= nil or program:find("sh$") ~= nil
+    agent.stopped = process.last_exit ~= nil or at_shell(process)
   else
     agent.stopped = closed == true -- With no answer, wait for the next check.
   end
@@ -218,6 +224,26 @@ local function stop(block, id)
     local asked = rex.exec({ "rex", "send-key", "-b", id, "esc" })
     local worked = asked and asked.code == 0
     block.note = worked and "Asked " .. agent.name .. " to stop."
+      or "Couldn't reach " .. agent.name .. "."
+  end
+end
+
+-- Start a killed agent again in its pane, with the conversation it had.
+local function restart(block, id)
+  local agent = block.agents[id]
+  local process = running(id)
+  if not process or process.last_exit then
+    block.note = "Can't restart it. Its pane is closed."
+  elseif not at_shell(process) then
+    block.note = "Nothing to restart. Something is still running in its pane."
+  -- Any program can write to the record, so check that this is an id before a shell gets it.
+  elseif not (agent.session or ""):find("^%w[%w-]*$") then
+    block.note = "Can't restart it. The record doesn't say which conversation it had."
+  else
+    local command = "claude --resume " .. agent.session
+    local asked = rex.exec({ "rex", "send", "--submit", "-b", id, "--", command })
+    local worked = asked and asked.code == 0
+    block.note = worked and "Restarted " .. agent.name .. ". Send it a message to carry on."
       or "Couldn't reach " .. agent.name .. "."
   end
 end
@@ -390,7 +416,7 @@ local function draw(block, screen)
   elseif block.confirm then
     screen:print(2, height, paint(block.confirm.question, INK))
   else
-    local keys = "↑↓ choose   ⏎ open its pane   m message   s stop"
+    local keys = "↑↓ choose   ⏎ open its pane   m message   s stop   r restart"
     screen:print(2, height, paint(block.note or keys, SOFT))
   end
 end
@@ -423,7 +449,8 @@ end
 
 local function ask_first(block, question, run)
   block.selected = block.shown
-  block.confirm = { question = question:format(name_of(block, block.shown)), id = block.shown, run = run }
+  question = question:format(name_of(block, block.shown))
+  block.confirm = { question = question, id = block.shown, run = run }
 end
 
 rex.block_type({
@@ -454,6 +481,8 @@ rex.block_type({
       block.selected, block.typing = block.shown, { to = block.shown, text = "" }
     elseif event.key == "s" and block.shown then
       ask_first(block, "Stop %s? Press y to stop it.", stop)
+    elseif event.key == "r" and block.shown then
+      ask_first(block, "Restart %s? Press y to restart it.", restart)
     elseif event.key == "up" then
       move(block, -1)
     elseif event.key == "down" then

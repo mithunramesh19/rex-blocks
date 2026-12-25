@@ -50,6 +50,9 @@ already typed something in its pane, your message is added to that.
 Press s and then y to stop the chosen agent. It keeps its conversation, so you can send it a message to
 carry on.
 
+Press r to start a killed agent again in its pane, with the conversation it had. It starts as
+`claude --resume`, without any other options you gave it before.
+
 Choose an agent with the up and down arrows, and press Enter to open its pane. Clicking an agent opens
 it too. An agent can ask who needs you with `rex block call -b agents agents`.
 
@@ -68,7 +71,8 @@ Agents that failed or finished more than a day ago are left out.
 The record stays on your computer, in a file that only your account can read. To stop recording, run
 `claude plugin uninstall agent-view@rex-blocks`. To erase it, delete `~/.agent-view`.
 
-For each agent, it saves the name of its Rex pane, what it's doing, and the time. It also saves these
+For each agent, it saves the name of its Rex pane, what it's doing, the time, and the id of its
+conversation, so that you can restart it. It also saves these
 texts, which can hold something private, so don't share the file:
 
 - Every prompt that you or another agent sends an agent, and every reply it gives, in full.
@@ -80,8 +84,8 @@ texts, which can hold something private, so don't share the file:
 It doesn't save commands, their output or the contents of files. It can't recognize a password: one in a
 prompt, a reply, a question or a description is saved.
 
-To find out who sent a message, it also saves a fingerprint of each word or quoted text after `rex send`.
-Nobody can guess the text from it without the file `~/.agent-view/key`, so never share that one.
+To find out who sent a message, it also saves a fingerprint of each word or quoted text after `rex
+send`. Nobody can guess the text from it without the file `~/.agent-view/key`, so never share that one.
 
 ## What it can miss
 
@@ -95,6 +99,6 @@ soon as the other command ends.
 If an agent runs several commands at once, the list forgets them all when the first one ends.
 
 It knows who sent a message by finding the message's text in the command that sent it, in the last 6
-hours. If the text came from a file or a variable, it goes by timing, which can be wrong when you type at
-the same moment. If the pane's name was in a variable, the same words typed by you in any pane can be
+hours. If the text came from a file or a variable, it goes by timing, which can be wrong when you type
+at the same moment. If the pane's name was in a variable, the same words typed by you in any pane can be
 taken for the agent's.
