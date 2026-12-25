@@ -57,6 +57,9 @@ assert state["ask"] == "Allow Bash?"
 curl = {"command": "curl fake-secret"}
 state = happen("critic", "PermissionRequest", tool_name="Bash", tool_input=curl)[0]
 assert state["ask"] == "Allow Bash? curl"
+folder = {"command": "/fake-secret/run"}
+state = happen("critic", "PermissionRequest", tool_name="Bash", tool_input=folder)[0]
+assert state["ask"] == "Allow Bash? run"
 
 state = happen("critic", "PermissionRequest", tool_name="mcp__quiz", tool_input={"questions": ["?"]})[0]
 assert state["ask"] == "Allow mcp__quiz?"
