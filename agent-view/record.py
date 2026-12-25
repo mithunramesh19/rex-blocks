@@ -32,7 +32,7 @@ def rows(event, me, lines):
     name = event["hook_event_name"]
     ask = doing = None
     if name == "PreToolUse":
-        doing = event["tool_input"].get("description") or event["tool_input"]["command"]
+        doing = about(event["tool_input"]) or "a command"
     elif name == "PermissionRequest":
         given = event["tool_input"]
         detail = given.get("file_path") or about(given)
