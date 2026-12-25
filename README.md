@@ -1,9 +1,8 @@
 # rex-blocks
 
 Two [Rex](https://www.superlogical.com/rex) tools that a person and their agents can use together. The
-[recorder](agent-view/README.md) for the agent block runs today. The block itself and the Spark block
-aren't written yet. There is also a [ping block](#try-the-ping-block), a practice block that answers an
-agent's `ping` with `pong`.
+[agent block](agent-view/README.md) lists your agents today. The Spark block isn't written yet. There is
+also a [ping block](#try-the-ping-block), a practice block that answers an agent's `ping` with `pong`.
 
 - **Agent block:** see which agents need you, what they're working on together, and open their panes.
 - **Spark block:** see the progress of each stage of a local query, so you can find the slow ones and
@@ -42,8 +41,8 @@ means the preview version of Rex. Its Lua blocks are experimental, so an update 
    rex block call -b ping ping
    ```
 
-To run the checks: `brew install selene luajit`, then `selene ping`,
-`luajit ping/test.lua` and `python3 agent-view/test_record.py`.
+To run the checks: `brew install selene luajit`, then `selene ping agent-view`,
+`luajit ping/test.lua`, `luajit agent-view/test.lua` and `python3 agent-view/test_record.py`.
 
 ## Plan
 
