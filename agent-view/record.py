@@ -26,6 +26,12 @@ STATES = {"PermissionRequest": "needs you", "Interrupt": "idle", "Stop": "idle",
           "StopFailure": "failed", "SessionEnd": "ended"}
 
 
+def about(tool_input):
+    """Say what a command is for, without the command itself, because it can have a password in it."""
+    program = re.match(r"[\w./-]+(?=\s|$)", tool_input.get("command", ""))
+    return tool_input.get("description") or (program.group() if program else "")
+
+
 def says(command, prompt):
     """Check whether a shell command has the prompt written in it."""
     unescaped = re.sub(r'\\([$`"\\])', r"\1", command)
@@ -72,7 +78,7 @@ def rows(event, me, lines):
     message = {"kind": "message", "id": uuid.uuid4().hex, "at": now}
     if name == "PreToolUse":
         command = event["tool_input"]["command"]
-        doing = event["tool_input"].get("description") or command
+        doing = about(event["tool_input"]) or "a command"
         if re.search(r"\brex\b.*\bsend\s", command):
             added.append({"kind": "send", "at": now, "from": me, "command": command})
     elif name == "UserPromptSubmit":
@@ -90,7 +96,7 @@ def rows(event, me, lines):
                           "reply_to": asked[-1]["id"], "sent": now})
     elif name == "PermissionRequest":
         given = event["tool_input"]
-        detail = given.get("command") or given.get("file_path") or ""
+        detail = given.get("file_path") or about(given)
         ask = f"Allow {event['tool_name']}? {detail}".strip()
         if event["tool_name"] == "AskUserQuestion":
             ask = " ".join(question["question"] for question in given["questions"])

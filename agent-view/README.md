@@ -55,9 +55,22 @@ Agents that failed or finished more than a day ago are left out.
 
 ## Your data
 
-The record stays on your computer. It holds your prompts, your agents' replies and questions, and the
-commands they run, so don't share it. To stop recording, run `claude plugin uninstall
-agent-view@rex-blocks`. To erase it, delete `~/.agent-view`.
+The record stays on your computer, in a file that only your account can read. To stop recording, run
+`claude plugin uninstall agent-view@rex-blocks`. To erase it, delete `~/.agent-view`.
+
+For each agent, it saves the name of its Rex pane, what it's doing, and the time. It also saves these
+texts, which can hold something private, so don't share the file:
+
+- Every prompt that you or another agent sends an agent, and every reply it gives, in full.
+- A question that an agent asks you, in full.
+- When it runs a command: Claude's description of it. If there is none, only the name of the program, such
+  as `curl`.
+- When it asks for permission: the tool, and the file's path or the same description.
+
+It doesn't save commands, their output or the contents of files. It can't recognize a password: one in a
+prompt, a reply, a question or a description is saved.
+
+To find out who sent a message, it also saves a fingerprint (a SHA-256 hash) of the text after `rex send`.
 
 ## What it can miss
 
