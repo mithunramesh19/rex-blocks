@@ -8,36 +8,61 @@ import tempfile
 from pathlib import Path
 
 import record
-from record import state_line
+from record import rows
+
+lines = []
 
 
 def happen(who, name, **fields):
-    return state_line({"hook_event_name": name, **fields}, who)
+    """Record one event and return the lines it added."""
+    added = rows({"hook_event_name": name, **fields}, who, lines)
+    lines.extend(added)
+    return added
 
+
+def runs(who, command):
+    return happen(who, "PreToolUse", tool_name="Bash", tool_input={"command": command})
+
+
+# A command shows while it runs, by what it's for if the agent said so.
+assert runs("planner", "make")[0]["doing"] == "make"
+test = {"command": "npm test", "description": "Run the tests"}
+assert happen("planner", "PreToolUse", tool_input=test)[0]["doing"] == "Run the tests"
+assert happen("planner", "PostToolUse")[0]["doing"] is None
+
+# An agent still needs you when it starts another command at the same time.
+happen("tester", "PermissionRequest", tool_name="Bash", tool_input={"command": "boil"})
+assert runs("tester", "ls") == []
+assert happen("tester", "PostToolUse")[0]["state"] == "working"
 
 # An agent needs a person until something else happens.
 asks = {"questions": [{"question": "Which cup?"}]}
-state = happen("critic", "PermissionRequest", tool_name="AskUserQuestion", tool_input=asks)
+state = happen("critic", "PermissionRequest", tool_name="AskUserQuestion", tool_input=asks)[0]
 assert (state["state"], state["ask"]) == ("needs you", "Which cup?")
-state = happen("critic", "PermissionRequest", tool_name="Bash", tool_input={"command": "boil"})
+state = happen("critic", "PermissionRequest", tool_name="Bash", tool_input={"command": "boil"})[0]
 assert state["ask"] == "Allow Bash? boil"
-state = happen("critic", "PermissionRequest", tool_name="mcp__quiz", tool_input={"questions": ["?"]})
+state = happen("critic", "PermissionRequest", tool_name="mcp__quiz", tool_input={"questions": ["?"]})[0]
 assert state["ask"] == "Allow mcp__quiz?"
-state = happen("critic", "PostToolUse", permission_mode="plan")
+state = happen("critic", "PostToolUse", permission_mode="plan")[0]
 assert (state["state"], state["ask"]) == ("planning", None)
-assert happen("critic", "Interrupt")["state"] == "idle"
-assert happen("critic", "Stop")["state"] == "idle"
-failed = happen("critic", "StopFailure", error="rate_limit")
+assert happen("critic", "Interrupt")[0]["state"] == "idle"
+assert happen("critic", "Stop")[-1]["state"] == "idle"
+failed = happen("critic", "StopFailure", error="rate_limit")[0]
 assert (failed["state"], failed["ask"]) == ("failed", "rate_limit")
-assert happen("critic", "SessionEnd", reason="clear")["state"] == "idle"
-assert happen("critic", "SessionEnd", reason="other")["state"] == "ended"
+assert happen("critic", "SessionEnd", reason="clear")[0]["state"] == "idle"
+assert happen("critic", "SessionEnd", reason="other")[0]["state"] == "ended"
 
-# It adds a line to the record, with the name of the agent's pane.
+# A long record stays whole, even though the recorder reads only the end of it.
 home = tempfile.mkdtemp()
+path = Path(home, ".agent-view", "record.jsonl")
+path.parent.mkdir()
+old = json.dumps({"kind": "agent", "id": "critic", "at": 1}) + "\n"
+path.write_text(old * (record.RECENT // len(old) + 100))
 Path(home, "rex").write_text("#!/bin/sh\necho 'label: planner'\n")
 Path(home, "rex").chmod(0o755)
-event = {"hook_event_name": "Stop"}
+event = {"hook_event_name": "PreToolUse", "tool_input": {"command": "make"}}
 subprocess.run([sys.executable, record.__file__], input=json.dumps(event), text=True, check=True,
                env={**os.environ, "HOME": home, "REX_BLOCK": "planner",
                     "PATH": f"{home}:{os.environ['PATH']}"})
-assert json.loads(Path(home, ".agent-view", "record.jsonl").read_text())["name"] == "planner"
+assert path.read_text().startswith(old)
+assert json.loads(path.read_text().splitlines()[-1])["name"] == "planner"

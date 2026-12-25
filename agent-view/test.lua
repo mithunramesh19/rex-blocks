@@ -40,7 +40,7 @@ rex = {
       focused = target.block_id
     end,
   },
-  text = { pad = same, truncate = same },
+  text = { pad = same, truncate = same, width = string.len },
   time = {
     now = function()
       return now
@@ -69,18 +69,19 @@ local function record(text)
   file:close()
 end
 
-local function add(name, state, minutes, ask)
+local function add(name, state, minutes, ask, doing)
   panes[name] = pane("claude")
   record(
     (
-      '{"kind": "agent", "id": "%s", "name": "%s", "state": "%s", "at": %d, "ask": %s}'
+      '{"kind": "agent", "id": "%s", "name": "%s", "state": "%s", "at": %d, "ask": %s, "doing": %s}'
       .. "\n"
     ):format(
       name,
       name,
       state,
       now - minutes * 60,
-      ask and '"' .. ask .. '"' or "nil"
+      ask and '"' .. ask .. '"' or "nil",
+      doing and '"' .. doing .. '"' or "nil"
     )
   )
 end
@@ -110,8 +111,8 @@ add("limited", "failed", 1, "rate_limit")
 add("stuck", "working", 20)
 add("builder", "working", 1)
 agents.create(block)
-local sorted = "Needs you: waiting, Needs you: new, Failed: limited, "
-  .. "Working: builder, Working: stuck, Done: writer"
+local sorted = "Needs you: waiting, Needs you: new, Failed: limited, Quiet: stuck, "
+  .. "Working: builder, Done: writer"
 assert(shown() == sorted, shown())
 
 -- A line that is still being written waits until it's complete.
@@ -129,7 +130,7 @@ panes.writer = nil
 for _ = 1, 20 do
   timers[0.2]()
 end
-assert(shown():find("Failed: builder, Failed: limited, Failed: tester, Working: stuck$"), shown())
+assert(shown():find("Failed: builder, Failed: limited, Failed: tester, Quiet: stuck$"), shown())
 
 -- It stays failed when something else runs in its pane, until the agent does something again.
 panes.builder = pane("vim")
@@ -187,6 +188,13 @@ for _ = 1, 9 do
   agents.key(block, { key = "up" })
 end
 assert(visible("waiting"), "the list scrolls up")
+
+-- A slow command isn't quiet, and the list says what it is.
+add("runner", "working", 40, nil, "Run the tests")
+timers[1]()
+screen.height = 30
+assert(shown():find("Working: runner") and visible("Run the tests"), "a slow command shows")
+screen.height = 7
 
 -- When the chosen agent ends, the next one is chosen, not the first.
 agents.key(block, { key = "down" })
