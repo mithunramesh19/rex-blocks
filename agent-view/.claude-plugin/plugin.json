@@ -1,0 +1,4 @@
+{
+  "name": "agent-view",
+  "description": "Records which Claude Code agents in Rex message each other, and when one needs you."
+}

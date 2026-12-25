@@ -20,13 +20,13 @@ Each step is at least one pull request. Later steps may change as we learn.
    sends it `ping` and gets back `pong`, and a test covers that exchange. This step also adds the
    automatic checks, and a rule on `main` that requires them to pass.
 
-**Agent map**
+**Agent map**, a local web page with four ways to see the same agents
 
-1. Record which Claude Code agent messaged which, and check it with two real agents.
-2. Show a live map of the agents on this computer. Clicking one opens its pane.
-3. List conversations, and trace one from start to finish.
-4. Add the small Rex block that shows who needs you.
-5. Add a second machine, then Codex and agents outside Rex.
+1. [Record](agent-view/README.md) who messaged whom, and when an agent needs you.
+2. Timeline tab: a column for each agent, with messages as arrows. Clicking an agent opens its pane.
+3. Network tab: agents as circles, joined by their messages.
+4. Conversations tab: the chat between each pair.
+5. Jobs tab: agents grouped by the job they share.
 
 **Spark block**
 
@@ -36,8 +36,8 @@ Each step is at least one pull request. Later steps may change as we learn.
 
 ## What we still have to prove
 
-- That we can record messages between real agents. We have only tried it with simulated Claude Code
-  events.
+- That the recorder works with real conversations. It has recorded real Claude Code sessions in Rex, but
+  with canned answers in place of the model.
 - That a block can read Spark's data. A running Spark application serves it as JSON, by default on port
   4040, or 4041 and up if that's taken. The first thing to try is running
   `curl http://localhost:4040/api/v1/applications` from the block.

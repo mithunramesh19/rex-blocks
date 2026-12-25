@@ -1,0 +1,121 @@
+"""Claude Code runs this on every event listed in hooks/hooks.json. It adds lines to
+~/.agent-view/record.jsonl, which the page will read. There are three kinds of line:
+
+  send     an agent ran a command that types into another pane
+  message  an agent got a prompt or gave a reply: id, from, to, text, reply_to, sent, at
+  agent    an agent changed state: id, name, state, ask, at
+
+Agents are named by their full Rex block id. A person is "you".
+"""
+
+import fcntl
+import json
+import os
+import re
+import shlex
+import subprocess
+import sys
+import time
+import uuid
+from pathlib import Path
+
+RECORD = Path.home() / ".agent-view" / "record.jsonl"
+STATES = {"PermissionRequest": "needs you", "Interrupt": "idle", "Stop": "idle",
+          "SessionEnd": "ended"}
+
+
+def says(command, prompt):
+    """Check whether a shell command has the prompt written in it."""
+    if len(prompt) > 20 and prompt in command:  # Shorter words could be part of anything.
+        return True
+    words = shlex.shlex(command, posix=True, punctuation_chars=True)
+    words.whitespace_split = True
+    try:
+        return prompt in [word.strip() for word in words]
+    except ValueError:
+        return False  # Not every shell command can be split this way.
+
+
+def find_send(lines, me, prompt):
+    """Return the send that typed this prompt, or None if a person did."""
+    used = [line["sent"] for line in lines if line["kind"] == "message" and line["to"] == me]
+    sends = [line for line in lines
+             if line["kind"] == "send" and line["from"] != me and line["at"] not in used]
+    for send in sends:
+        if says(send["command"], prompt.strip()):
+            return send
+    # shortcut: text from a variable or a file can't be compared. It counts if the command is still
+    # running or ended in the last 2 seconds, so your own words could be taken for the agent's then.
+    # If you take longer than that to approve the command, its message shows as yours. Passing an id
+    # with each message would fix both.
+    now = time.time()
+    for send in reversed(sends):
+        ended = next((line["at"] for line in lines if line["kind"] == "agent"
+                      and line["id"] == send["from"] and line["at"] > send["at"]), now)
+        if re.search(r"[$`|<]", send["command"]) and now - ended < 2:
+            return send
+    return None
+
+
+def rows(event, me, lines):
+    """Return the lines to add for one event."""
+    now = time.time()
+    name = event["hook_event_name"]
+    if name == "PreToolUse":
+        command = event["tool_input"]["command"]
+        if not re.search(r"\brex\b.*\bsend\b", command):
+            return []
+        return [{"kind": "send", "at": now, "from": me, "command": command}]
+
+    ask = None
+    added = []
+    message = {"kind": "message", "id": uuid.uuid4().hex, "at": now}
+    if name == "UserPromptSubmit":
+        send = find_send(lines, me, event["prompt"])
+        sender, sent = (send["from"], send["at"]) if send else ("you", now)
+        added.append({**message, "from": sender, "to": me, "text": event["prompt"],
+                      "reply_to": None, "sent": sent})
+    elif name == "Stop":
+        # shortcut: a reply goes to whoever wrote last. Two agents asking at once need more.
+        asked = [line for line in lines
+                 if line["kind"] == "message" and line["to"] == me and not line["reply_to"]]
+        text = event.get("last_assistant_message")
+        if asked and text:
+            added.append({**message, "from": me, "to": asked[-1]["from"], "text": text,
+                          "reply_to": asked[-1]["id"], "sent": now})
+    elif name == "PermissionRequest":
+        given = event["tool_input"]
+        detail = given.get("command") or given.get("file_path") or ""
+        ask = (" ".join(question["question"] for question in given.get("questions", []))
+               or f"Allow {event['tool_name']}? {detail}".strip())
+    planning = event.get("permission_mode") == "plan"
+    state = STATES.get(name) or ("planning" if planning else "working")
+    added.append({"kind": "agent", "at": now, "id": me, "state": state, "ask": ask})
+    return added
+
+
+def pane_name(me):
+    shown = subprocess.check_output(["rex", "block", "inspect", me], text=True)
+    return re.search(r"^label: (.*)$", shown, re.M).group(1)
+
+
+def main():
+    me = os.environ.get("REX_BLOCK")
+    if not me:
+        return  # This agent isn't running in Rex.
+    # Agents' conversations are private, so only this account can read the record.
+    os.umask(0o077)
+    RECORD.parent.mkdir(exist_ok=True)
+    with RECORD.open("a+") as record:
+        fcntl.flock(record, fcntl.LOCK_EX)  # Several agents write at once.
+        record.seek(0)
+        # shortcut: reads the whole record on each event. Start a new file when that gets slow.
+        added = rows(json.load(sys.stdin), me, [json.loads(line) for line in record])
+        for line in added:
+            if line["kind"] == "agent":
+                line["name"] = pane_name(me)
+        record.write("".join(json.dumps(line) + "\n" for line in added))
+
+
+if __name__ == "__main__":
+    main()
