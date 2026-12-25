@@ -22,19 +22,28 @@ blocks experimental and hasn't documented them yet, so an update could break the
 
    ```sh
    mkdir -p ~/.config/rex
-   ln -s "$PWD/ping" ~/.config/rex/ping
+   ln -sfn "$PWD/ping" ~/.config/rex/ping
    ```
 
-2. Add this line to `~/.config/rex/init.lua`, making the file if it isn't there:
+2. Add this line to `~/.config/rex/init.lua`, making the file if it isn't there. If the file ends with
+   `return`, put it above that.
 
    ```lua
    rex.plugin({ name = "ping", module = "ping" })
    ```
 
-3. In a Rex pane, load it and open the block. The second command prints the new block's ID.
+   `rex config check` should now list `ping` under `plugins`.
+
+3. In a Rex pane, load the block:
 
    ```sh
    rex config reload
+   ```
+
+   Then open it. This prints the new block's ID. Rex takes a moment to load a block, so if it says
+   `unknown block flavor`, wait a second and run it again.
+
+   ```sh
    rex block new --focus=false io.github.mithunramesh19.ping
    ```
 
@@ -47,7 +56,7 @@ blocks experimental and hasn't documented them yet, so an update could break the
    You get back `"reply": "pong"`, and the block's count goes up by one. Or ask Claude Code or Codex in
    another pane to call the block's `ping` method.
 
-To remove it, delete the line from `init.lua`, run `rm ~/.config/rex/ping`, and reload.
+To remove it, close the block, delete the line from `init.lua`, run `rm ~/.config/rex/ping`, and reload.
 
 ## Check a change
 
@@ -57,6 +66,9 @@ tools once with:
 ```sh
 brew install stylua selene lua-language-server luajit
 ```
+
+If your result differs from GitHub's, compare your versions with the ones in
+[checks.yml](.github/workflows/checks.yml).
 
 ## Plan
 

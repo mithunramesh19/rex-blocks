@@ -12,17 +12,23 @@ rex = {
 }
 dofile("ping/init.lua")
 
--- Draw a block and return the text it put on the screen.
+-- Draw a block and return the text it put in the top left corner. Rex would
+-- show nothing for text drawn off the screen, such as at row 0.
 local function drawn(block)
-  local text
+  local corner
   local screen = {
-    print = function(_, _, _, given)
-      text = given
+    print = function(_, x, y, text)
+      if x == 1 and y == 1 then
+        corner = text
+      end
     end,
   }
   definition.draw(block, screen)
-  return text
+  return corner
 end
+
+-- The README opens the block by this name.
+assert(definition.name == "io.github.mithunramesh19.ping", "the block keeps its name")
 
 local block = { state = {} }
 assert(drawn(block) == "Pings answered: 0", "a new block shows no pings")
@@ -31,7 +37,8 @@ local first = definition.methods.ping.run(block)
 assert(first.reply == "pong", "ping gets pong")
 assert(first.answered == 1, "the first ping is counted")
 
-definition.methods.ping.run(block)
+local second = definition.methods.ping.run(block)
+assert(second.answered == 2, "the second ping is counted")
 assert(drawn(block) == "Pings answered: 2", "the screen shows both pings")
 
 print("ping: all tests passed")
