@@ -121,7 +121,7 @@ def rows(event, me, my_name, lines):
         for i, send in enumerate(typed(command)):
             # Messages point to a send by its time, so each one needs its own.
             added.append({"kind": "send", "at": now + i / 1000, "from": me, **send, "unknown": unknown})
-    elif name == "UserPromptSubmit":
+    elif name == "UserPromptSubmit" and not event["prompt"].startswith("<task-notification>"):
         send = find_send(lines, me, my_name, event["prompt"])
         sender, sent = (send["from"], send["at"]) if send else ("you", now)
         added.append({**message, "from": sender, "to": me, "text": event["prompt"],
