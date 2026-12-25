@@ -20,16 +20,22 @@ STATES = {"PermissionRequest": "needs you", "Interrupt": "idle", "Stop": "idle",
           "StopFailure": "failed", "SessionEnd": "ended"}
 
 
+def about(tool_input):
+    """Say what a command is for, without the command itself, because it can have a password in it."""
+    program = re.match(r"[\w./-]+(?=\s|$)", tool_input.get("command", ""))
+    return tool_input.get("description") or (program.group() if program else "")
+
+
 def rows(event, me, lines):
     """Return the lines to add for one event."""
     now = time.time()
     name = event["hook_event_name"]
     ask = doing = None
     if name == "PreToolUse":
-        doing = event["tool_input"].get("description") or event["tool_input"]["command"]
+        doing = about(event["tool_input"]) or "a command"
     elif name == "PermissionRequest":
         given = event["tool_input"]
-        detail = given.get("command") or given.get("file_path") or ""
+        detail = given.get("file_path") or about(given)
         ask = f"Allow {event['tool_name']}? {detail}".strip()
         if event["tool_name"] == "AskUserQuestion":
             ask = " ".join(question["question"] for question in given["questions"])
