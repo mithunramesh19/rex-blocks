@@ -4,6 +4,8 @@
 local RECENT = 20e6 -- Bytes. Reading more than this at the start would be slow.
 local QUIET = 15 * 60
 local DAY = 24 * 60 * 60
+local WIDE = 96 -- Columns. A narrower block shows the list alone.
+local KEPT = 100 -- How many events to keep for each agent.
 local GROUPS = { "Needs you", "Failed", "Quiet", "Working", "Done" }
 local COLORS = {
   ["Needs you"] = "#ffb52b",
@@ -82,12 +84,39 @@ local function listed(block)
   return shown
 end
 
+-- Keep an event for an agent's "What happened". Other is who it wrote to or heard from.
+local function remember(block, id, event)
+  local events = block.events[id] or {}
+  block.events[id] = events
+  events[#events + 1] = event
+  if #events > KEPT then
+    table.remove(events, 1)
+  end
+end
+
+local function take(block, line)
+  if line.kind == "agent" then
+    block.agents[line.id] = line
+    local text = line.state == "failed" and "Error: " .. line.ask or line.ask or line.doing
+    if text then
+      remember(block, line.id, { at = line.at, text = text })
+    end
+  elseif line.kind == "message" then
+    -- A reply to another agent only shows in the pane of whoever wrote it.
+    local unsent = line.reply_to and line.to ~= "you"
+    remember(block, line.from, { at = line.at, text = line.text, to = line.to, unsent = unsent })
+    if not unsent then
+      remember(block, line.to, { at = line.at, text = line.text, from = line.from })
+    end
+  end
+end
+
 -- Read what the recorder has added since the last time.
 local function read(block)
   local file = io.open(rex.fs.home_dir() .. "/.agent-view/record.jsonl")
   local size = file and file:seek("end") or 0
   if not block.offset or size < block.offset then -- The first time, or the record was erased.
-    block.agents, block.checked = {}, nil
+    block.agents, block.events, block.checked = {}, {}, nil
     block.offset = math.max(0, size - RECENT)
   end
   if not file then
@@ -99,11 +128,9 @@ local function read(block)
   file:close()
   block.offset = block.offset + #text
   for line in text:gmatch("[^\n]+") do
-    if line:find('"kind": "agent"', 1, true) then
-      local agent = rex.json.decode(line) -- The first line may be cut in half, which gives nil.
-      if agent then
-        block.agents[agent.id] = agent
-      end
+    local decoded = rex.json.decode(line) -- The first line may be cut in half, which gives nil.
+    if decoded then
+      take(block, decoded)
     end
   end
 end
@@ -154,6 +181,66 @@ local function open(block, id)
   end
 end
 
+local function name_of(block, id)
+  return id == "you" and "you" or block.agents[id] and block.agents[id].name or "an agent that left"
+end
+
+-- Show the chosen agent on the right: what it needs, who it talks to and what happened.
+local function draw_detail(block, screen, agent, x, y, width)
+  local bottom = screen.height - 1
+  local function put(text, color, bold)
+    if y < bottom then
+      text = rex.text.truncate((text:gsub("%c", " ")), width)
+      screen:print(x, y, paint(text, color, PAPER, bold))
+    end
+    y = y + 1
+  end
+
+  put(agent.name, INK, true)
+  local heard = ago(rex.time.now() - agent.at)
+  put(agent.group .. ", last heard " .. (heard == "now" and "just now" or heard .. " ago"), SOFT)
+  for _, line in ipairs(rex.text.wrap(agent.why or agent.doing or "", width)) do
+    put(line, COLORS[agent.group])
+  end
+
+  local events = block.events[agent.id] or {}
+  local others, count = {}, {}
+  for _, event in ipairs(events) do
+    local other = event.to or event.from
+    if other and not event.unsent then
+      if not count[other] then
+        others[#others + 1] = other
+        count[other] = { sent = 0, got = 0 }
+      end
+      local way = event.to and "sent" or "got"
+      count[other][way] = count[other][way] + 1
+    end
+  end
+  if #others > 0 then
+    put("", SOFT)
+    put("Talks to", INK, true)
+    for _, other in ipairs(others) do
+      local sent, got = count[other].sent, count[other].got
+      put(("%s   %d sent, %d got"):format(name_of(block, other), sent, got), SOFT)
+    end
+  end
+
+  put("", SOFT)
+  put("What happened", INK, true)
+  for i = #events, 1, -1 do
+    local event = events[i]
+    local text = event.text
+    if event.unsent then
+      text = "said, but didn't send: " .. text
+    elseif event.to then
+      text = "to " .. name_of(block, event.to) .. ": " .. text
+    elseif event.from then
+      text = "from " .. name_of(block, event.from) .. ": " .. text
+    end
+    put(("%4s  %s"):format(ago(rex.time.now() - event.at), text), SOFT)
+  end
+end
+
 local function draw(block, screen)
   local width, height = screen.width, screen.height
   for y = 1, height do
@@ -162,7 +249,7 @@ local function draw(block, screen)
   block.clicks = {}
   local agents = listed(block)
 
-  -- If the selected agent is gone, the one that took its place is selected.
+  -- Until you choose an agent, the first one is selected. If yours is gone, the next one is.
   local counts, selected = {}, math.min(block.position or 1, math.max(1, #agents))
   for i, agent in ipairs(agents) do
     counts[agent.group] = (counts[agent.group] or 0) + 1
@@ -170,7 +257,7 @@ local function draw(block, screen)
       selected = i
     end
   end
-  block.selected, block.position = agents[selected] and agents[selected].id, selected
+  block.position, block.shown = selected, agents[selected] and agents[selected].id
 
   local x = 2
   for _, group in ipairs(GROUPS) do
@@ -196,7 +283,7 @@ local function draw(block, screen)
   local across = math.max(1, math.floor((width - 2) / 2))
   for i, agent in ipairs(marks) do
     local left, y = 2 + (i - 1) % across * 2, 3 + math.floor((i - 1) / across)
-    local background = agent.id == block.selected and SOFT or PAPER
+    local background = agent.id == block.shown and SOFT or PAPER
     screen:print(left, y, paint(MARKS[agent.group], COLORS[agent.group], background, true))
   end
 
@@ -222,6 +309,10 @@ local function draw(block, screen)
     end
   end
   local top = 3 + math.ceil(#marks / across)
+  if width >= WIDE and agents[selected] then
+    width = math.floor(width / 2)
+    draw_detail(block, screen, agents[selected], width + 3, top + 1, screen.width - width - 4)
+  end
   local room = height - top - 1
   block.scroll = math.max(math.min(block.scroll or 0, first - 1, #lines - room), last - room, 0)
   for row = 1, room do
@@ -250,8 +341,9 @@ end
 local function move(block, step)
   local agents = listed(block)
   for i, agent in ipairs(agents) do
-    if agent.id == block.selected then
+    if agent.id == block.shown then
       block.selected = agents[math.max(1, math.min(#agents, i + step))].id
+      block.shown = block.selected -- Another key may arrive before the block is drawn again.
       return
     end
   end
@@ -277,8 +369,8 @@ rex.block_type({
       move(block, -1)
     elseif event.key == "down" then
       move(block, 1)
-    elseif event.key == "enter" and block.selected then
-      open(block, block.selected)
+    elseif event.key == "enter" and block.shown then
+      open(block, block.shown)
     end
   end,
   on = {

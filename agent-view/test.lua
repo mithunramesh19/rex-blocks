@@ -39,7 +39,9 @@ rex = {
       focused = target.block_id
     end,
   },
-  text = { pad = same, truncate = same, width = string.len },
+  text = { pad = same, truncate = same, width = string.len, wrap = function(text)
+    return { text }
+  end },
   time = {
     now = function()
       return now
@@ -140,11 +142,22 @@ add("builder", "working", 1)
 timers[1]()
 assert(shown():find("Working: builder"), "the agent is back")
 
--- Down and Enter open the second agent's pane, and a click opens the one under it.
+-- Until you choose an agent, the first one is shown.
 local screen = { width = 80, height = 30, rows = {} }
 function screen:print(_, y, text)
   self.rows[y] = (self.rows[y] or "") .. text
 end
+agents.draw(block, screen)
+assert(block.shown == "waiting", "the first agent is shown")
+add("urgent", "needs you", 60 * 30, "Now?")
+timers[1]()
+agents.draw(block, screen)
+assert(block.shown == "urgent", "a new first agent is shown")
+add("urgent", "ended", 0)
+timers[1]()
+
+-- Down and Enter open the second agent's pane, and a click opens the one under it.
+screen.rows = {}
 agents.draw(block, screen)
 agents.key(block, { key = "down" })
 agents.key(block, { key = "enter" })
@@ -185,7 +198,32 @@ agents.draw(block, screen)
 add("new", "ended", 0)
 timers[1]()
 agents.draw(block, screen)
-assert(block.selected and block.selected ~= "waiting", "the choice stays in place")
+assert(block.shown and block.shown ~= "waiting", "the choice stays in place")
+
+-- A wide block shows the chosen agent in detail. A reply that was never sent says so.
+local function say(from, to, text, reply_to)
+  record(
+    ('{"kind": "message", "from": "%s", "to": "%s", "text": "%s", "reply_to": %s, "at": %d}\n'):format(
+      from,
+      to,
+      text,
+      reply_to and '"' .. reply_to .. '"' or "nil",
+      now
+    )
+  )
+end
+say("runner", "waiting", "Is it ready?")
+say("waiting", "runner", "Nearly.", "m1")
+say("waiting", "runner", "Yes, it is.")
+timers[1]()
+screen.width, screen.height = 120, 30
+block.selected = "waiting"
+assert(visible("runner   1 sent, 1 got"), "it counts messages both ways")
+assert(visible("from runner: Is it ready%?"), "it shows what the agent heard")
+assert(visible("to runner: Yes, it is%."), "it shows what the agent sent")
+assert(visible("said, but didn't send: Nearly%."), "it marks a reply that wasn't sent")
+screen.width = 80
+assert(not visible("What happened"), "a narrow block shows the list alone")
 
 -- An agent can write anything, but not control the terminal.
 add("sly", "needs you", 60 * 26, "\27[2J")
