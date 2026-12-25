@@ -47,6 +47,9 @@ Press m to write the chosen agent a message, and Enter to send it. It isn't sent
 longer running there, or if the agent waits for an answer, because your text could answer it. If you had
 already typed something in its pane, your message is added to that.
 
+Press s and then y to stop the chosen agent. It keeps its conversation, so you can send it a message to
+carry on.
+
 Choose an agent with the up and down arrows, and press Enter to open its pane. Clicking an agent opens
 it too. An agent can ask who needs you with `rex block call -b agents agents`.
 

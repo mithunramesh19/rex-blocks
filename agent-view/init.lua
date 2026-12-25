@@ -207,6 +207,21 @@ local function send(block, id, text)
   end
 end
 
+-- Press Escape in an agent's pane, which is how a person stops Claude Code. When it isn't working,
+-- Escape could refuse a question or change something else, so this checks first.
+local function stop(block, id)
+  read(block)
+  local agent = block.agents[id]
+  if not agent or agent.state ~= "working" and agent.state ~= "planning" or not check(agent) then
+    block.note = "Nothing to stop. It isn't working right now."
+  else
+    local asked = rex.exec({ "rex", "send-key", "-b", id, "esc" })
+    local worked = asked and asked.code == 0
+    block.note = worked and "Asked " .. agent.name .. " to stop."
+      or "Couldn't reach " .. agent.name .. "."
+  end
+end
+
 local function open(block, id)
   local pane = rex.block(id)
   if pane then
@@ -372,8 +387,11 @@ local function draw(block, screen)
     local rows = rex.text.wrap((typed:gsub("%c", " ")), math.max(10, screen.width - 26))
     screen:print(2, height, paint(rows[#rows], INK)) -- The end of a long message.
     screen:print(screen.width - 21, height, paint("⏎ send   esc cancel", SOFT))
+  elseif block.confirm then
+    screen:print(2, height, paint(block.confirm.question, INK))
   else
-    screen:print(2, height, paint(block.note or "↑↓ choose   ⏎ open its pane   m message", SOFT))
+    local keys = "↑↓ choose   ⏎ open its pane   m message   s stop"
+    screen:print(2, height, paint(block.note or keys, SOFT))
   end
 end
 
@@ -403,6 +421,11 @@ local function write(block, event)
   end
 end
 
+local function ask_first(block, question, run)
+  block.selected = block.shown
+  block.confirm = { question = question:format(name_of(block, block.shown)), id = block.shown, run = run }
+end
+
 rex.block_type({
   name = "io.github.mithunramesh19.agents",
   title = "Agents",
@@ -421,8 +444,16 @@ rex.block_type({
     block.note = nil
     if block.typing then
       write(block, event)
+    elseif block.confirm then
+      local confirm = block.confirm
+      block.confirm = nil
+      if event.key == "y" then
+        confirm.run(block, confirm.id)
+      end
     elseif event.key == "m" and block.shown then
       block.selected, block.typing = block.shown, { to = block.shown, text = "" }
+    elseif event.key == "s" and block.shown then
+      ask_first(block, "Stop %s? Press y to stop it.", stop)
     elseif event.key == "up" then
       move(block, -1)
     elseif event.key == "down" then
@@ -440,7 +471,7 @@ rex.block_type({
     mouse = function(block, event)
       local id = event.kind == "press" and event.x <= block.list_width and block.clicks[event.y]
       if id then
-        block.selected, block.shown, block.typing = id, id, nil
+        block.selected, block.shown, block.typing, block.confirm = id, id, nil, nil
         open(block, id)
       end
     end,
