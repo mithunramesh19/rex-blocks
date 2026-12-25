@@ -17,7 +17,7 @@ lines = []
 
 def happen(who, name, **fields):
     """Record one event and return the lines it added."""
-    added = rows({"hook_event_name": name, **fields}, who, lines)
+    added = rows({"hook_event_name": name, **fields}, who, who, lines)
     lines.extend(added)
     return added
 
@@ -76,6 +76,31 @@ for line in lines:
     line["sent"] = line.get("sent", 0) - 100
 assert happen("builder", "UserPromptSubmit", prompt="continue")[0]["from"] == "you"
 
+# Your words are yours, even when an agent sent the same ones to another pane, or long ago.
+runs("planner", "rex send -b critic 'go on'")
+assert happen("builder", "UserPromptSubmit", prompt="go on")[0]["from"] == "you"
+assert happen("critic", "UserPromptSubmit", prompt="go on")[0]["from"] == "planner"
+runs("planner", "rex send -b critic 'go on'")
+for line in lines:
+    line["at"] -= 24 * 60 * 60
+assert happen("critic", "UserPromptSubmit", prompt="go on")[0]["from"] == "you"
+
+# A command can name a pane in several ways. Without a name, the text goes to the agent's own pane.
+pane = "block:01a2abc3-0096-754f-90a9-2d35a2699966"
+for option, sender in (("-b cup", "planner"), ("-bcup", "planner"), ("--block=cup", "planner"),
+                       (f"-b {pane}", "planner"), ("-b 699966", "planner"), ("-b 9", "you"),
+                       ("--block=pot", "you"), ("-bpot", "you"), ("", "you")):
+    runs("planner", f"rex send {option} 'Warm?'")
+    prompt = {"hook_event_name": "UserPromptSubmit", "prompt": "Warm?"}
+    assert rows(prompt, pane, "cup", lines[-2:])[0]["from"] == sender, option
+runs("planner", "rex send --submit <<'EOF' -b cup\nWarm?\nEOF")
+assert rows(prompt, pane, "cup", lines[-2:])[0]["from"] == "planner"
+
+# One command can send two messages.
+runs("planner", "rex send -b critic 'Milk?'; rex send -b critic 'Sugar?'")
+assert happen("critic", "UserPromptSubmit", prompt="Milk?")[0]["from"] == "planner"
+assert happen("critic", "UserPromptSubmit", prompt="Sugar?")[0]["from"] == "planner"
+
 # Commands are never saved, not even the part around a message. The message is found all the same.
 record.KEY = b"made-up key"
 runs("planner", "export KEY=fake-secret; rex send -b critic 'Is it hot?' && curl -H fake-secret x.test")
@@ -84,7 +109,8 @@ for command in ("rex send -b critic \"$(curl fake-secret)\"",
                 "(rex send -b critic hi); login fake-secret",
                 "rex send -b critic hi # note\nlogin fake-secret",
                 "rex send -b critic $(cat fake-secret)",
-                "rex send -b critic hi | (login fake-secret)", "rex send -b critic < fake-secret"):
+                "rex send -b critic hi | (login fake-secret)", "rex send -b critic < fake-secret",
+                "rex send hi -- -b fake-secret", "rex send -b fake-secret hi"):
     runs("planner", command)
 assert "fake-secret" not in json.dumps(lines)
 assert record.fingerprint("fake-secret") not in json.dumps(lines), "it could be guessed from that"
