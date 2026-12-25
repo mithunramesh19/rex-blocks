@@ -210,6 +210,7 @@ def run():
                         "PATH": f"{home}:{os.environ['PATH']}"})
 
 
+path.with_name("key").touch(0o600)  # A full disk can leave it empty.
 run()
 assert path.read_text().startswith(old)
 assert json.loads(path.read_text().splitlines()[-1])["name"] == "planner"
