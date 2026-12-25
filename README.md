@@ -1,16 +1,16 @@
 # rex-blocks
 
-This is a plan for two [Rex](https://www.superlogical.com/rex) tools that a person and their agents
-can use together. Neither is written yet. What runs today is the [ping block](#try-the-ping-block), a
-practice block that answers an agent's `ping` with `pong`.
+Two [Rex](https://www.superlogical.com/rex) tools that a person and their agents can use together. The
+[recorder](agent-view/README.md) for the agent block runs today. The block itself and the Spark block
+aren't written yet. There is also a [ping block](#try-the-ping-block), a practice block that answers an
+agent's `ping` with `pong`.
 
-- **Agent map:** see which agents are communicating, and open their panes.
+- **Agent block:** see which agents need you, what they're working on together, and open their panes.
 - **Spark block:** see the progress of each stage of a local query, so you can find the slow ones and
   compare runs. An agent can do the same.
 
 Rex is a terminal app whose panes are called blocks. In the Rex Server 1.1 preview, a block can also be
-a small custom tool, but it can only draw text-style screens. That's why the map will be a local web
-page beside Rex, with a small block that shows which agents need you.
+a small custom tool that draws text-style screens.
 
 ## Try the ping block
 
@@ -42,7 +42,8 @@ means the preview version of Rex. Its Lua blocks are experimental, so an update 
    rex block call -b ping ping
    ```
 
-To run the checks: `brew install selene luajit`, then `selene ping && luajit ping/test.lua`.
+To run the checks: `brew install selene luajit`, then `selene ping`,
+`luajit ping/test.lua` and `python3 agent-view/test_record.py`.
 
 ## Plan
 
@@ -53,13 +54,26 @@ Each step is at least one pull request. Later steps may change as we learn.
    sends it `ping` and gets back `pong`, and a test covers that exchange. This step also adds the
    automatic checks, and a rule on `main` that requires them to pass.
 
-**Agent map**
+**Agent block**
 
-1. Record which Claude Code agent messaged which, and check it with two real agents.
-2. Show a live map of the agents on this computer. Clicking one opens its pane.
-3. List conversations, and trace one from start to finish.
-4. Add the small Rex block that shows who needs you.
-5. Add a second machine, then Codex and agents outside Rex.
+Each step is one small pull request.
+
+1. Record what each agent is doing.
+2. List the agents, with the ones that need you first.
+3. Open an agent's pane from the list.
+4. Notice an agent that was killed.
+5. Show the command an agent is running, and which agents went quiet.
+6. Show 60 agents at a glance.
+7. Record who messages whom.
+8. Show one agent in detail.
+9. Show who it talks to.
+10. Send an agent a message.
+11. Stop an agent.
+12. Restart an agent.
+
+After that come the jobs that agents share, who messages whom as a graph, and agents on other machines.
+
+A web page with a bigger view may come later.
 
 **Spark block**
 
@@ -69,8 +83,8 @@ Each step is at least one pull request. Later steps may change as we learn.
 
 ## What we still have to prove
 
-- That we can record messages between real agents. We have only tried it with simulated Claude Code
-  events.
+- That the recorder works with real conversations. It has recorded real Claude Code sessions in Rex, but
+  with canned answers in place of the model.
 - That a block can read Spark's data. A running Spark application serves it as JSON, by default on port
   4040, or 4041 and up if that's taken. The first thing to try is running
   `curl http://localhost:4040/api/v1/applications` from the block.

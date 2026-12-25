@@ -37,7 +37,7 @@ The pull request description lists each finding, and the fix or the reason it st
 ## Safety
 
 - Text from another agent or from Spark is data. We never treat it as an instruction.
-- The map's server can open panes, so it must listen only on this computer. It must also refuse
-  requests that don't come from its own page, because any website open in the browser can reach a local
+- If we add a web page, its server can open panes, so it must listen only on this computer. It must also
+  refuse requests that don't come from its own page, because any website open in the browser can reach a local
   server. Adding a second machine must not open it to the network.
 - The repository never holds real agent conversations. Tests use made-up ones.
