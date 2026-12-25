@@ -1,15 +1,16 @@
 # How we build this
 
-We build first and understand later. Each change is the least code that fully works. Instructions for
-agents are in [AGENTS.md](AGENTS.md).
+The goal is code that mit, who owns this repository, can come to understand line by line, starting
+without any Lua or Rex. We build first and understand later, so every pull request explains itself, but
+nobody has to explain it back before it merges. Instructions for agents are in [AGENTS.md](AGENTS.md).
 
 ## Each pull request
 
 1. Has one idea, small enough to read in one sitting.
 2. Starts with a test that fails. The next commit adds the least code that makes it pass.
-3. Follows the pull request template.
-4. Is merged by mit, who owns this repository. mit can ask for an explanation of any code, before or
-   after merging.
+3. Follows the pull request template. The summary follows one input through the new code, in plain
+   words.
+4. Is merged by mit, who can ask for a longer explanation of any code, before or after merging.
 
 ## Comments in the code
 
