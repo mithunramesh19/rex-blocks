@@ -25,7 +25,7 @@ texts, which can hold something private, so don't share the file:
   there is no description, only the name of the program, such as `curl`.
 
 It doesn't save commands, their output or the contents of files. It can't recognize a password: one that
-Claude writes in a question or a description is saved.
+Claude writes in a question or a description is saved, and so is one that is a command's first word.
 
 ## What it can miss
 
