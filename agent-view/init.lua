@@ -48,7 +48,7 @@ local function sort_out(agent, now)
   elseif agent.state == "idle" then
     group = "Done"
   elseif age > QUIET and not agent.doing then
-    group, why = "Quiet", "It should be working, but it isn't running a command."
+    group, why = "Quiet", "Nothing recorded lately. It may be stuck, or slow."
   else
     group = "Working"
   end
@@ -326,7 +326,8 @@ local function draw(block, screen)
       if line.time then
         if line.agent.doing and not line.agent.why then
           local left = math.max(24, rex.text.width(text) + 4)
-          local doing = rex.text.truncate((line.agent.doing:gsub("%c", " ")), width - left - 6)
+          local room = math.max(0, width - left - 6)
+          local doing = rex.text.truncate((line.agent.doing:gsub("%c", " ")), room)
           screen:print(left, y, paint(doing, SOFT, background))
         end
         screen:print(width - #line.time, y, paint(line.time, SOFT, background))
