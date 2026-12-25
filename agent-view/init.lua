@@ -166,21 +166,44 @@ local function running(id)
   return nil, asked and asked.stderr:find("not found") ~= nil
 end
 
--- The recorder can't tell when an agent is killed, but Rex can. This checks one agent at a time,
--- because the block handles no keys while it waits for an answer.
-local function check_next(block)
-  local id, agent = next(block.agents, block.checked)
-  block.checked = id
-  if not agent or agent.state == "ended" or agent.stopped then
-    return -- A new line in the record clears `stopped`.
+-- The recorder can't tell when an agent is killed, but Rex can. Return whether it's surely running.
+local function check(agent)
+  if agent.stopped then
+    return false -- Another program in its pane isn't the agent. A new line in the record clears this.
   end
-  local process, closed = running(id)
+  local process, closed = running(agent.id)
   if process then
     -- Back at the shell prompt, Claude Code is no longer running there.
     local program = process.foreground and process.foreground.name or ""
     agent.stopped = process.last_exit ~= nil or program:find("sh$") ~= nil
   else
     agent.stopped = closed == true -- With no answer, wait for the next check.
+  end
+  return process ~= nil and process.foreground ~= nil and not agent.stopped
+end
+
+-- Check one agent at a time, because the block handles no keys while it waits for an answer.
+local function check_next(block)
+  local id, agent = next(block.agents, block.checked)
+  block.checked = id
+  if agent and agent.state ~= "ended" then
+    check(agent)
+  end
+end
+
+-- Type your message into an agent's pane. It could answer an open question, or run as a command if
+-- Claude Code is no longer there, so this checks both first.
+local function send(block, id, text)
+  read(block)
+  local agent = block.agents[id]
+  if not agent or agent.state == "ended" or not check(agent) then
+    block.note = "Not sent. Claude Code isn't running there."
+  elseif agent.state == "needs you" then
+    block.note = "Not sent. It's waiting for an answer, so press ⏎ and answer it in its pane."
+  else
+    local asked = rex.exec({ "rex", "send", "--submit", "-b", id, "--", text })
+    local worked = asked and asked.code == 0
+    block.note = (worked and "Sent to " or "Couldn't send it to ") .. agent.name .. "."
   end
 end
 
@@ -344,7 +367,14 @@ local function draw(block, screen)
       block.clicks[y] = line.agent and line.agent.id
     end
   end
-  screen:print(2, height, paint(block.note or "↑↓ choose   ⏎ open its pane", SOFT))
+  if block.typing then
+    local typed = "Message " .. name_of(block, block.typing.to) .. ": " .. block.typing.text .. "▏"
+    local rows = rex.text.wrap((typed:gsub("%c", " ")), math.max(10, screen.width - 26))
+    screen:print(2, height, paint(rows[#rows], INK)) -- The end of a long message.
+    screen:print(screen.width - 21, height, paint("⏎ send   esc cancel", SOFT))
+  else
+    screen:print(2, height, paint(block.note or "↑↓ choose   ⏎ open its pane   m message", SOFT))
+  end
 end
 
 local function move(block, step)
@@ -355,6 +385,21 @@ local function move(block, step)
       block.shown = block.selected -- Another key may arrive before the block is drawn again.
       return
     end
+  end
+end
+
+-- Handle a key while you write a message.
+local function write(block, event)
+  local typing = block.typing
+  if event.key == "esc" then
+    block.typing = nil
+  elseif event.key == "enter" and typing.text:find("%S") then
+    block.typing = nil
+    send(block, typing.to, typing.text)
+  elseif event.key == "backspace" then
+    typing.text = typing.text:gsub("[^\128-\191][\128-\191]*$", "") -- A letter can be several bytes.
+  elseif event.text then
+    typing.text = typing.text .. event.text
   end
 end
 
@@ -374,7 +419,11 @@ rex.block_type({
   draw = draw,
   key = function(block, event)
     block.note = nil
-    if event.key == "up" then
+    if block.typing then
+      write(block, event)
+    elseif event.key == "m" and block.shown then
+      block.selected, block.typing = block.shown, { to = block.shown, text = "" }
+    elseif event.key == "up" then
       move(block, -1)
     elseif event.key == "down" then
       move(block, 1)
@@ -383,10 +432,15 @@ rex.block_type({
     end
   end,
   on = {
+    paste = function(block, event)
+      if block.typing then
+        block.typing.text = block.typing.text .. event.text
+      end
+    end,
     mouse = function(block, event)
       local id = event.kind == "press" and event.x <= block.list_width and block.clicks[event.y]
       if id then
-        block.selected, block.shown = id, id
+        block.selected, block.shown, block.typing = id, id, nil
         open(block, id)
       end
     end,

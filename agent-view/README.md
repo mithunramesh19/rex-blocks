@@ -43,6 +43,10 @@ You need Rex Server 1.1.0-preview.2 or later, which `rex server status` shows.
 If the block is at least 96 columns wide, the right side shows the chosen agent: its question, who it
 talks to and what happened. "Said, but didn't send" marks a reply that stayed in the agent's own pane.
 
+Press m to write the chosen agent a message, and Enter to send it. It isn't sent if Claude Code is no
+longer running there, or if the agent waits for an answer, because your text could answer it. If you had
+already typed something in its pane, your message is added to that.
+
 Choose an agent with the up and down arrows, and press Enter to open its pane. Clicking an agent opens
 it too. An agent can ask who needs you with `rex block call -b agents agents`.
 
