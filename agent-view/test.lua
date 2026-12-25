@@ -173,13 +173,19 @@ panes.limited = nil
 agents.key(block, { key = "enter" })
 assert(ran[3] == "focus" and ran[4] == "limited", "it asks the rex command")
 
+-- The third row has one mark for each agent, sorted by id: builder, limited, new, stuck, tester and
+-- waiting.
+screen.rows = {}
+agents.draw(block, screen)
+assert(screen.rows[3]:find("●✗?…✗?", 1, true), "every agent keeps its place")
+
 -- On a short screen, the list scrolls to the agent you chose, down and then up.
 local function visible(name)
   screen.rows = {}
   agents.draw(block, screen)
-  return table.concat(screen.rows, "\n", 2, screen.height - 1):find(name) ~= nil
+  return table.concat(screen.rows, "\n", 4, screen.height - 1):find(name) ~= nil
 end
-screen.height = 7
+screen.height = 9
 for _ = 1, 9 do
   agents.key(block, { key = "down" })
 end
@@ -194,7 +200,7 @@ add("runner", "working", 40, nil, "Run the tests")
 timers[1]()
 screen.height = 30
 assert(shown():find("Working: runner") and visible("Run the tests"), "a slow command shows")
-screen.height = 7
+screen.height = 9
 
 -- When the chosen agent ends, the next one is chosen, not the first.
 agents.key(block, { key = "down" })
