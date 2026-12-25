@@ -23,7 +23,8 @@ Each step is at least one pull request. Later steps may change as we learn.
 **Agent map**, a local web page with four ways to see the same agents
 
 1. [Record](agent-view/README.md) who messaged whom, and when an agent needs you.
-2. Timeline tab: a column for each agent, with messages as arrows. Clicking an agent opens its pane.
+2. [Timeline](agent-view/README.md#see-it) tab: a column for each agent, with messages as arrows.
+   Clicking an agent opens its pane.
 3. Network tab: agents as circles, joined by their messages.
 4. Conversations tab: the chat between each pair.
 5. Jobs tab: agents grouped by the job they share.

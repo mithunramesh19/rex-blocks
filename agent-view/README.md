@@ -1,20 +1,35 @@
-# Agent view: the recorder
+# Agent view
 
-This Claude Code plugin records the messages between your agents in Rex, and when one needs you. It
-needs Python 3, and works in Rex 1.0.1 and the 1.1 preview.
+See the messages between your Claude Code agents in Rex, and when one needs you. There are two parts: a
+plugin that records them, and a web page on your computer that shows them. Both need Python 3, and work
+in Rex 1.0.1 and the 1.1 preview.
+
+## Record
 
 ```sh
 claude plugin install agent-view --marketplace mithunramesh19/rex-blocks
 ```
 
-Start Claude Code in two Rex panes, ask one to message the other, then look at the record:
+Start Claude Code in two new Rex panes, and ask one to message the other. The recorder writes to
+`~/.agent-view/record.jsonl`.
+
+## See it
 
 ```sh
-tail -f ~/.agent-view/record.jsonl
+git clone https://github.com/mithunramesh19/rex-blocks
+python3 rex-blocks/agent-view/page.py
 ```
 
+This opens the page at http://127.0.0.1:4123. Each agent has a column, and each message is an arrow.
+Click a message to read it, or an agent to go to its pane in Rex. An agent that needs you turns yellow.
+
+The page shows the last day, and leaves out agents that have ended.
+
+## Your data
+
 The record stays on your computer. It holds your prompts and your agents' replies in full, so don't
-share it. To stop recording, run `claude plugin uninstall agent-view@rex-blocks`. To erase it, delete
+share it. Other websites can't read the page, but other accounts on your computer can while it's
+running. To stop recording, run `claude plugin uninstall agent-view@rex-blocks`. To erase it, delete
 `~/.agent-view`.
 
 ## What it can miss

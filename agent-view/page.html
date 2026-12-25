@@ -1,0 +1,181 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>Agent view</title>
+<style>
+  * { box-sizing: border-box }
+  body { margin: 0; height: 100vh; display: flex; flex-direction: column; background: #e9edf1;
+         color: #14202e; font: 16px/22px system-ui, sans-serif }
+  button { font: inherit; color: inherit; border: 0; cursor: pointer }
+  button:focus-visible { outline: 3px solid #1d5fd1; outline-offset: -3px }
+  header { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; min-height: 62px;
+           padding: 10px 24px; background: #14202e; color: #fff }
+  h1 { font-size: 20px; margin: 0; flex: 1 }
+  #asks { display: flex; flex-wrap: wrap; gap: 8px }
+  #asks button { padding: 10px 18px; border-radius: 22px; background: #ffb629; color: #14202e;
+                 font-weight: 600; max-width: 480px }
+  #problem { margin: 0; padding: 10px 24px; background: #ffe0dc }
+  #problem:empty { display: none }
+  main { flex: 1; min-height: 0; display: flex }
+  #board { flex: 1; overflow: auto; margin: 16px; border-radius: 16px; background: #fff }
+  #heads { position: sticky; top: 0; z-index: 1; display: flex; min-width: max-content;
+           padding-left: 64px; background: #fff; border-bottom: 1px solid #dce2e8 }
+  #heads > * { flex: 1; min-width: 150px; padding: 12px 4px; background: none; text-align: center }
+  #heads b { display: block; font-size: 18px }
+  #heads .needs { background: #ffe9bd }
+  #heads button:hover { text-decoration: underline }
+  #rows button { display: block; position: relative; width: 100%; height: 58px; background: none }
+  #rows button:hover { background: #f3f6f9 }
+  #rows [aria-pressed=true] { background: #dbe8fd }
+  #rows time { position: absolute; left: 14px; top: 26px; font-size: 13px; color: #435261 }
+  .lanes { position: absolute; inset: 0 0 0 64px }
+  .lanes i { position: absolute; top: 0; bottom: 0; width: 1px; background: #dce2e8 }
+  .text { position: absolute; top: 6px; transform: translateX(-50%); overflow: hidden;
+          white-space: nowrap; text-overflow: ellipsis; font-size: 15px }
+  .arrow { position: absolute; top: 38px; height: 4px; background: currentColor }
+  .arrow::before { content: ""; position: absolute; top: -5px; width: 14px; height: 14px;
+                   border-radius: 7px; background: currentColor }
+  .arrow::after { content: ""; position: absolute; top: -7px; border: 9px solid transparent }
+  .right::before { left: -7px }
+  .right::after { right: 0; border-left: 14px solid; border-right: 0 }
+  .left::before { right: -7px }
+  .left::after { left: 0; border-right: 14px solid; border-left: 0 }
+  .new { animation: arrive 1.2s }
+  @keyframes arrive { from { background: #ffe9bd } }
+  @media (prefers-reduced-motion: reduce) { .new { animation: none } }
+  aside { width: 360px; overflow: auto; padding: 20px 24px; background: #fff }
+  aside h2 { margin: 0; font-size: 20px }
+  aside p { white-space: pre-wrap; overflow-wrap: anywhere }
+  aside button { display: block; width: 100%; margin-top: 10px; padding: 12px; border-radius: 24px;
+                 border: 2px solid #14202e; background: #fff; font-weight: 600 }
+  .quiet { color: #435261; font-size: 14px }
+  @media (max-width: 800px) { main { flex-direction: column } aside { width: auto; max-height: 45% } }
+</style>
+<header>
+  <h1>Agent view</h1>
+  <div id="asks" role="status"></div>
+</header>
+<p id="problem" role="alert"></p>
+<main>
+  <div id="board"><div id="heads"></div><div id="rows"></div></div>
+  <aside id="detail"></aside>
+</main>
+<script>
+const COLORS = ["#1d5fd1", "#0b7f66", "#6a49c8", "#b3246f", "#8a5300", "#a3341c"];
+const $ = (id) => document.getElementById(id);
+let last, data, picked, seen, stopped;
+
+// Build an element. Text is never read as HTML, because agents can write anything.
+function make(tag, props, ...children) {
+  const element = Object.assign(document.createElement(tag), props);
+  element.append(...children);
+  return element;
+}
+
+function people() {
+  return [{ id: "you", name: "You", color: "#14202e" },
+    ...data.agents.map((agent, i) => ({ ...agent, color: COLORS[i % COLORS.length] }))];
+}
+const find = (id) => people().find((person) => person.id === id);
+const clock = (at) =>
+  new Date(at * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+
+async function openPane(id) {
+  const answer = await fetch("/open/" + id, { method: "POST" });
+  $("problem").textContent = answer.ok ? "" : "Rex couldn't open the pane. " + await answer.text();
+}
+
+// The Timeline tab: a column for each agent, and a row for each message.
+function row(message) {
+  const all = people();
+  const middle = (id) => (all.findIndex((person) => person.id === id) + 0.5) / all.length * 100;
+  const from = middle(message.from), to = middle(message.to);
+  const width = Math.abs(from - to) + "%";
+  const sender = find(message.from);
+  const lanes = make("span", { className: "lanes" },
+    ...all.map((person) => {
+      const lane = make("i", {});
+      lane.style.left = middle(person.id) + "%";
+      return lane;
+    }));
+  const text = make("span", { className: "text", textContent: message.text });
+  text.style.cssText = `left: ${(from + to) / 2}%; width: max(${width}, 150px); padding: 0 12px`;
+  const arrow = make("span", { className: "arrow " + (to > from ? "right" : "left") });
+  arrow.style.cssText = `left: ${Math.min(from, to)}%; width: ${width}; color: ${sender.color}`;
+  lanes.append(text, arrow);
+  const button = make("button", {
+    id: message.id,
+    className: seen && !seen.has(message.id) ? "new" : "",
+    ariaPressed: String(message.id === picked),
+    ariaLabel: `${sender.name} to ${find(message.to).name}: ${message.text}`,
+    onclick: () => { picked = message.id; draw(); },
+  }, make("time", { textContent: clock(message.at) }), lanes);
+  return button;
+}
+
+function detail() {
+  const message = data.messages.find((one) => one.id === picked);
+  const parts = [];
+  if (message) {
+    const ends = [find(message.from), find(message.to)];
+    parts.push(
+      make("h2", { textContent: `${ends[0].name} → ${ends[1].name}` }),
+      make("div", { className: "quiet", textContent: clock(message.at) }),
+      make("p", { textContent: message.text }),
+      ...ends.filter((end) => end.id !== "you").map((end) => make("button", {
+        id: "open-" + end.id, textContent: `Open ${end.name}'s pane`,
+        onclick: () => openPane(end.id),
+      })));
+  } else {
+    parts.push(make("p", { className: "quiet", textContent: data.agents.length
+      ? "Click a message to read it. Click an agent to open its pane."
+      : "No agents yet. Start Claude Code in Rex and send it a message." }));
+  }
+  return parts;
+}
+
+function draw() {
+  const board = $("board"), focused = document.activeElement.id;
+  const atEnd = board.scrollHeight - board.scrollTop - board.clientHeight < 20;
+  $("asks").replaceChildren(...data.agents.filter((agent) => agent.state === "needs you")
+    .map((agent) => make("button", {
+      id: "ask-" + agent.id, textContent: `${agent.name} needs you: ${agent.ask}`,
+      onclick: () => openPane(agent.id),
+    })));
+  $("heads").replaceChildren(...people().map((person) => {
+    const name = make("b", { textContent: person.name });
+    name.style.color = person.color;
+    if (person.id === "you") return make("div", {}, name);
+    return make("button", {
+      id: "head-" + person.id, title: `Open ${person.name}'s pane`,
+      className: person.state === "needs you" ? "needs" : "", onclick: () => openPane(person.id),
+    }, name, make("span", { className: "quiet", textContent: person.state }));
+  }));
+  $("rows").replaceChildren(...data.messages.map(row));
+  $("rows").style.minWidth = 64 + 150 * people().length + "px";
+  $("detail").replaceChildren(...detail());
+  seen = new Set(data.messages.map((message) => message.id));
+  if (focused) $(focused)?.focus();  // Drawing again replaces the button that had the focus.
+  if (atEnd) board.scrollTop = board.scrollHeight;
+}
+
+async function update() {
+  try {
+    const text = await (await fetch("/record")).text();
+    if (text !== last) {
+      last = text;
+      data = JSON.parse(text);
+      draw();
+    }
+    if (stopped) $("problem").textContent = "";
+    stopped = false;
+  } catch {
+    stopped = true;
+    $("problem").textContent = "This page isn't updating. Start page.py again.";
+  }
+  setTimeout(update, 1000);
+}
+update();
+</script>
+</html>
