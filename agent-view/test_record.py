@@ -70,7 +70,7 @@ for line in lines:
     line["sent"] = line.get("sent", 0) - 100
 assert happen("builder", "UserPromptSubmit", prompt="continue")[0]["from"] == "you"
 
-# Commands that don't type into a pane aren't recorded.
+# Commands that don't type into a pane aren't messages.
 assert runs("planner", "rex block list")[0]["kind"] == "agent"
 assert runs("planner", 'rex send-key -b "$critic" enter')[0]["kind"] == "agent"
 
@@ -79,6 +79,18 @@ assert runs("planner", "make")[0]["doing"] == "make"
 test = {"command": "npm test", "description": "Run the tests"}
 assert happen("planner", "PreToolUse", tool_input=test)[0]["doing"] == "Run the tests"
 assert happen("planner", "PostToolUse")[0]["doing"] is None
+
+# An agent still needs you when it starts another command at the same time.
+happen("tester", "PermissionRequest", tool_name="Bash", tool_input={"command": "boil"})
+assert runs("tester", "ls") == []
+assert happen("tester", "PostToolUse")[0]["state"] == "working"
+
+# A second command doesn't mean that the one that sends a message has ended.
+runs("tester", 'rex send -b critic "$(cat long.txt)"')
+runs("tester", "ls")
+for line in lines:
+    line["at"] -= 5
+assert happen("critic", "UserPromptSubmit", prompt="A long text")[0]["from"] == "tester"
 
 # An agent needs a person until something else happens.
 asks = {"questions": [{"question": "Which cup?"}]}

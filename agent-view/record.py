@@ -56,7 +56,8 @@ def find_send(lines, me, prompt):
     # with each message would fix both.
     for send in reversed(sends):
         ended = next((line["at"] for line in lines if line["kind"] == "agent"
-                      and line["id"] == send["from"] and line["at"] > send["at"]), now)
+                      and line["id"] == send["from"] and line["at"] > send["at"]
+                      and not line.get("doing")), now)
         if re.search(r"[$`|<]", send["command"]) and now - ended < 2:
             return send
     return None
@@ -99,6 +100,10 @@ def rows(event, me, lines):
     state = STATES.get(name) or ("planning" if planning else "working")
     if event.get("reason") == "clear":  # Typing /clear ends the session, but not the agent.
         state = "idle"
+    # When it starts another command at the same time, your answer is still missing.
+    states = [line["state"] for line in lines if line["kind"] == "agent" and line["id"] == me]
+    if doing and states and states[-1] == "needs you":
+        return added
     added.append({"kind": "agent", "at": now, "id": me, "state": state, "ask": ask,
                   "doing": doing})
     return added
