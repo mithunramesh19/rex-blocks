@@ -1,10 +1,12 @@
 """Made-up conversations, in the shape that Claude Code 2.1 sends them."""
 
+import hashlib
 import json
 import os
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 import record
@@ -71,11 +73,23 @@ for line in lines:
 assert happen("builder", "UserPromptSubmit", prompt="continue")[0]["from"] == "you"
 
 # Commands are never saved, not even the part around a message. The message is found all the same.
+record.KEY = b"made-up key"
 runs("planner", "export KEY=fake-secret; rex send -b critic 'Is it hot?' && curl -H fake-secret x.test")
 assert happen("critic", "UserPromptSubmit", prompt="Is it hot?")[0]["from"] == "planner"
-runs("planner", 'rex send -b critic "$(curl -H fake-secret x.test)"')
+for command in ("rex send -b critic \"$(curl fake-secret)\"", "(rex send -b critic hi); login fake-secret",
+                "rex send -b critic hi # note\nlogin fake-secret", "rex send -b critic $(cat fake-secret)",
+                "rex send -b critic hi | (login fake-secret)", "rex send -b critic < fake-secret"):
+    runs("planner", command)
 assert "fake-secret" not in json.dumps(lines)
 assert record.fingerprint("fake-secret") not in json.dumps(lines), "it could be guessed from that"
+assert hashlib.sha256(b"Is it hot?").hexdigest() not in json.dumps(lines), "nor without the key"
+
+# Odd or huge commands don't stop the recorder, or slow it down.
+runs("planner", "rex send -b critic '\ud83d'")
+start = time.time()
+for command in ("rex " * 50_000, "rex send <<E" + "\n" * 200_000, "rex send " + "<<E\n" * 50_000):
+    runs("planner", command)
+assert time.time() - start < 5
 happen("planner", "PostToolUse")
 
 # Commands that don't type into a pane aren't messages.
@@ -154,3 +168,5 @@ subprocess.run([sys.executable, record.__file__], input=json.dumps(event), text=
                     "PATH": f"{home}:{os.environ['PATH']}"})
 assert path.read_text().startswith(old)
 assert json.loads(path.read_text().splitlines()[-1])["name"] == "planner"
+key = path.with_name("key")
+assert len(key.read_bytes()) == 32 and key.stat().st_mode & 0o077 == 0, "only you can read the key"
