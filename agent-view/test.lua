@@ -54,6 +54,15 @@ rex = {
 }
 dofile("agent-view/init.lua")
 
+local function pane(program)
+  return {
+    session_id = "here",
+    process = function()
+      return { foreground = { name = program } }
+    end,
+  }
+end
+
 local function record(text)
   local file = assert(io.open(home .. "/.agent-view/record.jsonl", "a"))
   file:write(text)
@@ -61,7 +70,7 @@ local function record(text)
 end
 
 local function add(name, state, minutes, ask)
-  panes[name] = { session_id = "here" }
+  panes[name] = pane("claude")
   record(
     (
       '{"kind": "agent", "id": "%s", "name": "%s", "state": "%s", "at": %d, "ask": %s}'
@@ -113,6 +122,24 @@ record('"at": ' .. now .. "}\n")
 timers[1]()
 assert(shown():find("Working: tester"), "a complete line counts")
 
+-- An agent that was killed while it worked has failed. One that was killed after it finished is gone.
+panes.builder = pane("zsh")
+panes.tester = nil
+panes.writer = nil
+for _ = 1, 20 do
+  timers[0.2]()
+end
+assert(shown():find("Failed: builder, Failed: limited, Failed: tester, Working: stuck$"), shown())
+
+-- It stays failed when something else runs in its pane, until the agent does something again.
+panes.builder = pane("vim")
+timers[0.2]()
+timers[0.2]()
+assert(shown():find("Failed: builder"), "vim isn't the agent")
+add("builder", "working", 1)
+timers[1]()
+assert(shown():find("Working: builder"), "the agent is back")
+
 -- Until you choose an agent, the first one is shown.
 local screen = { width = 80, height = 30, rows = {} }
 function screen:print(_, y, text)
@@ -155,7 +182,7 @@ screen.height = 7
 for _ = 1, 9 do
   agents.key(block, { key = "down" })
 end
-assert(visible("writer") and not visible("waiting"), "the list scrolls down")
+assert(visible("builder") and not visible("waiting"), "the list scrolls down")
 for _ = 1, 9 do
   agents.key(block, { key = "up" })
 end
