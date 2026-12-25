@@ -20,6 +20,10 @@ def happen(who, name, **fields):
     return added
 
 
+def last(who):
+    return [line for line in lines if line["kind"] == "agent" and line["id"] == who][-1]
+
+
 def runs(who, command):
     return happen(who, "PreToolUse", tool_name="Bash", tool_input={"command": command})
 
@@ -89,9 +93,23 @@ assert happen("planner", "PreToolUse", tool_input=test)[0]["doing"] == "Run the 
 assert happen("planner", "PostToolUse")[0]["doing"] is None
 
 # An agent still needs you when it starts another command at the same time.
-happen("tester", "PermissionRequest", tool_name="Bash", tool_input={"command": "boil"})
+ask = {"tool_name": "Bash", "tool_input": {"command": "boil"}}
+happen("tester", "PermissionRequest", **ask)
 assert runs("tester", "ls") == []
 assert happen("tester", "PostToolUse")[0]["state"] == "working"
+
+# It still needs you while a helper agent works, even when the agent itself has nothing left to do.
+happen("tester", "PermissionRequest", **ask)
+happen("tester", "PostToolUse", tool_name="Bash", tool_input={}, agent_id="helper")
+happen("tester", "PostToolUse", tool_name="Read", tool_input={})
+assert last("tester")["state"] == "needs you"
+happen("tester", "PostToolUse", **ask)
+assert last("tester")["state"] == "working"
+happen("tester", "PermissionRequest", **ask, agent_id="helper")
+happen("tester", "Stop", last_assistant_message="The helper is still busy.")
+assert last("tester")["state"] == "needs you"
+happen("tester", "UserPromptSubmit", prompt="Never mind.")
+assert last("tester")["state"] == "working"
 
 # A second command doesn't mean that the one that sends a message has ended.
 runs("tester", 'rex send -b critic "$(cat long.txt)"')
