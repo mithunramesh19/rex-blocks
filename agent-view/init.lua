@@ -183,6 +183,21 @@ local function draw(block, screen)
     screen:print(2, 1, paint(hint, SOFT))
   end
 
+  -- One mark for each agent, sorted by id, so that an agent keeps its place when its group changes.
+  local marks = {}
+  for i, agent in ipairs(agents) do
+    marks[i] = agent
+  end
+  table.sort(marks, function(a, b)
+    return a.id < b.id
+  end)
+  local across = math.max(1, math.floor((width - 2) / 2))
+  for i, agent in ipairs(marks) do
+    local left, y = 2 + (i - 1) % across * 2, 3 + math.floor((i - 1) / across)
+    local background = agent.id == block.shown and SOFT or PAPER
+    screen:print(left, y, paint(MARKS[agent.group], COLORS[agent.group], background, true))
+  end
+
   -- Lay out every line first, then show the part that has the selected agent in it.
   local lines, first, last = {}, 1, 1
   for i, agent in ipairs(agents) do
@@ -204,12 +219,13 @@ local function draw(block, screen)
       last = #lines
     end
   end
-  local room = height - 3
+  local top = 3 + math.ceil(#marks / across)
+  local room = height - top - 1
   block.scroll = math.max(math.min(block.scroll or 0, first - 1, #lines - room), last - room, 0)
   for row = 1, room do
     local line = lines[row + block.scroll]
     if line and line.text then
-      local y = row + 1
+      local y = top + row - 1
       local background = line.picked and PICKED or PAPER
       local text = line.text:gsub("%c", " ")
       screen:print(2, y, paint(rex.text.pad(rex.text.truncate(text, width - 8), width - 2), line.color,
