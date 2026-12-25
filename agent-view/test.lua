@@ -216,7 +216,21 @@ timers[1]()
 agents.draw(block, screen)
 assert(block.shown and block.shown ~= "waiting", "the choice stays in place")
 
--- A wide block shows the chosen agent in detail.
+-- A wide block shows the chosen agent in detail. A reply that was never sent says so.
+local function say(from, to, text, reply_to)
+  record(
+    ('{"kind": "message", "from": "%s", "to": "%s", "text": "%s", "reply_to": %s, "at": %d}\n'):format(
+      from,
+      to,
+      text,
+      reply_to and '"' .. reply_to .. '"' or "nil",
+      now
+    )
+  )
+end
+say("runner", "waiting", "Is it ready?")
+say("waiting", "runner", "Nearly.", "m1")
+say("waiting", "runner", "Yes, it is.")
 add("waiting", "working", 1, nil, "Boil water")
 add("waiting", "needs you", 1, "Is it hot?")
 timers[1]()
@@ -224,6 +238,10 @@ screen.width, screen.height = 120, 30
 block.selected = "waiting"
 assert(visible("Needs you, last heard 1m ago"), "it says how the agent is doing")
 assert(visible("1m  Is it hot%?") and visible("1m  Boil water"), "it shows what happened")
+assert(visible("runner   1 sent, 1 got"), "it counts messages both ways")
+assert(visible("from runner: Is it ready%?"), "it shows what the agent heard")
+assert(visible("to runner: Yes, it is%."), "it shows what the agent sent")
+assert(visible("said, but didn't send: Nearly%."), "it marks a reply that wasn't sent")
 
 -- Clicking the detail opens nothing.
 focused = nil
@@ -232,10 +250,12 @@ for y = 1, screen.height do
 end
 assert(not focused, "a click on the right side isn't a click on the list")
 
--- A long question doesn't hide what happened.
-add("waiting", "needs you", 1, ("more\\n"):rep(40))
+-- Neither a long question nor a busy day hides who it talks to.
+for i = 1, 100 do
+  add("waiting", "needs you", 1, i .. ("\\nmore"):rep(40))
+end
 timers[1]()
-assert(visible("Boil water"), "what happened still shows")
+assert(visible("runner   1 sent, 1 got"), "old messages still count")
 screen.width = 80
 assert(not visible("What happened"), "a narrow block shows the list alone")
 
