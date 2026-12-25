@@ -4,7 +4,8 @@
   send     an agent ran a command that types into another pane. This finds a message's sender.
   message  an agent got a prompt or gave a reply: id, from, to, text, reply_to, sent, at
   agent    an agent changed state: id, name, state, ask, doing, at. If it failed, ask is the error.
-           While it runs a command, doing says what the command is for.
+           While it runs a command, doing says what the command is for. Asker is the helper agent
+           that the event came from, if any, and tool is the tool that it was about.
 
 Agents are named by their full Rex block id. A person is "you".
 """
@@ -121,12 +122,17 @@ def rows(event, me, lines):
     state = STATES.get(name) or ("planning" if planning else "working")
     if event.get("reason") == "clear":  # Typing /clear ends the session, but not the agent.
         state = "idle"
-    # When it starts another command at the same time, your answer is still missing.
-    states = [line["state"] for line in lines if line["kind"] == "agent" and line["id"] == me]
-    if doing and states and states[-1] == "needs you":
+    # While a question is open, the agent or its helpers can go on with other work. Only an event from
+    # whoever asked, about the same tool, means that you answered.
+    asker, tool = event.get("agent_id"), event.get("tool_name")
+    before = [line for line in lines if line["kind"] == "agent" and line["id"] == me][-1:]
+    if (before and before[0]["state"] == "needs you"
+            and name not in ("PermissionRequest", "UserPromptSubmit", "Interrupt", "SessionEnd")
+            and (doing or asker != before[0].get("asker")
+                 or tool not in (None, before[0].get("tool")))):
         return added
     added.append({"kind": "agent", "at": now, "id": me, "state": state, "ask": ask,
-                  "doing": doing})
+                  "doing": doing, "asker": asker, "tool": tool})
     return added
 
 

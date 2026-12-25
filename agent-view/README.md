@@ -82,6 +82,8 @@ An agent needs you when Claude Code asks a question with choices or asks for per
 the end of an ordinary reply isn't noticed. After you give permission for a command, the agent still
 shows as needing you until the command ends.
 
+If an agent asks you two things at once, such as itself and a helper, answering one clears both.
+
 If an agent runs several commands at once, the list forgets them all when the first one ends.
 
 It knows who sent a message by finding the message's text in the command that sent it. If the text came
