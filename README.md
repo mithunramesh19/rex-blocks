@@ -1,16 +1,15 @@
 # rex-blocks
 
-This is a plan for two [Rex](https://www.superlogical.com/rex) tools that a person and their agents
-can use together. Neither is written yet. What runs today is the [ping block](#try-the-ping-block), a
-practice block that answers an agent's `ping` with `pong`.
+Two [Rex](https://www.superlogical.com/rex) tools that a person and their agents can use together. The
+[agent block](agent-view/README.md) lists your agents today. The Spark block isn't written yet. There is
+also a [ping block](#try-the-ping-block), a practice block that answers an agent's `ping` with `pong`.
 
-- **Agent map:** see which agents are communicating, and open their panes.
+- **Agent block:** see which agents need you, what they're working on together, and open their panes.
 - **Spark block:** see the progress of each stage of a local query, so you can find the slow ones and
   compare runs. An agent can do the same.
 
 Rex is a terminal app whose panes are called blocks. In the Rex Server 1.1 preview, a block can also be
-a small custom tool, but it can only draw text-style screens. That's why the map will be a local web
-page beside Rex, with a small block that shows which agents need you.
+a small custom tool that draws text-style screens.
 
 ## Try the ping block
 
@@ -42,7 +41,8 @@ means the preview version of Rex. Its Lua blocks are experimental, so an update 
    rex block call -b ping ping
    ```
 
-To run the checks: `brew install selene luajit`, then `selene ping && luajit ping/test.lua`.
+To run the checks: `brew install selene luajit`, then `selene ping agent-view`,
+`luajit ping/test.lua` and `luajit agent-view/test.lua`.
 
 ## Plan
 
@@ -53,13 +53,17 @@ Each step is at least one pull request. Later steps may change as we learn.
    sends it `ping` and gets back `pong`, and a test covers that exchange. This step also adds the
    automatic checks, and a rule on `main` that requires them to pass.
 
-**Agent map**, a local web page with four ways to see the same agents
+**Agent block**
 
 1. [Record](agent-view/README.md) who messaged whom, and when an agent needs you.
-2. Timeline tab: a column for each agent, with messages as arrows. Clicking an agent opens its pane.
-3. Network tab: agents as circles, joined by their messages.
-4. Conversations tab: the chat between each pair.
-5. Jobs tab: agents grouped by the job they share.
+2. List the agents, with the ones that need you first. Enter opens an agent's pane.
+3. Show one agent in detail: its question, who it talks to and what happened.
+4. Send an agent a message, and stop or restart it.
+5. Board: the jobs that agents share, and how far each one is.
+6. Graph: who messages whom.
+7. Agents on other machines.
+
+A web page with a bigger view may come later.
 
 **Spark block**
 

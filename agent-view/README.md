@@ -1,7 +1,11 @@
-# Agent view: the recorder
+# Agent view
 
-This Claude Code plugin records the messages between your agents in Rex, and when one needs you. It
-needs Python 3, and works in Rex 1.0.1 and the 1.1 preview.
+A Rex block that lists your Claude Code agents, with the ones that need you first. A Claude Code plugin
+records what they do, and the block reads that record.
+
+## 1. Record
+
+The recorder needs Python 3, and works in Rex 1.0.1 and the 1.1 preview.
 
 ```sh
 claude plugin install agent-view --marketplace mithunramesh19/rex-blocks
@@ -12,6 +16,44 @@ Start Claude Code in two Rex panes, ask one to message the other, then look at t
 ```sh
 tail -f ~/.agent-view/record.jsonl
 ```
+
+## 2. Open the block
+
+You need Rex Server 1.1.0-preview.2 or later, which `rex server status` shows.
+
+1. Run `mkdir -p ~/.config/rex`, then add this line to `~/.config/rex/init.lua`:
+
+   ```lua
+   rex.plugin({ name = "agent-view", module = "agent-view" })
+   ```
+
+2. From the repository folder, in a Rex pane, link the block and load it:
+
+   ```sh
+   ln -sfn "$PWD/agent-view" ~/.config/rex/agent-view
+   rex config reload
+   ```
+
+3. Open it. If Rex says `unknown block flavor`, it's still loading, so run this again.
+
+   ```sh
+   rex block new --label agents io.github.mithunramesh19.agents
+   ```
+
+Choose an agent with the up and down arrows, and press Enter to open its pane. Clicking an agent opens
+it too. An agent can ask who needs you with `rex block call -b agents agents`.
+
+| Group | What it means |
+|---|---|
+| Needs you | It asked a question with choices, or asked for permission. |
+| Failed | Claude Code reported an error, or stopped before it finished. |
+| Quiet | It should be working, but nothing was recorded for 15 minutes. |
+| Working | It's working on your message, or another agent's. |
+| Done | It finished its last turn. |
+
+Agents that failed or finished more than a day ago are left out.
+
+## Your data
 
 The record stays on your computer. It holds your prompts and your agents' replies in full, so don't
 share it. To stop recording, run `claude plugin uninstall agent-view@rex-blocks`. To erase it, delete

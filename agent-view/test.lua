@@ -1,0 +1,150 @@
+-- Runs the block without Rex, using a stand-in for `rex`. It can't notice a change in Rex itself.
+-- Run it from the repository folder: luajit agent-view/test.lua
+local agents
+local home = os.tmpname()
+os.remove(home)
+assert(os.execute("mkdir -p " .. home .. "/.agent-view") == 0, "the test folder exists")
+local now = 1000000
+local panes = {}
+local focused
+
+local function same(text)
+  return text
+end
+rex = {
+  block_type = function(definition)
+    agents = definition
+  end,
+  block = function(id)
+    return panes[id]
+  end,
+  exec = function()
+    return { code = 3, stderr = "Error: block target not found" }
+  end,
+  fs = {
+    home_dir = function()
+      return home
+    end,
+  },
+  -- Lines in this test are written as Lua, so that it needs no JSON library.
+  json = {
+    decode = function(line)
+      return assert(loadstring("return " .. line:gsub('"([%w]+)":', "%1 =")))()
+    end,
+    array = same,
+  },
+  session = {
+    focus_block = function(target)
+      focused = target.block_id
+    end,
+  },
+  text = { pad = same, truncate = same },
+  time = {
+    now = function()
+      return now
+    end,
+  },
+  tui = {
+    style = function()
+      return same
+    end,
+  },
+}
+dofile("agent-view/init.lua")
+
+local function pane(program)
+  return {
+    session_id = "here",
+    process = function()
+      return { foreground = { name = program } }
+    end,
+  }
+end
+
+local function record(text)
+  local file = assert(io.open(home .. "/.agent-view/record.jsonl", "a"))
+  file:write(text)
+  file:close()
+end
+
+local function add(name, state, minutes, ask)
+  panes[name] = pane("claude")
+  record(
+    ('{"kind": "agent", "id": "%s", "name": "%s", "state": "%s", "at": %d, "ask": %s}\n'):format(
+      name,
+      name,
+      state,
+      now - minutes * 60,
+      ask and '"' .. ask .. '"' or "nil"
+    )
+  )
+end
+
+local timers = {}
+local block = {
+  every = function(_, seconds, run)
+    timers[seconds] = run
+  end,
+}
+
+local function shown()
+  local list = {}
+  for i, agent in ipairs(agents.methods.agents.run(block).agents) do
+    list[i] = agent.group .. ": " .. agent.name
+  end
+  return table.concat(list, ", ")
+end
+
+add("writer", "idle", 1)
+add("old", "idle", 60 * 25)
+add("closed", "ended", 1)
+add("new", "needs you", 1, "Which one?")
+add("waiting", "needs you", 60 * 25, "Allow Bash?")
+add("limited", "failed", 1, "rate_limit")
+add("stuck", "working", 20)
+add("builder", "working", 1)
+agents.create(block)
+local sorted = "Needs you: waiting, Needs you: new, Failed: limited, Quiet: stuck, "
+  .. "Working: builder, Done: writer"
+assert(shown() == sorted, shown())
+
+-- A line that is still being written waits until it's complete.
+record('{"kind": "agent", "id": "tester", "name": "tester", "state": "working", ')
+timers[1]()
+assert(not shown():find("tester"), "a half-written line waits")
+record('"at": ' .. now .. "}\n")
+timers[1]()
+assert(shown():find("Working: tester"), "a complete line counts")
+
+-- An agent that was killed while it worked has failed. One that was killed after it finished is gone.
+panes.builder = pane("zsh")
+panes.tester = nil
+panes.writer = nil
+for _ = 1, 20 do
+  timers[0.2]()
+end
+assert(shown():find("Failed: builder, Failed: limited, Failed: tester, Quiet: stuck$"), shown())
+
+-- Down and Enter open the second agent's pane, and a click opens the one under it.
+local screen = { width = 80, height = 30, rows = {} }
+function screen:print(_, y, text)
+  self.rows[y] = (self.rows[y] or "") .. text
+end
+agents.draw(block, screen)
+agents.key(block, { key = "down" })
+agents.key(block, { key = "enter" })
+assert(focused == "new", "Enter opens the chosen agent's pane")
+for y, text in pairs(screen.rows) do
+  if text:find("limited") then
+    agents.on.mouse(block, { kind = "press", y = y })
+  end
+end
+assert(focused == "limited", "a click opens that agent's pane")
+
+-- On a short screen, the list scrolls to the agent you chose.
+for _ = 1, 9 do
+  agents.key(block, { key = "down" })
+end
+screen.height, screen.rows = 9, {}
+agents.draw(block, screen)
+assert(table.concat(screen.rows, "\n", 4, 8):find("stuck"), "the list scrolls")
