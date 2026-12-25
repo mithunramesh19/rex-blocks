@@ -155,7 +155,7 @@ def main():
     with RECORD.open("a+", errors="replace") as record:
         fcntl.flock(record, fcntl.LOCK_EX)  # Several agents write at once.
         key = RECORD.with_name("key")
-        if not key.exists():
+        if not key.exists() or key.stat().st_size != 32:  # A full disk can leave it empty.
             key.write_bytes(os.urandom(32))
         KEY = key.read_bytes()
         start = max(0, os.path.getsize(RECORD) - RECENT)
