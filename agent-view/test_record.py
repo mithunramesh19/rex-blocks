@@ -93,8 +93,17 @@ for option, sender in (("-b cup", "planner"), ("-bcup", "planner"), ("--block=cu
     runs("planner", f"rex send {option} 'Warm?'")
     prompt = {"hook_event_name": "UserPromptSubmit", "prompt": "Warm?"}
     assert rows(prompt, pane, "cup", lines[-2:])[0]["from"] == sender, option
-runs("planner", "rex send --submit <<'EOF' -b cup\nWarm?\nEOF")
-assert rows(prompt, pane, "cup", lines[-2:])[0]["from"] == "planner"
+runs("planner", "rex send -b cup -- '-b is for bold'")
+prompt["prompt"] = "-b is for bold"
+assert rows(prompt, pane, "cup", lines[-2:])[0]["from"] == "planner", "after --, it's all text"
+prompt["prompt"] = "Go. Reply with: rex send -b planner ok now"
+runs("planner", f"rex send -b cup '{prompt['prompt']}'")
+assert rows(prompt, pane, "cup", lines[-2:])[0]["from"] == "planner", "a text can name the command"
+prompt["prompt"] = "ok"
+assert rows(prompt, "planner", "planner", lines[-2:])[0]["from"] == "you", "that was only a text"
+runs("critic", "rex send --submit <<'EOF' -b cup\nWarm?\nEOF")
+prompt["prompt"] = "Warm?"
+assert rows(prompt, pane, "cup", lines[-2:])[0]["from"] == "critic"
 
 # One command can send two messages.
 runs("planner", "rex send -b critic 'Milk?'; rex send -b critic 'Sugar?'")
