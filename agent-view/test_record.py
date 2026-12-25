@@ -17,7 +17,7 @@ lines = []
 
 def happen(who, name, **fields):
     """Record one event and return the lines it added."""
-    added = rows({"hook_event_name": name, **fields}, who, who, lines)
+    added = rows({"hook_event_name": name, "session_id": "talk-1", **fields}, who, who, lines)
     lines.extend(added)
     return added
 
@@ -91,7 +91,7 @@ for option, sender in (("-b cup", "planner"), ("-bcup", "planner"), ("--block=cu
                        (f"-b {pane}", "planner"), ("-b 699966", "planner"), ("-b 9", "you"),
                        ("--block=pot", "you"), ("-bpot", "you"), ("", "you")):
     runs("planner", f"rex send {option} 'Warm?'")
-    prompt = {"hook_event_name": "UserPromptSubmit", "prompt": "Warm?"}
+    prompt = {"session_id": "talk-1", "hook_event_name": "UserPromptSubmit", "prompt": "Warm?"}
     assert rows(prompt, pane, "cup", lines[-2:])[0]["from"] == sender, option
 runs("planner", "rex send --submit <<'EOF' -b cup\nWarm?\nEOF")
 assert rows(prompt, pane, "cup", lines[-2:])[0]["from"] == "planner"
@@ -139,6 +139,12 @@ assert runs("planner", "make")[0]["doing"] == "make"
 test = {"command": "npm test", "description": "Run the tests"}
 assert happen("planner", "PreToolUse", tool_input=test)[0]["doing"] == "Run the tests"
 assert happen("planner", "PostToolUse")[0]["doing"] is None
+
+# The record says which conversation an agent is in, so that it can be started again.
+assert happen("planner", "PostToolUse")[0]["session"] == "talk-1"
+happen("planner", "PermissionRequest", tool_name="Bash", tool_input={"command": "npm test"})
+resumed = happen("planner", "SessionStart", source="resume")[0]
+assert (resumed["state"], resumed["open"]) == ("idle", []), "its old question is gone"
 
 asks = {"questions": [{"question": "Which cup?"}]}
 
@@ -238,7 +244,8 @@ Path(home, "rex").chmod(0o755)
 
 
 def run():
-    event = {"hook_event_name": "PreToolUse", "tool_input": {"command": "rex send -b critic hello"}}
+    event = {"hook_event_name": "PreToolUse", "session_id": "talk-1",
+             "tool_input": {"command": "rex send -b critic hello"}}
     subprocess.run([sys.executable, record.__file__], input=json.dumps(event), text=True, check=True,
                    env={**os.environ, "HOME": home, "REX_BLOCK": "planner",
                         "PATH": f"{home}:{os.environ['PATH']}"})

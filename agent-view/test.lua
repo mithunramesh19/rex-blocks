@@ -82,7 +82,8 @@ local function add(name, state, minutes, ask, doing)
   panes[name] = pane("claude")
   record(
     (
-      '{"kind": "agent", "id": "%s", "name": "%s", "state": "%s", "at": %d, "ask": %s, "doing": %s}'
+      '{"kind": "agent", "id": "%s", "name": "%s", "state": "%s", "at": %d, "ask": %s, "doing": %s, '
+      .. '"session": "talk-1"}'
       .. "\n"
     ):format(
       name,
@@ -340,6 +341,36 @@ assert(ran == nil, "a question that just opened stays open")
 add("builder", "working", 0)
 panes.builder = pane("zsh")
 assert(not stop("builder", "y"), "a shell gets nothing")
+panes.builder = pane("claude")
+add("builder", "working", 0)
+timers[1]()
+
+-- R starts a killed agent again in its pane, with the same conversation.
+local function restart()
+  ran, block.selected = nil, "builder"
+  agents.draw(block, screen)
+  agents.key(block, { key = "r", text = "r" })
+  agents.key(block, { key = "y", text = "y" })
+  return ran and ran[2] == "send" and ran[5] == "builder" and ran[7]
+end
+assert(not restart() and footer("still running"), "a running agent isn't restarted")
+panes.builder = pane("zsh")
+assert(restart() == "claude --resume talk-1", "it carries on with its own conversation")
+panes.builder = pane("-zsh")
+assert(restart(), "a login shell is a shell too")
+ran = nil
+agents.key(block, { key = "r" })
+agents.key(block, { key = "n" })
+assert(ran == nil, "it asks first")
+block.agents.builder.session = "x; rm -rf ~"
+assert(not restart(), "an id that isn't an id never reaches the shell")
+block.agents.builder.session = "--continue"
+assert(not restart(), "nor does an option")
+block.agents.builder.session = "talk-1"
+panes.builder = pane("ssh")
+assert(not restart(), "another computer's shell gets nothing")
+panes.builder = nil
+assert(not restart() and footer("closed"), "a closed pane can't be typed into")
 panes.builder = pane("claude")
 add("builder", "working", 0)
 timers[1]()
