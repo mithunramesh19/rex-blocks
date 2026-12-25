@@ -19,8 +19,10 @@ rex = {
     return panes[id]
   end,
   exec = function(command)
-    ran = command
-    if command[2]:find("^send") then
+    -- With REX_BLOCK set, the rex command only finds panes in that pane's session.
+    assert(table.concat(command, " ", 1, 4) == "env -u REX_BLOCK rex", "it looks in every session")
+    ran = { select(4, unpack(command)) }
+    if ran[2]:find("^send") then
       return { code = 0 }
     end
     return { code = 3, stderr = "Error: block target not found" }
