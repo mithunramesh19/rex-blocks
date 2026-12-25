@@ -53,8 +53,12 @@ def typed(command):
     """
     command = command[:20_000].replace("\\\n", "")
     sends = []
-    for part in re.split(r"\brex\b[^;&|\n]{0,200}?\bsend\s", command)[1:]:
-        to, texts, before = None, [], ""
+    end = 0
+    for found in re.finditer(r"\brex\b[^;&|\n]{0,200}?\bsend\s", command):
+        if found.start() < end or len(sends) == 20:  # It's part of the last text, or too many.
+            continue
+        part = command[found.end():]
+        to, texts, before, options = None, [], "", True
         words = shlex.shlex(part, posix=True, punctuation_chars=";&|<>()\n")
         words.whitespace, words.commenters, words.whitespace_split = " \t", "", True
         try:
@@ -65,12 +69,14 @@ def typed(command):
                         to = to or "$"  # The pane can still be named after this.
                     break  # What follows isn't part of the message.
                 named = re.match(r"(?:-b|--block)=?(.+)", word, re.S)
-                if before in ("-b", "--block"):
+                options = options and word != "--"
+                if options and before in ("-b", "--block"):
                     to = word
-                elif named:
+                elif options and named:
                     to = named.group(1)
                 texts += [word, re.sub(r'\\([$`"\\])', r"\1", word), *heredocs(word)]
                 before = word
+            end = found.end() + words.instream.tell()
         except ValueError:
             to = to or "$"  # Not every shell command can be split this way.
         if to:  # Without a pane, the text goes to the agent's own.
@@ -114,6 +120,8 @@ def rows(event, me, my_name, lines):
     ask = doing = None
     added = []
     message = {"kind": "message", "id": uuid.uuid4().hex, "at": now}
+    # Claude Code itself tells an agent when a helper has finished.
+    from_helper = event.get("prompt", "").startswith("<task-notification>")
     if name == "PreToolUse":
         command = event["tool_input"]["command"]
         doing = about(event["tool_input"]) or "a command"
@@ -121,7 +129,7 @@ def rows(event, me, my_name, lines):
         for i, send in enumerate(typed(command)):
             # Messages point to a send by its time, so each one needs its own.
             added.append({"kind": "send", "at": now + i / 1000, "from": me, **send, "unknown": unknown})
-    elif name == "UserPromptSubmit" and not event["prompt"].startswith("<task-notification>"):
+    elif name == "UserPromptSubmit" and not from_helper:
         send = find_send(lines, me, my_name, event["prompt"])
         sender, sent = (send["from"], send["at"]) if send else ("you", now)
         added.append({**message, "from": sender, "to": me, "text": event["prompt"],
@@ -155,10 +163,10 @@ def rows(event, me, my_name, lines):
     asker, tool = event.get("agent_id"), event.get("tool_name")
     if name in ("PermissionRequest", "PostToolUse", "PostToolUseFailure"):
         still_open = [question for question in was_open if question[:2] != [asker, tool]]
-    elif name in ("Stop", "SubagentStop"):
+    elif name in ("Stop", "StopFailure", "SubagentStop"):
         still_open = [question for question in was_open if question[0] != asker]
     else:
-        still_open = was_open if name == "PreToolUse" else []
+        still_open = was_open if name == "PreToolUse" or from_helper else []
     if name == "PermissionRequest":
         still_open.append([asker, tool, ask])
     elif still_open == was_open and (was_open or name == "SubagentStop"):
@@ -186,7 +194,7 @@ def main():
     with RECORD.open("a+", errors="replace") as record:
         fcntl.flock(record, fcntl.LOCK_EX)  # Several agents write at once.
         key = RECORD.with_name("key")
-        if not key.exists():
+        if not key.exists() or key.stat().st_size != 32:  # A full disk can leave it empty.
             key.write_bytes(os.urandom(32))
         KEY = key.read_bytes()
         start = max(0, os.path.getsize(RECORD) - RECENT)
