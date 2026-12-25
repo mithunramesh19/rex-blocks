@@ -70,7 +70,8 @@ texts, which can hold something private, so don't share the file:
 It doesn't save commands, their output or the contents of files. It can't recognize a password: one in a
 prompt, a reply, a question or a description is saved.
 
-To find out who sent a message, it also saves a fingerprint (a SHA-256 hash) of the text after `rex send`.
+To find out who sent a message, it also saves a fingerprint (a SHA-256 hash) of each word or quoted text
+after `rex send`. Someone who has the file could guess a short one, such as a PIN, by trying them all.
 
 ## What it can miss
 
