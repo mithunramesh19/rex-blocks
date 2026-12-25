@@ -14,61 +14,35 @@ page beside Rex, with a small block that shows which agents need you.
 
 ## Try the ping block
 
-You need Rex Server 1.1.0-preview.2 or later on the machine Rex runs on. `rex server status` shows
-yours. As of December 2026 that means the preview version, not the regular release. Rex calls its Lua
-blocks experimental and hasn't documented them yet, so an update could break these.
+You need Rex Server 1.1.0-preview.2 or later, which `rex server status` shows. In December 2026 that
+means the preview version of Rex. Its Lua blocks are experimental, so an update could break these.
 
-1. From this folder, link the block into Rex's config folder:
-
-   ```sh
-   mkdir -p ~/.config/rex
-   ln -sfn "$PWD/ping" ~/.config/rex/ping
-   ```
-
-2. Add this line to `~/.config/rex/init.lua`, making the file if it isn't there. If the file ends with
-   `return`, put it above that.
+1. Add this line to `~/.config/rex/init.lua`:
 
    ```lua
    rex.plugin({ name = "ping", module = "ping" })
    ```
 
-   `rex config check` should now list `ping` under `plugins`.
-
-3. In a Rex pane, load the block:
+2. From this folder, in a Rex pane, link the block and load it:
 
    ```sh
+   ln -sfn "$PWD/ping" ~/.config/rex/ping
    rex config reload
    ```
 
-   Then open it. This prints the new block's ID. Rex takes a moment to load a block, so if it says
-   `unknown block flavor`, wait a second and run it again.
+3. Open it. If Rex says `unknown block flavor`, it's still loading, so run this again.
 
    ```sh
-   rex block new --focus=false io.github.mithunramesh19.ping
+   rex block new --focus=false --label ping io.github.mithunramesh19.ping
    ```
 
-4. Send it a ping, with that ID in place of `BLOCK`:
+4. Ping it. You get back `pong`, and the count on the block goes up.
 
    ```sh
-   rex block call -b BLOCK ping
+   rex block call -b ping ping
    ```
 
-   You get back `"reply": "pong"`, and the block's count goes up by one. Or ask Claude Code or Codex in
-   another pane to call the block's `ping` method.
-
-To remove it, close the block, delete the line from `init.lua`, run `rm ~/.config/rex/ping`, and reload.
-
-## Check a change
-
-`./check.sh` runs what GitHub runs: formatting, common mistakes, types and tests. On a Mac, install the
-tools once with:
-
-```sh
-brew install stylua selene lua-language-server luajit
-```
-
-If your result differs from GitHub's, compare your versions with the ones in
-[checks.yml](.github/workflows/checks.yml).
+To run the checks: `brew install selene luajit`, then `selene ping && luajit ping/test.lua`.
 
 ## Plan
 
