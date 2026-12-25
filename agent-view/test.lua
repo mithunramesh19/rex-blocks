@@ -39,6 +39,8 @@ rex = {
   },
 }
 dofile("agent-view/init.lua")
+-- Rex loads only one plugin for each name before the last dot, and the ping block has the shorter one.
+assert(agents.name == "io.github.mithunramesh19.agent-view.agents", "both plugins load together")
 
 local function record(text)
   local file = assert(io.open(home .. "/.agent-view/record.jsonl", "a"))
