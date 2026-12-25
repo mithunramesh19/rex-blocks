@@ -76,8 +76,10 @@ assert happen("builder", "UserPromptSubmit", prompt="continue")[0]["from"] == "y
 record.KEY = b"made-up key"
 runs("planner", "export KEY=fake-secret; rex send -b critic 'Is it hot?' && curl -H fake-secret x.test")
 assert happen("critic", "UserPromptSubmit", prompt="Is it hot?")[0]["from"] == "planner"
-for command in ("rex send -b critic \"$(curl fake-secret)\"", "(rex send -b critic hi); login fake-secret",
-                "rex send -b critic hi # note\nlogin fake-secret", "rex send -b critic $(cat fake-secret)",
+for command in ("rex send -b critic \"$(curl fake-secret)\"",
+                "(rex send -b critic hi); login fake-secret",
+                "rex send -b critic hi # note\nlogin fake-secret",
+                "rex send -b critic $(cat fake-secret)",
                 "rex send -b critic hi | (login fake-secret)", "rex send -b critic < fake-secret"):
     runs("planner", command)
 assert "fake-secret" not in json.dumps(lines)
