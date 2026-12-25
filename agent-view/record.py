@@ -26,8 +26,9 @@ STATES = {"PermissionRequest": "needs you", "Interrupt": "idle", "Stop": "idle",
 
 def says(command, prompt):
     """Check whether a shell command has the prompt written in it."""
-    if len(prompt) > 20 and prompt in command:  # Shorter words could be part of anything.
-        return True
+    unescaped = re.sub(r'\\([$`"\\])', r"\1", command)
+    if len(prompt) > 20 and (prompt in command or prompt in unescaped):
+        return True  # Shorter words could be part of anything, so they have to match exactly.
     words = shlex.shlex(command, posix=True, punctuation_chars=True)
     words.whitespace_split = True
     try:
@@ -38,7 +39,10 @@ def says(command, prompt):
 
 def find_send(lines, me, prompt):
     """Return the send that typed this prompt, or None if a person did."""
-    used = [line["sent"] for line in lines if line["kind"] == "message" and line["to"] == me]
+    now = time.time()
+    # A send counts once for each pane, and for a minute, in case it goes to several panes.
+    used = [line["sent"] for line in lines if line["kind"] == "message"
+            and (line["to"] == me or now - line["at"] > 60)]
     sends = [line for line in lines
              if line["kind"] == "send" and line["from"] != me and line["at"] not in used]
     for send in sends:
@@ -48,7 +52,6 @@ def find_send(lines, me, prompt):
     # running or ended in the last 2 seconds, so your own words could be taken for the agent's then.
     # If you take longer than that to approve the command, its message shows as yours. Passing an id
     # with each message would fix both.
-    now = time.time()
     for send in reversed(sends):
         ended = next((line["at"] for line in lines if line["kind"] == "agent"
                       and line["id"] == send["from"] and line["at"] > send["at"]), now)
@@ -63,7 +66,7 @@ def rows(event, me, lines):
     name = event["hook_event_name"]
     if name == "PreToolUse":
         command = event["tool_input"]["command"]
-        if not re.search(r"\brex\b.*\bsend\b", command):
+        if not re.search(r"\brex\b.*\bsend\s", command):
             return []
         return [{"kind": "send", "at": now, "from": me, "command": command}]
 
@@ -86,10 +89,13 @@ def rows(event, me, lines):
     elif name == "PermissionRequest":
         given = event["tool_input"]
         detail = given.get("command") or given.get("file_path") or ""
-        ask = (" ".join(question["question"] for question in given.get("questions", []))
-               or f"Allow {event['tool_name']}? {detail}".strip())
+        ask = f"Allow {event['tool_name']}? {detail}".strip()
+        if event["tool_name"] == "AskUserQuestion":
+            ask = " ".join(question["question"] for question in given["questions"])
     planning = event.get("permission_mode") == "plan"
     state = STATES.get(name) or ("planning" if planning else "working")
+    if event.get("reason") == "clear":  # Typing /clear ends the session, but not the agent.
+        state = "idle"
     added.append({"kind": "agent", "at": now, "id": me, "state": state, "ask": ask})
     return added
 

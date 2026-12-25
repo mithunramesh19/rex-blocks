@@ -48,8 +48,23 @@ lines[-1]["at"] -= 600
 iced = happen("critic", "UserPromptSubmit", prompt='Would you like "iced" tea instead?')[0]
 assert iced["from"] == "planner"
 
+# So is text with escaped characters.
+runs("planner", 'rex send -b critic "Would \\`milk\\` for \\$5 be better?"')
+lines[-1]["at"] -= 600
+milk = happen("critic", "UserPromptSubmit", prompt="Would `milk` for $5 be better?")[0]
+assert milk["from"] == "planner"
+
+# An old send that already arrived doesn't count when a person types the same words elsewhere.
+runs("planner", "rex send -b critic continue")
+assert happen("critic", "UserPromptSubmit", prompt="continue")[0]["from"] == "planner"
+for line in lines:
+    line["at"] -= 100
+    line["sent"] = line.get("sent", 0) - 100
+assert happen("builder", "UserPromptSubmit", prompt="continue")[0]["from"] == "you"
+
 # Commands that don't type into a pane aren't recorded.
 assert runs("planner", "rex block list") == []
+assert runs("planner", 'rex send-key -b "$critic" enter') == []
 
 # An agent needs a person until something else happens.
 asks = {"questions": [{"question": "Which cup?"}]}
@@ -57,6 +72,10 @@ state = happen("critic", "PermissionRequest", tool_name="AskUserQuestion", tool_
 assert (state["state"], state["ask"]) == ("needs you", "Which cup?")
 state = happen("critic", "PermissionRequest", tool_name="Bash", tool_input={"command": "boil"})[0]
 assert state["ask"] == "Allow Bash? boil"
+state = happen("critic", "PermissionRequest", tool_name="mcp__quiz", tool_input={"questions": ["?"]})[0]
+assert state["ask"] == "Allow mcp__quiz?"
 state = happen("critic", "PostToolUse", permission_mode="plan")[0]
 assert (state["state"], state["ask"]) == ("planning", None)
 assert happen("critic", "Interrupt")[0]["state"] == "idle"
+assert happen("critic", "SessionEnd", reason="clear")[0]["state"] == "idle"
+assert happen("critic", "SessionEnd", reason="other")[0]["state"] == "ended"
