@@ -33,10 +33,12 @@ end
 local function sort_out(agent, now)
   local age = now - agent.at
   local group, why
-  if agent.state == "ended" then
+  if agent.state == "ended" or (agent.stopped and agent.state == "idle") then
     return nil
   elseif agent.state == "failed" then
     group, why = "Failed", "Claude Code reported an error: " .. agent.ask
+  elseif agent.stopped then
+    group, why = "Failed", "Claude Code stopped before it finished."
   elseif agent.state == "needs you" then
     group, why = "Needs you", agent.ask
   elseif agent.state == "idle" then
@@ -80,7 +82,7 @@ local function read(block)
   local file = io.open(rex.fs.home_dir() .. "/.agent-view/record.jsonl")
   local size = file and file:seek("end") or 0
   if not block.offset or size < block.offset then -- The first time, or the record was erased.
-    block.agents = {}
+    block.agents, block.checked = {}, nil
     block.offset = math.max(0, size - RECENT)
   end
   if not file then
@@ -96,6 +98,38 @@ local function read(block)
     if agent and agent.kind == "agent" then
       block.agents[agent.id] = agent
     end
+  end
+end
+
+-- Return what is running in an agent's pane, or nil and whether the pane is closed.
+local function running(id)
+  local pane = rex.block(id)
+  if pane then
+    return pane:process()
+  end
+  -- A block can only reach panes in its own session, so this asks the rex command about the others.
+  local asked = rex.exec({ "rex", "block", "call", "-b", id, "process" })
+  if asked and asked.code == 0 then
+    return rex.json.decode(asked.stdout)
+  end
+  return nil, asked and asked.stderr:find("not found") ~= nil
+end
+
+-- The recorder can't tell when an agent is killed, but Rex can. This checks one agent at a time,
+-- because the block handles no keys while it waits for an answer.
+local function check_next(block)
+  local id, agent = next(block.agents, block.checked)
+  block.checked = id
+  if not agent or agent.state == "ended" or agent.stopped then
+    return -- A new line in the record clears `stopped`.
+  end
+  local process, closed = running(id)
+  if process then
+    -- Back at the shell prompt, Claude Code is no longer running there.
+    local program = process.foreground and process.foreground.name or ""
+    agent.stopped = process.last_exit ~= nil or program:find("sh$") ~= nil
+  else
+    agent.stopped = closed == true -- With no answer, wait for the next check.
   end
 end
 
@@ -204,6 +238,9 @@ rex.block_type({
     read(block)
     block:every(1, function()
       read(block)
+    end)
+    block:every(0.2, function()
+      check_next(block)
     end)
   end,
   draw = draw,

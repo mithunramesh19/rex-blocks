@@ -46,7 +46,7 @@ it too. An agent can ask who needs you with `rex block call -b agents agents`.
 | Group | What it means |
 |---|---|
 | Needs you | It asked a question with choices, or asked for permission. |
-| Failed | Claude Code reported an error. |
+| Failed | Claude Code reported an error, or stopped before it finished. |
 | Working | It's working on your message, or another agent's. |
 | Done | It finished its last turn. |
 
@@ -58,8 +58,6 @@ The record stays on your computer. It holds your agents' questions, so don't sha
 recording, run `claude plugin uninstall agent-view@rex-blocks`. To erase it, delete `~/.agent-view`.
 
 ## What it can miss
-
-An agent that is killed while it works stays in Working.
 
 An agent needs you when Claude Code asks a question with choices or asks for permission. A question at
 the end of an ordinary reply isn't noticed. After you give permission for a command, the agent still
