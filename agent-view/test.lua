@@ -5,6 +5,8 @@ local home = os.tmpname()
 os.remove(home)
 assert(os.execute("mkdir -p " .. home .. "/.agent-view") == 0, "the test folder exists")
 local now = 1000000
+local panes = {}
+local focused, ran
 
 local function same(text)
   return text
@@ -12,6 +14,13 @@ end
 rex = {
   block_type = function(definition)
     agents = definition
+  end,
+  block = function(id)
+    return panes[id]
+  end,
+  exec = function(command)
+    ran = command
+    return { code = 3, stderr = "Error: block target not found" }
   end,
   fs = {
     home_dir = function()
@@ -25,6 +34,11 @@ rex = {
       return read and read()
     end,
     array = same,
+  },
+  session = {
+    focus_block = function(target)
+      focused = target.block_id
+    end,
   },
   text = { pad = same, truncate = same },
   time = {
@@ -47,6 +61,7 @@ local function record(text)
 end
 
 local function add(name, state, minutes, ask)
+  panes[name] = { session_id = "here" }
   record(
     (
       '{"kind": "agent", "id": "%s", "name": "%s", "state": "%s", "at": %d, "ask": %s}'
@@ -98,21 +113,66 @@ record('"at": ' .. now .. "}\n")
 timers[1]()
 assert(shown():find("Working: tester"), "a complete line counts")
 
--- The block shows every agent, and why it needs you.
+-- Until you choose an agent, the first one is shown.
 local screen = { width = 80, height = 30, rows = {} }
 function screen:print(_, y, text)
   self.rows[y] = (self.rows[y] or "") .. text
 end
+agents.draw(block, screen)
+assert(block.shown == "waiting", "the first agent is shown")
+add("urgent", "needs you", 60 * 30, "Now?")
+timers[1]()
+agents.draw(block, screen)
+assert(block.shown == "urgent", "a new first agent is shown")
+add("urgent", "ended", 0)
+timers[1]()
+
+-- Down and Enter open the second agent's pane, and a click opens the one under it.
+screen.rows = {}
+agents.draw(block, screen)
+agents.key(block, { key = "down" })
+agents.key(block, { key = "enter" })
+assert(focused == "new", "Enter opens the chosen agent's pane")
+for y, text in pairs(screen.rows) do
+  if text:find("limited") then
+    agents.on.mouse(block, { kind = "press", y = y })
+  end
+end
+assert(focused == "limited", "a click opens that agent's pane")
+
+-- A pane in another Rex session opens with the rex command.
+panes.limited = nil
+agents.key(block, { key = "enter" })
+assert(ran[3] == "focus" and ran[4] == "limited", "it asks the rex command")
+
+-- On a short screen, the list scrolls to the agent you chose, down and then up.
 local function visible(name)
   screen.rows = {}
   agents.draw(block, screen)
   return table.concat(screen.rows, "\n", 2, screen.height - 1):find(name) ~= nil
 end
-assert(visible("Which one%?") and visible("writer"), "the list shows")
+screen.height = 7
+for _ = 1, 9 do
+  agents.key(block, { key = "down" })
+end
+assert(visible("writer") and not visible("waiting"), "the list scrolls down")
+for _ = 1, 9 do
+  agents.key(block, { key = "up" })
+end
+assert(visible("waiting"), "the list scrolls up")
+
+-- When the chosen agent ends, the next one is chosen, not the first.
+agents.key(block, { key = "down" })
+agents.draw(block, screen)
+add("new", "ended", 0)
+timers[1]()
+agents.draw(block, screen)
+assert(block.shown and block.shown ~= "waiting", "the choice stays in place")
 
 -- An agent can write anything, but not control the terminal.
 add("sly", "needs you", 60 * 26, "\27[2J")
 timers[1]()
+screen.height = 30
 assert(visible("%[2J") and not visible("\27"), "control characters are removed")
 
 -- Erasing the record empties the list.
