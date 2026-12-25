@@ -33,6 +33,9 @@ state = happen("critic", "PermissionRequest", tool_name="Bash", tool_input={"com
 assert state["ask"] == "Allow Bash? curl"
 state = happen("critic", "PermissionRequest", tool_name="Bash", tool_input={"command": "/fake-secret/run"})
 assert state["ask"] == "Allow Bash? run"
+issue = {"command": ["odd"], "description": "fake-secret"}
+state = happen("critic", "PermissionRequest", tool_name="mcp__issue", tool_input=issue)
+assert state["ask"] == "Allow mcp__issue?", "another tool's description isn't about a command"
 
 state = happen("critic", "PermissionRequest", tool_name="mcp__quiz", tool_input={"questions": ["?"]})
 assert state["ask"] == "Allow mcp__quiz?"
