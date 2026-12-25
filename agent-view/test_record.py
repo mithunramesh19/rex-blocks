@@ -1,5 +1,13 @@
 """Made-up conversations, in the shape that Claude Code 2.1 sends them."""
 
+import json
+import os
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+import record
 from record import rows
 
 lines = []
@@ -77,5 +85,19 @@ assert state["ask"] == "Allow mcp__quiz?"
 state = happen("critic", "PostToolUse", permission_mode="plan")[0]
 assert (state["state"], state["ask"]) == ("planning", None)
 assert happen("critic", "Interrupt")[0]["state"] == "idle"
+failed = happen("critic", "StopFailure", error="rate_limit")[0]
+assert (failed["state"], failed["ask"]) == ("failed", "rate_limit")
 assert happen("critic", "SessionEnd", reason="clear")[0]["state"] == "idle"
 assert happen("critic", "SessionEnd", reason="other")[0]["state"] == "ended"
+
+# A long record stays whole, even though the recorder reads only the end of it.
+home = tempfile.mkdtemp()
+path = Path(home, ".agent-view", "record.jsonl")
+path.parent.mkdir()
+old = json.dumps({"kind": "agent", "id": "critic", "at": 1}) + "\n"
+path.write_text(old * (record.RECENT // len(old) + 100))
+event = {"hook_event_name": "PreToolUse", "tool_input": {"command": "rex send -b critic hello"}}
+subprocess.run([sys.executable, record.__file__], input=json.dumps(event), text=True, check=True,
+               env={**os.environ, "HOME": home, "REX_BLOCK": "planner"})
+assert path.read_text().startswith(old)
+assert json.loads(path.read_text().splitlines()[-1])["from"] == "planner"

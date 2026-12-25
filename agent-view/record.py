@@ -3,7 +3,7 @@
 
   send     an agent ran a command that types into another pane
   message  an agent got a prompt or gave a reply: id, from, to, text, reply_to, sent, at
-  agent    an agent changed state: id, name, state, ask, at
+  agent    an agent changed state: id, name, state, ask, at. If it failed, ask is the error.
 
 Agents are named by their full Rex block id. A person is "you".
 """
@@ -20,8 +20,9 @@ import uuid
 from pathlib import Path
 
 RECORD = Path.home() / ".agent-view" / "record.jsonl"
+RECENT = 2_000_000  # Bytes. This holds hours of messages, and keeps every event fast.
 STATES = {"PermissionRequest": "needs you", "Interrupt": "idle", "Stop": "idle",
-          "SessionEnd": "ended"}
+          "StopFailure": "failed", "SessionEnd": "ended"}
 
 
 def says(command, prompt):
@@ -41,8 +42,8 @@ def find_send(lines, me, prompt):
     """Return the send that typed this prompt, or None if a person did."""
     now = time.time()
     # A send counts once for each pane, and for a minute, in case it goes to several panes.
-    used = [line["sent"] for line in lines if line["kind"] == "message"
-            and (line["to"] == me or now - line["at"] > 60)]
+    used = {line["sent"] for line in lines if line["kind"] == "message"
+            and (line["to"] == me or now - line["at"] > 60)}
     sends = [line for line in lines
              if line["kind"] == "send" and line["from"] != me and line["at"] not in used]
     for send in sends:
@@ -92,6 +93,8 @@ def rows(event, me, lines):
         ask = f"Allow {event['tool_name']}? {detail}".strip()
         if event["tool_name"] == "AskUserQuestion":
             ask = " ".join(question["question"] for question in given["questions"])
+    elif name == "StopFailure":
+        ask = event["error"]
     planning = event.get("permission_mode") == "plan"
     state = STATES.get(name) or ("planning" if planning else "working")
     if event.get("reason") == "clear":  # Typing /clear ends the session, but not the agent.
@@ -114,8 +117,10 @@ def main():
     RECORD.parent.mkdir(exist_ok=True)
     with RECORD.open("a+") as record:
         fcntl.flock(record, fcntl.LOCK_EX)  # Several agents write at once.
-        record.seek(0)
-        # shortcut: reads the whole record on each event. Start a new file when that gets slow.
+        start = max(0, os.path.getsize(RECORD) - RECENT)
+        record.seek(start)
+        if start:
+            record.readline()  # The first line is probably cut in half.
         added = rows(json.load(sys.stdin), me, [json.loads(line) for line in record])
         for line in added:
             if line["kind"] == "agent":
