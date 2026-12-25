@@ -163,12 +163,17 @@ happen("tester", "PermissionRequest", **other)
 happen("tester", "PostToolUse", **other)
 assert (last("tester")["state"], last("tester")["ask"]) == ("needs you", "Allow Bash? boil")
 
-# A question that you refused is closed when whoever asked it stops, and by an error.
+# A question that you refused is closed when whoever asked it stops, also with an error.
 happen("tester", "SubagentStop", agent_id="another")
 assert last("tester")["state"] == "needs you"
 happen("tester", "SubagentStop", agent_id="helper")
 assert last("tester")["state"] == "working"
 happen("tester", "PermissionRequest", **ask, agent_id="helper")
+happen("tester", "StopFailure", error="rate_limit")
+assert last("tester")["state"] == "needs you", "the helper's question is still open"
+happen("tester", "PostToolUseFailure", **ask, agent_id="helper")
+assert last("tester")["state"] == "working"
+happen("tester", "PermissionRequest", **ask)
 happen("tester", "StopFailure", error="rate_limit")
 assert last("tester")["state"] == "failed"
 happen("tester", "Stop")
@@ -237,6 +242,7 @@ def run():
                         "PATH": f"{home}:{os.environ['PATH']}"})
 
 
+path.with_name("key").touch(0o600)  # A full disk can leave it empty.
 run()
 assert path.read_text().startswith(old)
 assert json.loads(path.read_text().splitlines()[-1])["name"] == "planner"

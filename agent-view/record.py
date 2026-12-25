@@ -153,7 +153,7 @@ def rows(event, me, my_name, lines):
     asker, tool = event.get("agent_id"), event.get("tool_name")
     if name in ("PermissionRequest", "PostToolUse", "PostToolUseFailure"):
         still_open = [question for question in was_open if question[:2] != [asker, tool]]
-    elif name in ("Stop", "SubagentStop"):
+    elif name in ("Stop", "StopFailure", "SubagentStop"):
         still_open = [question for question in was_open if question[0] != asker]
     else:
         still_open = was_open if name == "PreToolUse" else []
@@ -184,7 +184,7 @@ def main():
     with RECORD.open("a+", errors="replace") as record:
         fcntl.flock(record, fcntl.LOCK_EX)  # Several agents write at once.
         key = RECORD.with_name("key")
-        if not key.exists():
+        if not key.exists() or key.stat().st_size != 32:  # A full disk can leave it empty.
             key.write_bytes(os.urandom(32))
         KEY = key.read_bytes()
         start = max(0, os.path.getsize(RECORD) - RECENT)
