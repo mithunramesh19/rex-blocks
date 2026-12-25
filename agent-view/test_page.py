@@ -24,6 +24,7 @@ lines = [agent(now - page.DAY - 1, "block:0000", "yesterday", "idle"),
          agent(now - 8, "block:2222", "critic", "working"),
          agent(now - 7, "block:3333", "critic", "idle"),
          agent(now - 6, "block:4444", "builder", "ended"),
+         agent(now - page.DAY - 1, "block:5555", "patient", "needs you"),
          message(now - 5, "you", "block:1111"),
          message(now - 4, "block:1111", "block:2222"),
          message(now - 3, "block:1111", "block:4444"),
@@ -32,11 +33,12 @@ shown = page.view(lines, now)
 
 # Each agent shows once, in its latest state. Agents that ended, or are a day old, are left out.
 assert [(a["name"], a["state"]) for a in shown["agents"]] == [
-    ("planner", "needs you"), ("critic 2222", "working"), ("critic 3333", "idle")]
+    ("planner", "needs you"), ("critic 2222", "working"), ("critic 3333", "idle"),
+    ("patient", "needs you")]
 assert [m["to"] for m in shown["messages"]] == ["block:1111", "block:2222"]
 
 # Colors stay the same when another agent ends.
-assert [a["number"] for a in shown["agents"]] == [1, 2, 3]
+assert [a["number"] for a in shown["agents"]] == [1, 2, 3, 5]
 
 # A line that is still being written waits.
 page.RECORD = Path(tempfile.mkdtemp(), "record.jsonl")

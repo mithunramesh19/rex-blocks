@@ -21,9 +21,12 @@ python3 rex-blocks/agent-view/page.py
 ```
 
 This opens the page at http://127.0.0.1:4123. Each agent has a column, and each message is an arrow.
-Click a message to read it, or an agent to go to its pane in Rex. An agent that needs you turns yellow.
+Click a message to read it, or an agent to go to its pane in Rex. An agent that needs you, or failed,
+turns yellow. A dashed arrow is a reply that stayed in the agent's own pane, so the other agent may not
+have seen it.
 
-The page shows the last day, and leaves out agents that have ended.
+The page shows the last day, and leaves out agents that have ended. About six
+agents fit on a laptop screen, and you scroll sideways for the rest.
 
 ## Your data
 
@@ -40,3 +43,6 @@ shows as needing you until the command ends.
 
 It knows who sent a message by finding the message's text in the command that sent it. If the text came
 from a file or a variable, it goes by timing, which can be wrong when you type at the same moment.
+
+An agent whose process was killed still shows as working. Each computer keeps its own record, so
+messages to an agent on another computer aren't joined up.

@@ -14,11 +14,15 @@ DAY = 24 * 60 * 60
 
 
 def view(lines, now):
-    """Return the agents that haven't ended, and the messages between them, from the last day."""
+    """Return the agents that haven't ended and their messages, from the last day.
+
+    An agent that needs you stays, however long it has waited.
+    """
     latest = {line["id"]: line for line in lines if line["kind"] == "agent"}  # The last line wins.
     # The page picks a color by this number, so an agent keeps its color when another one ends.
     agents = [{**agent, "number": number} for number, agent in enumerate(latest.values())
-              if agent["state"] != "ended" and agent["at"] > now - DAY]
+              if agent["state"] == "needs you"
+              or agent["state"] != "ended" and agent["at"] > now - DAY]
     names = [agent["name"] for agent in agents]
     # Panes can share a name, so those also get the end of their id.
     agents = [{**agent, "name": f"{agent['name']} {agent['id'][-4:]}"}

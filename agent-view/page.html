@@ -42,6 +42,7 @@
   .right::after { right: 0; border-left: 14px solid; border-right: 0 }
   .left::before { right: -7px }
   .left::after { left: 0; border-right: 14px solid; border-left: 0 }
+  .unsent { background: repeating-linear-gradient(90deg, currentColor 0 8px, transparent 8px 14px) }
   .new { animation: arrive 1.2s }
   @keyframes arrive { from { background: #ffe9bd } }
   @media (prefers-reduced-motion: reduce) { .new { animation: none } }
@@ -85,9 +86,13 @@ function people() {
   return [{ id: "you", name: "You", color: "#14202e" },
     ...data.agents.map((agent) => ({ ...agent, color: COLORS[agent.number % COLORS.length] }))];
 }
+const stuck = (agent) => ["needs you", "failed"].includes(agent.state);
 const find = (id) => people().find((person) => person.id === id);
 const clock = (at) =>
   new Date(at * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+
+// Claude Code only shows a reply in its own pane. An agent has to look there to see it.
+const unsent = (message) => message.reply_to && message.to !== "you";
 
 async function openPane(id) {
   let problem = "";
@@ -116,7 +121,9 @@ function row(message) {
     }));
   const text = make("span", { className: "text", textContent: start });
   text.style.cssText = `left: ${(from + to) / 2}%; width: max(${width}, 150px); padding: 0 12px`;
-  const arrow = make("span", { className: "arrow " + (to > from ? "right" : "left") });
+  const arrow = make("span", {
+    className: `arrow ${to > from ? "right" : "left"} ${unsent(message) ? "unsent" : ""}`,
+  });
   arrow.style.cssText = `left: ${Math.min(from, to)}%; width: ${width}; color: ${sender.color}`;
   lanes.append(text, arrow);
   const button = make("button", {
@@ -138,6 +145,9 @@ function detail() {
       make("h2", { textContent: `${ends[0].name} → ${ends[1].name}` }),
       make("div", { className: "quiet", textContent: clock(message.at) }),
       make("p", { textContent: message.text }),
+      make("p", { className: "quiet", textContent: unsent(message)
+        ? `This wasn't sent. ${ends[1].name} sees it only by looking at ${ends[0].name}'s pane.`
+        : "" }),
       ...ends.filter((end) => end.id !== "you").map((end) => make("button", {
         id: "open-" + end.id, textContent: `Open ${end.name}'s pane`,
         onclick: () => openPane(end.id),
@@ -153,9 +163,9 @@ function detail() {
 function draw() {
   const board = $("board"), focused = document.activeElement.id;
   const atEnd = board.scrollHeight - board.scrollTop - board.clientHeight < 20;
-  fill($("asks"), data.agents.filter((agent) => agent.state === "needs you")
+  fill($("asks"), data.agents.filter(stuck)
     .map((agent) => make("button", {
-      id: "ask-" + agent.id, textContent: `${agent.name} needs you: ${agent.ask}`,
+      id: "ask-" + agent.id, textContent: `${agent.name} ${agent.state}: ${agent.ask}`,
       onclick: () => openPane(agent.id),
     })));
   fill($("heads"), people().map((person) => {
@@ -164,7 +174,7 @@ function draw() {
     if (person.id === "you") return make("div", {}, name);
     return make("button", {
       id: "head-" + person.id, title: `Open ${person.name}'s pane`,
-      className: person.state === "needs you" ? "needs" : "", onclick: () => openPane(person.id),
+      className: stuck(person) ? "needs" : "", onclick: () => openPane(person.id),
     }, name, make("span", { className: "quiet", textContent: person.state }));
   }));
   fill($("rows"), data.messages.map(row));
