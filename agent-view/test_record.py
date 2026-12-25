@@ -136,12 +136,17 @@ happen("tester", "PermissionRequest", **other)
 happen("tester", "PostToolUse", **other)
 assert (last("tester")["state"], last("tester")["ask"]) == ("needs you", "Allow Bash? boil")
 
-# A question that you refused is closed when whoever asked it stops, and by an error.
+# A question that you refused is closed when whoever asked it stops, also with an error.
 happen("tester", "SubagentStop", agent_id="another")
 assert last("tester")["state"] == "needs you"
 happen("tester", "SubagentStop", agent_id="helper")
 assert last("tester")["state"] == "working"
 happen("tester", "PermissionRequest", **ask, agent_id="helper")
+happen("tester", "StopFailure", error="rate_limit")
+assert last("tester")["state"] == "needs you", "the helper's question is still open"
+happen("tester", "PostToolUseFailure", **ask, agent_id="helper")
+assert last("tester")["state"] == "working"
+happen("tester", "PermissionRequest", **ask)
 happen("tester", "StopFailure", error="rate_limit")
 assert last("tester")["state"] == "failed"
 happen("tester", "Stop")
