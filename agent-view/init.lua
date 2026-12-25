@@ -152,6 +152,12 @@ local function read(block)
   end
 end
 
+-- Run the rex command. Rex can give a block the REX_BLOCK of some other pane, and then the command only
+-- finds panes in that one's session. So this removes it.
+local function ask_rex(...)
+  return rex.exec({ "env", "-u", "REX_BLOCK", "rex", ... })
+end
+
 -- Return what is running in an agent's pane, or nil and whether the pane is closed.
 local function running(id)
   local pane = rex.block(id)
@@ -159,7 +165,7 @@ local function running(id)
     return pane:process()
   end
   -- A block can only reach panes in its own session, so this asks the rex command about the others.
-  local asked = rex.exec({ "rex", "block", "call", "-b", id, "process" })
+  local asked = ask_rex("block", "call", "-b", id, "process")
   if asked and asked.code == 0 then
     return rex.json.decode(asked.stdout)
   end
@@ -207,7 +213,7 @@ local function send(block, id, text)
   elseif agent.state == "needs you" then
     block.note = "Not sent. It's waiting for an answer, so press ⏎ and answer it in its pane."
   else
-    local asked = rex.exec({ "rex", "send", "--submit", "-b", id, "--", text })
+    local asked = ask_rex("send", "--submit", "-b", id, "--", text)
     local worked = asked and asked.code == 0
     block.note = (worked and "Sent to " or "Couldn't send it to ") .. agent.name .. "."
   end
@@ -221,7 +227,7 @@ local function stop(block, id)
   if not agent or agent.state ~= "working" and agent.state ~= "planning" or not check(agent) then
     block.note = "Nothing to stop. It isn't working right now."
   else
-    local asked = rex.exec({ "rex", "send-key", "-b", id, "esc" })
+    local asked = ask_rex("send-key", "-b", id, "esc")
     local worked = asked and asked.code == 0
     block.note = worked and "Asked " .. agent.name .. " to stop."
       or "Couldn't reach " .. agent.name .. "."
@@ -241,7 +247,7 @@ local function restart(block, id)
     block.note = "Can't restart it. The record doesn't say which conversation it had."
   else
     local command = "claude --resume " .. agent.session
-    local asked = rex.exec({ "rex", "send", "--submit", "-b", id, "--", command })
+    local asked = ask_rex("send", "--submit", "-b", id, "--", command)
     local worked = asked and asked.code == 0
     block.note = worked and "Restarted " .. agent.name .. ". Send it a message to carry on."
       or "Couldn't reach " .. agent.name .. "."
@@ -254,7 +260,7 @@ local function open(block, id)
     rex.session.focus_block({ session_id = pane.session_id, block_id = id })
     return
   end
-  local asked = rex.exec({ "rex", "block", "focus", id })
+  local asked = ask_rex("block", "focus", id)
   if asked and asked.code == 0 then
     block.note = "It's in another Rex session. Switch to that one to see it."
   else
