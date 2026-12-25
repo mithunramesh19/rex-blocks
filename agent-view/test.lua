@@ -20,6 +20,9 @@ rex = {
   end,
   exec = function(command)
     ran = command
+    if command[2] == "send" then
+      return { code = 0 }
+    end
     return { code = 3, stderr = "Error: block target not found" }
   end,
   fs = {
@@ -258,6 +261,62 @@ timers[1]()
 assert(visible("runner   1 sent, 1 got"), "old messages still count")
 screen.width = 80
 assert(not visible("What happened"), "a narrow block shows the list alone")
+
+-- M writes a message to the chosen agent, and Enter sends it.
+local function write(id, text)
+  ran, block.selected = nil, id
+  agents.draw(block, screen)
+  agents.key(block, { key = "m", text = "m" })
+  for letter in text:gmatch(".") do
+    agents.key(block, { key = letter, text = letter })
+  end
+end
+local function footer(text)
+  screen.rows = {}
+  agents.draw(block, screen)
+  return screen.rows[screen.height]:find(text, 1, true) ~= nil
+end
+local function sent()
+  return ran and ran[2] == "send" and ran[3] == "--submit" and ran[5] == "builder" and ran[7]
+end
+write("builder", "No tea")
+agents.on.paste(block, { text = "é" })
+agents.key(block, { key = "backspace" })
+assert(footer("Message builder: No tea▏"), "it shows what you wrote")
+agents.key(block, { key = "enter" })
+assert(sent() == "No tea", "it sends what you wrote")
+write("builder", " ")
+agents.key(block, { key = "enter" })
+assert(not sent() and footer("Message builder"), "an empty message isn't sent")
+write("builder", "No tea")
+agents.key(block, { key = "esc" })
+agents.key(block, { key = "enter" })
+assert(not sent() and focused == "builder", "Esc cancels, and then Enter opens the pane again")
+
+-- A message could answer an open question, or run as a command in a shell. So those aren't sent.
+write("builder", "yes")
+add("builder", "needs you", 0, "Delete everything?")
+agents.key(block, { key = "enter" })
+assert(not sent() and footer("waiting for an answer"), "a question isn't answered")
+add("builder", "working", 0)
+panes.builder = pane("zsh")
+write("builder", "rm it")
+agents.key(block, { key = "enter" })
+assert(not sent() and footer("isn't running"), "a shell gets nothing")
+panes.builder = pane("vim")
+write("builder", "rm it")
+agents.key(block, { key = "enter" })
+assert(not sent(), "a program that you opened in the shell gets nothing")
+add("builder", "working", 0)
+panes.builder.process = function()
+  return {}
+end
+write("builder", "rm it")
+agents.key(block, { key = "enter" })
+assert(not sent(), "an unknown program gets nothing")
+panes.builder = pane("claude")
+add("builder", "working", 0)
+timers[1]()
 
 -- An agent can write anything, but not control the terminal.
 add("sly", "needs you", 60 * 26, "\27[2J")
