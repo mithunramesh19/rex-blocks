@@ -29,7 +29,8 @@ rex = {
   -- Lines in this test are written as Lua, so that it needs no JSON library.
   json = {
     decode = function(line)
-      return assert(loadstring("return " .. line:gsub('"([%w]+)":', "%1 =")))()
+      local read = loadstring("return " .. line:gsub('"([%w_]+)":', "%1 ="))
+      return read and read()
     end,
     array = same,
   },
@@ -99,6 +100,7 @@ local function shown()
   return table.concat(list, ", ")
 end
 
+record('"id": "cut", {"kind": "agent"}\n') -- Reading can start in the middle of a line.
 add("writer", "idle", 1)
 add("old", "idle", 60 * 25)
 add("closed", "ended", 1)

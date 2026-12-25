@@ -100,8 +100,8 @@ local function read(block)
   block.offset = block.offset + #text
   for line in text:gmatch("[^\n]+") do
     if line:find('"kind": "agent"', 1, true) then
-      local whole, agent = pcall(rex.json.decode, line) -- The first line may be cut in half.
-      if whole then
+      local agent = rex.json.decode(line) -- The first line may be cut in half, which gives nil.
+      if agent then
         block.agents[agent.id] = agent
       end
     end
