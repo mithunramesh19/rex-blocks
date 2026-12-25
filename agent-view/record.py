@@ -1,23 +1,66 @@
-"""Claude Code runs this on every event listed in hooks/hooks.json. It adds a line to
-~/.agent-view/record.jsonl that says what the agent is doing now: id, name, state, ask, doing, at.
-Ask is what it needs from you, or the error if it failed. Doing is the command it runs.
+"""Claude Code runs this on every event listed in hooks/hooks.json. It adds lines to
+~/.agent-view/record.jsonl. There are three kinds of line:
 
-Agents are named by their full Rex block id.
+  send     an agent ran a command that types into another pane. This finds a message's sender.
+  message  an agent got a prompt or gave a reply: id, from, to, text, reply_to, sent, at
+  agent    an agent changed state: id, name, state, ask, doing, at. If it failed, ask is the error.
+           While it runs a command, doing says what the command is for.
+
+Agents are named by their full Rex block id. A person is "you".
 """
 
 import fcntl
 import json
 import os
 import re
+import shlex
 import subprocess
 import sys
 import time
+import uuid
 from pathlib import Path
 
 RECORD = Path.home() / ".agent-view" / "record.jsonl"
-RECENT = 2_000_000  # Bytes. Enough to know every agent's state, and quick to read.
+RECENT = 2_000_000  # Bytes. This holds hours of messages, and keeps every event fast.
 STATES = {"PermissionRequest": "needs you", "Interrupt": "idle", "Stop": "idle",
           "StopFailure": "failed", "SessionEnd": "ended"}
+
+
+def says(command, prompt):
+    """Check whether a shell command has the prompt written in it."""
+    unescaped = re.sub(r'\\([$`"\\])', r"\1", command)
+    if len(prompt) > 20 and (prompt in command or prompt in unescaped):
+        return True  # Shorter words could be part of anything, so they have to match exactly.
+    words = shlex.shlex(command, posix=True, punctuation_chars=True)
+    words.whitespace_split = True
+    try:
+        return prompt in [word.strip() for word in words]
+    except ValueError:
+        return False  # Not every shell command can be split this way.
+
+
+def find_send(lines, me, prompt):
+    """Return the send that typed this prompt, or None if a person did."""
+    now = time.time()
+    # A send counts once for each pane, and for a minute, in case it goes to several panes.
+    used = {line["sent"] for line in lines if line["kind"] == "message"
+            and (line["to"] == me or now - line["at"] > 60)}
+    sends = [line for line in lines
+             if line["kind"] == "send" and line["from"] != me and line["at"] not in used]
+    for send in sends:
+        if says(send["command"], prompt.strip()):
+            return send
+    # shortcut: text from a variable or a file can't be compared. It counts if the command is still
+    # running or ended in the last 2 seconds, so your own words could be taken for the agent's then.
+    # If you take longer than that to approve the command, its message shows as yours. Passing an id
+    # with each message would fix both.
+    for send in reversed(sends):
+        ended = next((line["at"] for line in lines if line["kind"] == "agent"
+                      and line["id"] == send["from"] and line["at"] > send["at"]
+                      and not line.get("doing")), now)
+        if re.search(r"[$`|<]", send["command"]) and now - ended < 2:
+            return send
+    return None
 
 
 def rows(event, me, lines):
@@ -25,8 +68,26 @@ def rows(event, me, lines):
     now = time.time()
     name = event["hook_event_name"]
     ask = doing = None
+    added = []
+    message = {"kind": "message", "id": uuid.uuid4().hex, "at": now}
     if name == "PreToolUse":
-        doing = event["tool_input"].get("description") or event["tool_input"]["command"]
+        command = event["tool_input"]["command"]
+        doing = event["tool_input"].get("description") or command
+        if re.search(r"\brex\b.*\bsend\s", command):
+            added.append({"kind": "send", "at": now, "from": me, "command": command})
+    elif name == "UserPromptSubmit":
+        send = find_send(lines, me, event["prompt"])
+        sender, sent = (send["from"], send["at"]) if send else ("you", now)
+        added.append({**message, "from": sender, "to": me, "text": event["prompt"],
+                      "reply_to": None, "sent": sent})
+    elif name == "Stop":
+        # shortcut: a reply goes to whoever wrote last. Two agents asking at once need more.
+        asked = [line for line in lines
+                 if line["kind"] == "message" and line["to"] == me and not line["reply_to"]]
+        text = event.get("last_assistant_message")
+        if asked and text:
+            added.append({**message, "from": me, "to": asked[-1]["from"], "text": text,
+                          "reply_to": asked[-1]["id"], "sent": now})
     elif name == "PermissionRequest":
         given = event["tool_input"]
         detail = given.get("command") or given.get("file_path") or ""
@@ -42,9 +103,10 @@ def rows(event, me, lines):
     # When it starts another command at the same time, your answer is still missing.
     states = [line["state"] for line in lines if line["kind"] == "agent" and line["id"] == me]
     if doing and states and states[-1] == "needs you":
-        return []
-    return [{"kind": "agent", "at": now, "id": me, "state": state, "ask": ask,
-             "doing": doing}]
+        return added
+    added.append({"kind": "agent", "at": now, "id": me, "state": state, "ask": ask,
+                  "doing": doing})
+    return added
 
 
 def pane_name(me):
@@ -67,7 +129,8 @@ def main():
             record.readline()  # The first line is probably cut in half.
         added = rows(json.load(sys.stdin), me, [json.loads(line) for line in record])
         for line in added:
-            line["name"] = pane_name(me)
+            if line["kind"] == "agent":
+                line["name"] = pane_name(me)
         record.write("".join(json.dumps(line) + "\n" for line in added))
 
 

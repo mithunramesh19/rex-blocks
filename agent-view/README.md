@@ -11,7 +11,7 @@ The recorder needs Python 3, and works in Rex 1.0.1 and the 1.1 preview.
 claude plugin install agent-view --marketplace mithunramesh19/rex-blocks
 ```
 
-Start Claude Code in a Rex pane, send it a message, then look at the record:
+Start Claude Code in two Rex panes, ask one to message the other, then look at the record:
 
 ```sh
 tail -f ~/.agent-view/record.jsonl
@@ -55,9 +55,9 @@ Agents that failed or finished more than a day ago are left out.
 
 ## Your data
 
-The record stays on your computer. It holds the commands your agents run and the questions they ask, so
-don't share it. To stop recording, run `claude plugin uninstall agent-view@rex-blocks`. To erase it,
-delete `~/.agent-view`.
+The record stays on your computer. It holds your prompts, your agents' replies and questions, and the
+commands they run, so don't share it. To stop recording, run `claude plugin uninstall
+agent-view@rex-blocks`. To erase it, delete `~/.agent-view`.
 
 ## What it can miss
 
@@ -66,3 +66,6 @@ the end of an ordinary reply isn't noticed. After you give permission for a comm
 shows as needing you until the command ends.
 
 If an agent runs several commands at once, the list forgets them all when the first one ends.
+
+It knows who sent a message by finding the message's text in the command that sent it. If the text came
+from a file or a variable, it goes by timing, which can be wrong when you type at the same moment.
