@@ -35,6 +35,11 @@ happen("tester", "PermissionRequest", tool_name="Bash", tool_input={"command": "
 assert runs("tester", "ls") == []
 assert happen("tester", "PostToolUse")[0]["state"] == "working"
 
+# A running command can have a password in it too, and it has to show as running all the same.
+assert runs("planner", "PASSWORD=fake-secret make")[0]["doing"] == "a command"
+assert runs("planner", "curl fake-secret")[0]["doing"] == "curl"
+happen("planner", "PostToolUse")
+
 # An agent needs a person until something else happens.
 asks = {"questions": [{"question": "Which cup?"}]}
 state = happen("critic", "PermissionRequest", tool_name="AskUserQuestion", tool_input=asks)[0]
