@@ -11,7 +11,7 @@ Agents are named by their full Rex block id. A person is "you".
 """
 
 import fcntl
-import hashlib
+import hmac
 import json
 import os
 import re
@@ -24,6 +24,7 @@ from pathlib import Path
 
 RECORD = Path.home() / ".agent-view" / "record.jsonl"
 RECENT = 2_000_000  # Bytes. This holds hours of messages, and keeps every event fast.
+KEY = b""  # For the fingerprints. main() reads it from its own file.
 STATES = {"PermissionRequest": "needs you", "Interrupt": "idle", "Stop": "idle",
           "StopFailure": "failed", "SessionEnd": "ended"}
 
@@ -35,7 +36,13 @@ def about(tool_input):
 
 
 def fingerprint(text):
-    return hashlib.sha256(text.strip().encode()).hexdigest()
+    """Return a code that only the same text gives, and that nobody can guess from without the key."""
+    return hmac.new(KEY, text.strip().encode(errors="replace"), "sha256").hexdigest()
+
+
+def heredocs(text):
+    found = re.findall(r"<<-?[ \t]*['\"]?(\w+)['\"]?\n(.*?)\n[ \t]*\1\b", text, re.S)
+    return [body for _, body in found]
 
 
 def typed(command):
@@ -43,17 +50,19 @@ def typed(command):
 
     The command itself can have a password in it, so it's never saved.
     """
-    parts = re.split(r"\brex\b[^;&|\n]*?\bsend\s", command.replace("\\\n", ""))[1:]
-    texts = re.findall(r"<<-?\s*['\"]?(\w+)['\"]?\n(.*?)\n\s*\1\b", "".join(parts), re.S)
-    texts = [text for _, text in texts]
+    command = command[:20_000].replace("\\\n", "")
+    parts = re.split(r"\brex\b[^;&|\n]{0,200}?\bsend\s", command)[1:]
+    texts = []
     for part in parts:
         words = shlex.shlex(part, posix=True, punctuation_chars=";&|<>()\n")
-        words.whitespace, words.whitespace_split = " \t", True
+        words.whitespace, words.commenters, words.whitespace_split = " \t", "", True
         try:
             for word in words:
-                if word and set(word) <= set(";&|\n"):
-                    break  # The next command isn't part of the message.
-                texts += [word, re.sub(r'\\([$`"\\])', r"\1", word)]
+                if word and set(word) <= set(words.punctuation_chars):
+                    if word == "<<":
+                        texts += heredocs(part)
+                    break  # What follows isn't part of the message.
+                texts += [word, re.sub(r'\\([$`"\\])', r"\1", word), *heredocs(word)]
         except ValueError:
             pass  # Not every shell command can be split this way.
     return sorted({fingerprint(text) for text in texts}) if parts else None
@@ -112,7 +121,7 @@ def rows(event, me, lines):
                           "reply_to": asked[-1]["id"], "sent": now})
     elif name == "PermissionRequest":
         given = event["tool_input"]
-        detail = given.get("file_path") or about(given)
+        detail = about(given) if event["tool_name"] == "Bash" else given.get("file_path") or ""
         ask = f"Allow {event['tool_name']}? {detail}".strip()
         if event["tool_name"] == "AskUserQuestion":
             ask = " ".join(question["question"] for question in given["questions"])
@@ -142,6 +151,7 @@ def pane_name(me):
 
 
 def main():
+    global KEY
     me = os.environ.get("REX_BLOCK")
     if not me:
         return  # This agent isn't running in Rex.
@@ -150,6 +160,10 @@ def main():
     RECORD.parent.mkdir(exist_ok=True)
     with RECORD.open("a+", errors="replace") as record:
         fcntl.flock(record, fcntl.LOCK_EX)  # Several agents write at once.
+        key = RECORD.with_name("key")
+        if not key.exists():
+            key.write_bytes(os.urandom(32))
+        KEY = key.read_bytes()
         start = max(0, os.path.getsize(RECORD) - RECENT)
         record.seek(start)
         if start:
@@ -157,9 +171,11 @@ def main():
         lines, last = [], "\n"
         for last in record:
             try:
-                lines.append(json.loads(last))
+                line = json.loads(last)
             except ValueError:
-                pass  # This line is damaged, such as when the disk was full. The others still count.
+                continue  # This line is damaged, such as when the disk was full. The others still count.
+            if isinstance(line, dict) and "kind" in line:
+                lines.append(line)
         added = rows(json.load(sys.stdin), me, lines)
         for line in added:
             if line["kind"] == "agent":
