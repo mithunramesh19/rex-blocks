@@ -164,7 +164,7 @@ old = json.dumps({"kind": "agent", "id": "critic", "at": 1}) + "\n"
 path.write_text(old * (record.RECENT // len(old) + 100))
 Path(home, "rex").write_text("#!/bin/sh\necho 'label: planner'\n")
 Path(home, "rex").chmod(0o755)
-path.with_name("key").touch()  # A full disk can leave it empty.
+path.with_name("key").touch(0o600)  # A full disk can leave it empty.
 event = {"hook_event_name": "PreToolUse", "tool_input": {"command": "rex send -b critic hello"}}
 subprocess.run([sys.executable, record.__file__], input=json.dumps(event), text=True, check=True,
                env={**os.environ, "HOME": home, "REX_BLOCK": "planner",
