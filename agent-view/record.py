@@ -29,8 +29,8 @@ STATES = {"PermissionRequest": "needs you", "Interrupt": "idle", "Stop": "idle",
 
 def about(tool_input):
     """Say what a command is for, without the command itself, because it can have a password in it."""
-    program = re.match(r"[\w./-]+(?=\s|$)", tool_input.get("command", ""))
-    return tool_input.get("description") or (program.group() if program else "")
+    program = re.match(r"(?:[\w.-]*/)*([\w.-]+)(?=\s|$)", tool_input.get("command", ""))
+    return tool_input.get("description") or (program.group(1) if program else "")
 
 
 def fingerprint(text):
