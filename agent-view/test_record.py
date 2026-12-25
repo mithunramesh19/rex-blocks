@@ -1,4 +1,4 @@
-"""Made-up events, in the shape that Claude Code 2.1 sends them."""
+"""Made-up conversations, in the shape that Claude Code 2.1 sends them."""
 
 import json
 import os
@@ -24,6 +24,56 @@ def runs(who, command):
     return happen(who, "PreToolUse", tool_name="Bash", tool_input={"command": command})
 
 
+# A person asks the planner, the planner asks the critic, and the critic replies.
+happen("planner", "UserPromptSubmit", prompt="Ask the critic about tea")
+runs("planner", "rex send -b critic 'Isn'\\''t tea better?' && rex send-key -b critic enter")
+question = happen("critic", "UserPromptSubmit", prompt="Isn't tea better?")[0]
+assert (question["from"], question["to"]) == ("planner", "critic")
+reply = happen("critic", "Stop", last_assistant_message="No, coffee.")[0]
+assert (reply["from"], reply["to"], reply["text"]) == ("critic", "planner", "No, coffee.")
+assert reply["reply_to"] == question["id"]
+answer = happen("planner", "Stop", last_assistant_message="The critic said no.")[0]
+assert answer["to"] == "you"
+
+# Each send counts once, so the same words typed later came from a person.
+assert happen("critic", "UserPromptSubmit", prompt="Isn't tea better?")[0]["from"] == "you"
+
+# Text from a file can't be compared, but the command that sent it is still running.
+runs("planner", 'rex send --submit -b "$critic" "$(cat question.txt)"')
+assert happen("critic", "UserPromptSubmit", prompt="And cocoa?")[0]["from"] == "planner"
+
+# This one was refused a while ago, so a person typed the next prompt.
+runs("planner", 'rex send --submit -b "$critic" "$(cat question.txt)"')
+happen("planner", "Stop", last_assistant_message="I wasn't allowed to.")
+for line in lines:
+    line["at"] -= 5
+    line["sent"] = line.get("sent", 0) - 5
+assert happen("critic", "UserPromptSubmit", prompt="And cocoa?")[0]["from"] == "you"
+
+# Long text inside a command is found, however long the critic was busy.
+runs("planner", "rex send -b critic \"$(cat <<'EOF'\nWould you like \"iced\" tea instead?\nEOF\n)\"")
+lines[-1]["at"] -= 600
+iced = happen("critic", "UserPromptSubmit", prompt='Would you like "iced" tea instead?')[0]
+assert iced["from"] == "planner"
+
+# So is text with escaped characters.
+runs("planner", 'rex send -b critic "Would \\`milk\\` for \\$5 be better?"')
+lines[-1]["at"] -= 600
+milk = happen("critic", "UserPromptSubmit", prompt="Would `milk` for $5 be better?")[0]
+assert milk["from"] == "planner"
+
+# An old send that already arrived doesn't count when a person types the same words elsewhere.
+runs("planner", "rex send -b critic continue")
+assert happen("critic", "UserPromptSubmit", prompt="continue")[0]["from"] == "planner"
+for line in lines:
+    line["at"] -= 100
+    line["sent"] = line.get("sent", 0) - 100
+assert happen("builder", "UserPromptSubmit", prompt="continue")[0]["from"] == "you"
+
+# Commands that don't type into a pane aren't messages.
+assert runs("planner", "rex block list")[0]["kind"] == "agent"
+assert runs("planner", 'rex send-key -b "$critic" enter')[0]["kind"] == "agent"
+
 # A command shows while it runs, by what it's for if the agent said so.
 assert runs("planner", "make")[0]["doing"] == "make"
 test = {"command": "npm test", "description": "Run the tests"}
@@ -34,6 +84,13 @@ assert happen("planner", "PostToolUse")[0]["doing"] is None
 happen("tester", "PermissionRequest", tool_name="Bash", tool_input={"command": "boil"})
 assert runs("tester", "ls") == []
 assert happen("tester", "PostToolUse")[0]["state"] == "working"
+
+# A second command doesn't mean that the one that sends a message has ended.
+runs("tester", 'rex send -b critic "$(cat long.txt)"')
+runs("tester", "ls")
+for line in lines:
+    line["at"] -= 5
+assert happen("critic", "UserPromptSubmit", prompt="A long text")[0]["from"] == "tester"
 
 # An agent needs a person until something else happens.
 asks = {"questions": [{"question": "Which cup?"}]}
@@ -60,7 +117,7 @@ old = json.dumps({"kind": "agent", "id": "critic", "at": 1}) + "\n"
 path.write_text(old * (record.RECENT // len(old) + 100))
 Path(home, "rex").write_text("#!/bin/sh\necho 'label: planner'\n")
 Path(home, "rex").chmod(0o755)
-event = {"hook_event_name": "PreToolUse", "tool_input": {"command": "make"}}
+event = {"hook_event_name": "PreToolUse", "tool_input": {"command": "rex send -b critic hello"}}
 subprocess.run([sys.executable, record.__file__], input=json.dumps(event), text=True, check=True,
                env={**os.environ, "HOME": home, "REX_BLOCK": "planner",
                     "PATH": f"{home}:{os.environ['PATH']}"})
