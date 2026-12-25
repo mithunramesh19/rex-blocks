@@ -308,6 +308,20 @@ write("builder", "rm it")
 agents.key(block, { key = "enter" })
 assert(not sent(), "a program that you opened in the shell gets nothing")
 add("builder", "working", 0)
+timers[1]()
+panes.builder = pane("vim")
+write("builder", "rm it")
+agents.key(block, { key = "enter" })
+assert(not sent(), "nor does a program that the block saw first")
+local names = { { name = "2.1.0", argv0 = "claude" }, { name = "node", script = "/bin/claude" } }
+for _, program in ipairs(names) do
+  panes.builder.process = function()
+    return { foreground = program }
+  end
+  write("builder", "tea")
+  agents.key(block, { key = "enter" })
+  assert(sent() == "tea", "Claude Code's program can have another name")
+end
 panes.builder.process = function()
   return {}
 end
