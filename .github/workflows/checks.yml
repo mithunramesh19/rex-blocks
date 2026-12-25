@@ -1,0 +1,44 @@
+# Runs check.sh on every pull request, and on main after a merge.
+name: Checks
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  checks:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      # Actions and tools are pinned, so a new release can't change our results.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install the Lua tools
+        run: |
+          mkdir "$RUNNER_TEMP/tools" && cd "$RUNNER_TEMP/tools"
+          github=https://github.com
+          curl -fsSL -o stylua.zip "$github/JohnnyMorganz/StyLua/releases/download/v2.7.0/stylua-linux-x86_64.zip"
+          curl -fsSL -o selene.zip "$github/Kampfkarren/selene/releases/download/0.33.0/selene-0.33.0-linux.zip"
+          curl -fsSL -o types.tar.gz "$github/LuaLS/lua-language-server/releases/download/3.19.4/lua-language-server-3.19.4-linux-x64.tar.gz"
+          sha256sum --check <<'SUMS'
+          0614b17b21f02f8ac6f39723c5a2f1920c3421ecefa4e5a79e0e7a871d821849  stylua.zip
+          713a9c35758e51ca008a00f6fdc2bdfe36504a04212f06e63013fa5a6fe41168  selene.zip
+          a43117ea088ff99c5b312e57c2d491d5fe4d31c9014550778d95aee1e356a558  types.tar.gz
+          SUMS
+          unzip -q stylua.zip
+          unzip -q selene.zip
+          chmod +x stylua selene
+          mkdir types && tar -xzf types.tar.gz -C types
+          echo "$PWD" >> "$GITHUB_PATH"
+          echo "$PWD/types/bin" >> "$GITHUB_PATH"
+          sudo apt-get update -q
+          sudo apt-get install -q -y luajit
+
+      - name: Run every check
+        run: ./check.sh

@@ -1,0 +1,6 @@
+# Tells selene that Rex provides a global called `rex`, on top of Lua 5.1.
+# types/rex.lua describes what's inside it.
+base: lua51
+globals:
+  rex:
+    any: true

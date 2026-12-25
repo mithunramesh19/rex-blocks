@@ -16,11 +16,10 @@ Lua or Rex. Instructions for agents are in [AGENTS.md](AGENTS.md).
 - Other comments give a reason the code can't show, such as a Rex limit or a choice we made.
 - Don't repeat the code in words. Teaching belongs in the walkthrough.
 
-## Automatic checks (planned)
+## Automatic checks
 
-The first pull request with code will add tests and style checks that GitHub runs on every pull
-request, and a rule on `main` that blocks merging while they fail. Automatic releases start when
-there's something to install.
+GitHub runs `./check.sh` on every pull request. Once this is on `main`, mit adds a rule that blocks
+merging while it fails. Automatic releases start when there's something to install.
 
 ## Independent review
 
