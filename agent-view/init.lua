@@ -94,9 +94,24 @@ local function remember(block, id, event)
   end
 end
 
+-- Count a message between an agent and someone else. Way is "sent" or "got".
+local function count(block, id, other, way)
+  local talks = block.talks[id] or {}
+  block.talks[id] = talks
+  if not talks[other] then
+    talks[other] = { sent = 0, got = 0 }
+    talks[#talks + 1] = other -- Keeps the order in which they first talked.
+  end
+  talks[other][way] = talks[other][way] + 1
+end
+
 local function take(block, line)
   if line.kind == "agent" then
     block.agents[line.id] = line
+    if line.state == "ended" then
+      block.events[line.id], block.talks[line.id] = nil, nil
+      return
+    end
     local text = line.state == "failed" and "Error: " .. line.ask or line.ask or line.doing
     if text then
       remember(block, line.id, { at = line.at, text = text })
@@ -107,6 +122,8 @@ local function take(block, line)
     remember(block, line.from, { at = line.at, text = line.text, to = line.to, unsent = unsent })
     if not unsent then
       remember(block, line.to, { at = line.at, text = line.text, from = line.from })
+      count(block, line.from, line.to, "sent")
+      count(block, line.to, line.from, "got")
     end
   end
 end
@@ -116,7 +133,7 @@ local function read(block)
   local file = io.open(rex.fs.home_dir() .. "/.agent-view/record.jsonl")
   local size = file and file:seek("end") or 0
   if not block.offset or size < block.offset then -- The first time, or the record was erased.
-    block.agents, block.events, block.checked = {}, {}, nil
+    block.agents, block.events, block.talks, block.checked = {}, {}, {}, nil
     block.offset = math.max(0, size - RECENT)
   end
   if not file then
@@ -199,34 +216,24 @@ local function draw_detail(block, screen, agent, x, y, width)
   put(agent.name, INK, true)
   local heard = ago(rex.time.now() - agent.at)
   put(agent.group .. ", last heard " .. (heard == "now" and "just now" or heard .. " ago"), SOFT)
-  for _, line in ipairs(rex.text.wrap(agent.why or agent.doing or "", width)) do
-    put(line, COLORS[agent.group])
+  local why = rex.text.wrap(agent.why or agent.doing or "", width)
+  for i = 1, math.min(#why, 6) do -- A long command would push everything else off the pane.
+    put(why[i], COLORS[agent.group])
   end
 
-  local events = block.events[agent.id] or {}
-  local others, count = {}, {}
-  for _, event in ipairs(events) do
-    local other = event.to or event.from
-    if other and not event.unsent then
-      if not count[other] then
-        others[#others + 1] = other
-        count[other] = { sent = 0, got = 0 }
-      end
-      local way = event.to and "sent" or "got"
-      count[other][way] = count[other][way] + 1
-    end
-  end
-  if #others > 0 then
+  local talks = block.talks[agent.id]
+  if talks then
     put("", SOFT)
     put("Talks to", INK, true)
-    for _, other in ipairs(others) do
-      local sent, got = count[other].sent, count[other].got
+    for _, other in ipairs(talks) do
+      local sent, got = talks[other].sent, talks[other].got
       put(("%s   %d sent, %d got"):format(name_of(block, other), sent, got), SOFT)
     end
   end
 
   put("", SOFT)
   put("What happened", INK, true)
+  local events = block.events[agent.id] or {}
   for i = #events, 1, -1 do
     local event = events[i]
     local text = event.text
@@ -313,6 +320,7 @@ local function draw(block, screen)
     width = math.floor(width / 2)
     draw_detail(block, screen, agents[selected], width + 3, top + 1, screen.width - width - 4)
   end
+  block.list_width = width
   local room = height - top - 1
   block.scroll = math.max(math.min(block.scroll or 0, first - 1, #lines - room), last - room, 0)
   for row = 1, room do
@@ -376,9 +384,9 @@ rex.block_type({
   end,
   on = {
     mouse = function(block, event)
-      local id = event.kind == "press" and block.clicks[event.y]
+      local id = event.kind == "press" and event.x <= block.list_width and block.clicks[event.y]
       if id then
-        block.selected = id
+        block.selected, block.shown = id, id
         open(block, id)
       end
     end,

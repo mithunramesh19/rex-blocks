@@ -40,7 +40,11 @@ rex = {
     end,
   },
   text = { pad = same, truncate = same, width = string.len, wrap = function(text)
-    return { text }
+    local lines = {}
+    for line in text:gmatch("[^\n]+") do
+      lines[#lines + 1] = line
+    end
+    return lines
   end },
   time = {
     now = function()
@@ -164,7 +168,7 @@ agents.key(block, { key = "enter" })
 assert(focused == "new", "Enter opens the chosen agent's pane")
 for y, text in pairs(screen.rows) do
   if text:find("limited") then
-    agents.on.mouse(block, { kind = "press", y = y })
+    agents.on.mouse(block, { kind = "press", x = 5, y = y })
   end
 end
 assert(focused == "limited", "a click opens that agent's pane")
@@ -222,6 +226,20 @@ assert(visible("runner   1 sent, 1 got"), "it counts messages both ways")
 assert(visible("from runner: Is it ready%?"), "it shows what the agent heard")
 assert(visible("to runner: Yes, it is%."), "it shows what the agent sent")
 assert(visible("said, but didn't send: Nearly%."), "it marks a reply that wasn't sent")
+
+-- Clicking the detail opens nothing.
+focused = nil
+for y = 1, screen.height do
+  agents.on.mouse(block, { kind = "press", x = 100, y = y })
+end
+assert(not focused, "a click on the right side isn't a click on the list")
+
+-- Neither a long question nor a busy day hides who it talks to.
+for i = 1, 100 do
+  add("waiting", "needs you", 1, i .. ("\\nmore"):rep(40))
+end
+timers[1]()
+assert(visible("runner   1 sent, 1 got"), "old messages still count")
 screen.width = 80
 assert(not visible("What happened"), "a narrow block shows the list alone")
 
