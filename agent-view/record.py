@@ -1,6 +1,6 @@
 """Claude Code runs this on every event listed in hooks/hooks.json. It adds a line to
-~/.agent-view/record.jsonl that says what the agent is doing now: id, name, state, ask, at. Ask
-is what it needs from you, or the error if it failed.
+~/.agent-view/record.jsonl that says what the agent is doing now: id, name, state, ask, doing, at.
+Ask is what it needs from you, or the error if it failed. Doing is the command it runs.
 
 Agents are named by their full Rex block id.
 """
@@ -15,15 +15,19 @@ import time
 from pathlib import Path
 
 RECORD = Path.home() / ".agent-view" / "record.jsonl"
+RECENT = 2_000_000  # Bytes. Enough to know every agent's state, and quick to read.
 STATES = {"PermissionRequest": "needs you", "Interrupt": "idle", "Stop": "idle",
           "StopFailure": "failed", "SessionEnd": "ended"}
 
 
-def state_line(event, me):
-    """Return the line to add for one event."""
+def rows(event, me, lines):
+    """Return the lines to add for one event."""
+    now = time.time()
     name = event["hook_event_name"]
-    ask = None
-    if name == "PermissionRequest":
+    ask = doing = None
+    if name == "PreToolUse":
+        doing = event["tool_input"].get("description") or event["tool_input"]["command"]
+    elif name == "PermissionRequest":
         given = event["tool_input"]
         detail = given.get("command") or given.get("file_path") or ""
         ask = f"Allow {event['tool_name']}? {detail}".strip()
@@ -35,7 +39,12 @@ def state_line(event, me):
     state = STATES.get(name) or ("planning" if planning else "working")
     if event.get("reason") == "clear":  # Typing /clear ends the session, but not the agent.
         state = "idle"
-    return {"kind": "agent", "at": time.time(), "id": me, "state": state, "ask": ask}
+    # When it starts another command at the same time, your answer is still missing.
+    states = [line["state"] for line in lines if line["kind"] == "agent" and line["id"] == me]
+    if doing and states and states[-1] == "needs you":
+        return []
+    return [{"kind": "agent", "at": now, "id": me, "state": state, "ask": ask,
+             "doing": doing}]
 
 
 def pane_name(me):
@@ -50,10 +59,16 @@ def main():
     # Agents' conversations are private, so only this account can read the record.
     os.umask(0o077)
     RECORD.parent.mkdir(exist_ok=True)
-    with RECORD.open("a") as record:
+    with RECORD.open("a+") as record:
         fcntl.flock(record, fcntl.LOCK_EX)  # Several agents write at once.
-        line = {**state_line(json.load(sys.stdin), me), "name": pane_name(me)}
-        record.write(json.dumps(line) + "\n")
+        start = max(0, os.path.getsize(RECORD) - RECENT)
+        record.seek(start)
+        if start:
+            record.readline()  # The first line is probably cut in half.
+        added = rows(json.load(sys.stdin), me, [json.loads(line) for line in record])
+        for line in added:
+            line["name"] = pane_name(me)
+        record.write("".join(json.dumps(line) + "\n" for line in added))
 
 
 if __name__ == "__main__":
