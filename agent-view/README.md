@@ -67,7 +67,7 @@ texts, which can hold something private, so don't share the file:
 - When it asks for permission: the tool, and the file's path or the same description.
 
 It doesn't save commands, their output or the contents of files. It can't recognize a password: one that
-Claude writes in a question or a description is saved.
+Claude writes in a question or a description is saved, and so is one that is a command's first word.
 
 ## What it can miss
 
