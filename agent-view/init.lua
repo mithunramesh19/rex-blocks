@@ -94,16 +94,36 @@ local function remember(block, id, event)
   end
 end
 
+-- Count a message between an agent and someone else. Way is "sent" or "got".
+local function count(block, id, other, way)
+  local talks = block.talks[id] or {}
+  block.talks[id] = talks
+  if not talks[other] then
+    talks[other] = { sent = 0, got = 0 }
+    talks[#talks + 1] = other -- Keeps the order in which they first talked.
+  end
+  talks[other][way] = talks[other][way] + 1
+end
+
 local function take(block, line)
   if line.kind == "agent" then
     block.agents[line.id] = line
     if line.state == "ended" then
-      block.events[line.id] = nil
+      block.events[line.id], block.talks[line.id] = nil, nil
       return
     end
     local text = line.state == "failed" and "Error: " .. line.ask or line.ask or line.doing
     if text then
       remember(block, line.id, { at = line.at, text = text })
+    end
+  elseif line.kind == "message" then
+    -- A reply to another agent only shows in the pane of whoever wrote it.
+    local unsent = line.reply_to and line.to ~= "you"
+    remember(block, line.from, { at = line.at, text = line.text, to = line.to, unsent = unsent })
+    if not unsent then
+      remember(block, line.to, { at = line.at, text = line.text, from = line.from })
+      count(block, line.from, line.to, "sent")
+      count(block, line.to, line.from, "got")
     end
   end
 end
@@ -113,7 +133,7 @@ local function read(block)
   local file = io.open(rex.fs.home_dir() .. "/.agent-view/record.jsonl")
   local size = file and file:seek("end") or 0
   if not block.offset or size < block.offset then -- The first time, or the record was erased.
-    block.agents, block.events, block.checked = {}, {}, nil
+    block.agents, block.events, block.talks, block.checked = {}, {}, {}, nil
     block.offset = math.max(0, size - RECENT)
   end
   if not file then
@@ -178,7 +198,11 @@ local function open(block, id)
   end
 end
 
--- Show the chosen agent on the right: what it needs and what happened.
+local function name_of(block, id)
+  return id == "you" and "you" or block.agents[id] and block.agents[id].name or "an agent that left"
+end
+
+-- Show the chosen agent on the right: what it needs, who it talks to and what happened.
 local function draw_detail(block, screen, agent, x, y, width)
   local bottom = screen.height - 1
   local function put(text, color, bold)
@@ -197,12 +221,30 @@ local function draw_detail(block, screen, agent, x, y, width)
     put(why[i], COLORS[agent.group])
   end
 
+  local talks = block.talks[agent.id]
+  if talks then
+    put("", SOFT)
+    put("Talks to", INK, true)
+    for _, other in ipairs(talks) do
+      local sent, got = talks[other].sent, talks[other].got
+      put(("%s   %d sent, %d got"):format(name_of(block, other), sent, got), SOFT)
+    end
+  end
+
   put("", SOFT)
   put("What happened", INK, true)
   local events = block.events[agent.id] or {}
   for i = #events, 1, -1 do
     local event = events[i]
-    put(("%4s  %s"):format(ago(rex.time.now() - event.at), event.text), SOFT)
+    local text = event.text
+    if event.unsent then
+      text = "said, but didn't send: " .. text
+    elseif event.to then
+      text = "to " .. name_of(block, event.to) .. ": " .. text
+    elseif event.from then
+      text = "from " .. name_of(block, event.from) .. ": " .. text
+    end
+    put(("%4s  %s"):format(ago(rex.time.now() - event.at), text), SOFT)
   end
 end
 
