@@ -40,6 +40,9 @@ You need Rex Server 1.1.0-preview.2 or later, which `rex server status` shows.
    rex block new --label agents io.github.mithunramesh19.agents
    ```
 
+If the block is at least 96 columns wide, the right side shows the chosen agent: what it
+needs, and what happened.
+
 Choose an agent with the up and down arrows, and press Enter to open its pane. Clicking an agent opens
 it too. An agent can ask who needs you with `rex block call -b agents agents`.
 

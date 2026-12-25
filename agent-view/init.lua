@@ -4,6 +4,8 @@
 local RECENT = 20e6 -- Bytes. Reading more than this at the start would be slow.
 local QUIET = 15 * 60
 local DAY = 24 * 60 * 60
+local WIDE = 96 -- Columns. A narrower block shows the list alone.
+local KEPT = 100 -- How many events to keep for each agent.
 local GROUPS = { "Needs you", "Failed", "Quiet", "Working", "Done" }
 local COLORS = {
   ["Needs you"] = "#ffb52b",
@@ -82,12 +84,36 @@ local function listed(block)
   return shown
 end
 
+-- Keep an event for an agent's "What happened".
+local function remember(block, id, event)
+  local events = block.events[id] or {}
+  block.events[id] = events
+  events[#events + 1] = event
+  if #events > KEPT then
+    table.remove(events, 1)
+  end
+end
+
+local function take(block, line)
+  if line.kind == "agent" then
+    block.agents[line.id] = line
+    if line.state == "ended" then
+      block.events[line.id] = nil
+      return
+    end
+    local text = line.state == "failed" and "Error: " .. line.ask or line.ask or line.doing
+    if text then
+      remember(block, line.id, { at = line.at, text = text })
+    end
+  end
+end
+
 -- Read what the recorder has added since the last time.
 local function read(block)
   local file = io.open(rex.fs.home_dir() .. "/.agent-view/record.jsonl")
   local size = file and file:seek("end") or 0
   if not block.offset or size < block.offset then -- The first time, or the record was erased.
-    block.agents, block.checked = {}, nil
+    block.agents, block.events, block.checked = {}, {}, nil
     block.offset = math.max(0, size - RECENT)
   end
   if not file then
@@ -99,9 +125,9 @@ local function read(block)
   file:close()
   block.offset = block.offset + #text
   for line in text:gmatch("[^\n]+") do
-    local agent = rex.json.decode(line) -- The first line may be cut in half, which gives nil.
-    if agent and agent.kind == "agent" then
-      block.agents[agent.id] = agent
+    local decoded = rex.json.decode(line) -- The first line may be cut in half, which gives nil.
+    if decoded then
+      take(block, decoded)
     end
   end
 end
@@ -149,6 +175,34 @@ local function open(block, id)
     block.note = "It's in another Rex session. Switch to that one to see it."
   else
     block.note = "Couldn't open that pane. It may be closed."
+  end
+end
+
+-- Show the chosen agent on the right: what it needs and what happened.
+local function draw_detail(block, screen, agent, x, y, width)
+  local bottom = screen.height - 1
+  local function put(text, color, bold)
+    if y < bottom then
+      text = rex.text.truncate((text:gsub("%c", " ")), width)
+      screen:print(x, y, paint(text, color, PAPER, bold))
+    end
+    y = y + 1
+  end
+
+  put(agent.name, INK, true)
+  local heard = ago(rex.time.now() - agent.at)
+  put(agent.group .. ", last heard " .. (heard == "now" and "just now" or heard .. " ago"), SOFT)
+  local why = rex.text.wrap(agent.why or agent.doing or "", width)
+  for i = 1, math.min(#why, 6) do -- A long command would push everything else off the pane.
+    put(why[i], COLORS[agent.group])
+  end
+
+  put("", SOFT)
+  put("What happened", INK, true)
+  local events = block.events[agent.id] or {}
+  for i = #events, 1, -1 do
+    local event = events[i]
+    put(("%4s  %s"):format(ago(rex.time.now() - event.at), event.text), SOFT)
   end
 end
 
@@ -220,6 +274,11 @@ local function draw(block, screen)
     end
   end
   local top = 3 + math.ceil(#marks / across)
+  if width >= WIDE and agents[selected] then
+    width = math.floor(width / 2)
+    draw_detail(block, screen, agents[selected], width + 3, top + 1, screen.width - width - 4)
+  end
+  block.list_width = width
   local room = height - top - 1
   block.scroll = math.max(math.min(block.scroll or 0, first - 1, #lines - room), last - room, 0)
   for row = 1, room do
@@ -283,7 +342,7 @@ rex.block_type({
   end,
   on = {
     mouse = function(block, event)
-      local id = event.kind == "press" and block.clicks[event.y]
+      local id = event.kind == "press" and event.x <= block.list_width and block.clicks[event.y]
       if id then
         block.selected, block.shown = id, id
         open(block, id)
