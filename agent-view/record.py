@@ -165,9 +165,11 @@ def main():
         lines, last = [], "\n"
         for last in record:
             try:
-                lines.append(json.loads(last))
+                line = json.loads(last)
             except ValueError:
-                pass  # This line is damaged, such as when the disk was full. The others still count.
+                continue  # This line is damaged, such as when the disk was full. The others still count.
+            if isinstance(line, dict) and "kind" in line:
+                lines.append(line)
         added = rows(json.load(sys.stdin), me, lines)
         for line in added:
             if line["kind"] == "agent":

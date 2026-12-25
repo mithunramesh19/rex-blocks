@@ -146,7 +146,7 @@ local function read(block)
   block.offset = block.offset + #text
   for line in text:gmatch("[^\n]+") do
     local decoded = rex.json.decode(line) -- The first line may be cut in half, which gives nil.
-    if decoded then
+    if type(decoded) == "table" then
       take(block, decoded)
     end
   end
