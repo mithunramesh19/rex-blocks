@@ -108,6 +108,8 @@ test = {"command": "npm test", "description": "Run the tests"}
 assert happen("planner", "PreToolUse", tool_input=test)[0]["doing"] == "Run the tests"
 assert happen("planner", "PostToolUse")[0]["doing"] is None
 
+asks = {"questions": [{"question": "Which cup?"}]}
+
 # An agent still needs you when it starts another command at the same time.
 ask = {"tool_name": "Bash", "tool_input": {"command": "boil"}}
 happen("tester", "PermissionRequest", **ask)
@@ -127,6 +129,24 @@ assert last("tester")["state"] == "needs you"
 happen("tester", "UserPromptSubmit", prompt="Never mind.")
 assert last("tester")["state"] == "working"
 
+# Two questions can be open at once. Answering one leaves the other.
+other = {"tool_name": "AskUserQuestion", "tool_input": asks}
+happen("tester", "PermissionRequest", **ask, agent_id="helper")
+happen("tester", "PermissionRequest", **other)
+happen("tester", "PostToolUse", **other)
+assert (last("tester")["state"], last("tester")["ask"]) == ("needs you", "Allow Bash? boil")
+
+# A question that you refused is closed when whoever asked it stops, and by an error.
+happen("tester", "SubagentStop", agent_id="another")
+assert last("tester")["state"] == "needs you"
+happen("tester", "SubagentStop", agent_id="helper")
+assert last("tester")["state"] == "working"
+happen("tester", "PermissionRequest", **ask, agent_id="helper")
+happen("tester", "StopFailure", error="rate_limit")
+assert last("tester")["state"] == "failed"
+happen("tester", "Stop")
+assert happen("tester", "SubagentStop", agent_id="helper") == [], "no question was open"
+
 # A second command doesn't mean that the one that sends a message has ended.
 runs("tester", 'rex send -b critic "$(cat long.txt)"')
 runs("tester", "ls")
@@ -140,7 +160,6 @@ assert runs("planner", "curl fake-secret")[0]["doing"] == "curl"
 happen("planner", "PostToolUse")
 
 # An agent needs a person until something else happens.
-asks = {"questions": [{"question": "Which cup?"}]}
 state = happen("critic", "PermissionRequest", tool_name="AskUserQuestion", tool_input=asks)[0]
 assert (state["state"], state["ask"]) == ("needs you", "Which cup?")
 state = happen("critic", "PermissionRequest", tool_name="Bash", tool_input={"command": "boil"})[0]
