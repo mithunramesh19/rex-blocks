@@ -17,7 +17,7 @@ page beside Rex, with a small block that shows which agents need you.
 You need Rex Server 1.1.0-preview.2 or later, which `rex server status` shows. In December 2026 that
 means the preview version of Rex. Its Lua blocks are experimental, so an update could break these.
 
-1. Add this line to `~/.config/rex/init.lua`:
+1. Run `mkdir -p ~/.config/rex`, then add this line to `~/.config/rex/init.lua`:
 
    ```lua
    rex.plugin({ name = "ping", module = "ping" })
@@ -30,7 +30,7 @@ means the preview version of Rex. Its Lua blocks are experimental, so an update 
    rex config reload
    ```
 
-3. Open it. If Rex says `unknown block flavor`, it's still loading, so run this again.
+3. Open it once. If Rex says `unknown block flavor`, it's still loading, so run this again.
 
    ```sh
    rex block new --focus=false --label ping io.github.mithunramesh19.ping
