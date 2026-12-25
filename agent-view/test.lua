@@ -69,7 +69,7 @@ local function pane(program)
   return {
     session_id = "here",
     process = function()
-      return { foreground = { name = program } }
+      return { child = { pid = 1 }, foreground = { name = program, pid = 1 } }
     end,
   }
 end
@@ -311,6 +311,20 @@ write("builder", "rm it")
 agents.key(block, { key = "enter" })
 assert(not sent(), "a program that you opened in the shell gets nothing")
 add("builder", "working", 0)
+timers[1]()
+panes.builder = pane("vim")
+write("builder", "rm it")
+agents.key(block, { key = "enter" })
+assert(not sent(), "nor does a program that the block saw first")
+local names = { { name = "2.1.0", argv0 = "claude" }, { name = "node", script = "/bin/claude" } }
+for _, program in ipairs(names) do
+  panes.builder.process = function()
+    return { foreground = program }
+  end
+  write("builder", "tea")
+  agents.key(block, { key = "enter" })
+  assert(sent() == "tea", "Claude Code's program can have another name")
+end
 panes.builder.process = function()
   return {}
 end
@@ -371,6 +385,11 @@ assert(not restart(), "nor does an option")
 block.agents.builder.session = "talk-1"
 panes.builder = pane("ssh")
 assert(not restart(), "another computer's shell gets nothing")
+panes.builder = pane("bash")
+panes.builder.process = function()
+  return { child = { pid = 1 }, foreground = { name = "bash", pid = 2 } }
+end
+assert(not restart(), "a script that waits for an answer gets nothing")
 panes.builder = nil
 assert(not restart() and footer("closed"), "a closed pane can't be typed into")
 panes.builder = pane("claude")
