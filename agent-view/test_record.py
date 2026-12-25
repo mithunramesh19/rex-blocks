@@ -93,8 +93,17 @@ for option, sender in (("-b cup", "planner"), ("-bcup", "planner"), ("--block=cu
     runs("planner", f"rex send {option} 'Warm?'")
     prompt = {"hook_event_name": "UserPromptSubmit", "prompt": "Warm?"}
     assert rows(prompt, pane, "cup", lines[-2:])[0]["from"] == sender, option
-runs("planner", "rex send --submit <<'EOF' -b cup\nWarm?\nEOF")
-assert rows(prompt, pane, "cup", lines[-2:])[0]["from"] == "planner"
+runs("planner", "rex send -b cup -- '-b is for bold'")
+prompt["prompt"] = "-b is for bold"
+assert rows(prompt, pane, "cup", lines[-2:])[0]["from"] == "planner", "after --, it's all text"
+prompt["prompt"] = "Go. Reply with: rex send -b planner ok now"
+runs("planner", f"rex send -b cup '{prompt['prompt']}'")
+assert rows(prompt, pane, "cup", lines[-2:])[0]["from"] == "planner", "a text can name the command"
+prompt["prompt"] = "ok"
+assert rows(prompt, "planner", "planner", lines[-2:])[0]["from"] == "you", "that was only a text"
+runs("critic", "rex send --submit <<'EOF' -b cup\nWarm?\nEOF")
+prompt["prompt"] = "Warm?"
+assert rows(prompt, pane, "cup", lines[-2:])[0]["from"] == "critic"
 
 # Claude Code itself tells an agent when a helper has finished. That isn't a message from you.
 note = "<task-notification>\n<task-id>1</task-id>\n</task-notification>"
@@ -168,12 +177,17 @@ happen("tester", "PermissionRequest", **other)
 happen("tester", "PostToolUse", **other)
 assert (last("tester")["state"], last("tester")["ask"]) == ("needs you", "Allow Bash? boil")
 
-# A question that you refused is closed when whoever asked it stops, and by an error.
+# A question that you refused is closed when whoever asked it stops, also with an error.
 happen("tester", "SubagentStop", agent_id="another")
 assert last("tester")["state"] == "needs you"
 happen("tester", "SubagentStop", agent_id="helper")
 assert last("tester")["state"] == "working"
 happen("tester", "PermissionRequest", **ask, agent_id="helper")
+happen("tester", "StopFailure", error="rate_limit")
+assert last("tester")["state"] == "needs you", "the helper's question is still open"
+happen("tester", "PostToolUseFailure", **ask, agent_id="helper")
+assert last("tester")["state"] == "working"
+happen("tester", "PermissionRequest", **ask)
 happen("tester", "StopFailure", error="rate_limit")
 assert last("tester")["state"] == "failed"
 happen("tester", "Stop")
@@ -242,6 +256,7 @@ def run():
                         "PATH": f"{home}:{os.environ['PATH']}"})
 
 
+path.with_name("key").touch(0o600)  # A full disk can leave it empty.
 run()
 assert path.read_text().startswith(old)
 assert json.loads(path.read_text().splitlines()[-1])["name"] == "planner"
