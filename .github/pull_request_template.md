@@ -1,6 +1,6 @@
 ## Summary
 
-<!-- What changed, and why. -->
+<!-- In plain words: what it adds, how it works, and how to see it work. -->
 
 ## Verification
 

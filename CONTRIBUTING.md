@@ -6,8 +6,9 @@ agents are in [AGENTS.md](AGENTS.md).
 ## Each pull request
 
 1. Has one idea, small enough to read in one sitting.
-2. Follows the pull request template.
-3. Is merged by mit, who owns this repository. mit can ask for an explanation of any code, before or
+2. Starts with a test that fails. The next commit adds the least code that makes it pass.
+3. Follows the pull request template.
+4. Is merged by mit, who owns this repository. mit can ask for an explanation of any code, before or
    after merging.
 
 ## Comments in the code
