@@ -96,6 +96,11 @@ for option, sender in (("-b cup", "planner"), ("-bcup", "planner"), ("--block=cu
 runs("planner", "rex send --submit <<'EOF' -b cup\nWarm?\nEOF")
 assert rows(prompt, pane, "cup", lines[-2:])[0]["from"] == "planner"
 
+# Claude Code itself tells an agent when a helper has finished. That isn't a message from you.
+note = "<task-notification>\n<task-id>1</task-id>\n</task-notification>"
+added = happen("critic", "UserPromptSubmit", prompt=note)
+assert [line["kind"] for line in added] == ["agent"]
+
 # One command can send two messages.
 runs("planner", "rex send -b critic 'Milk?'; rex send -b critic 'Sugar?'")
 assert happen("critic", "UserPromptSubmit", prompt="Milk?")[0]["from"] == "planner"
