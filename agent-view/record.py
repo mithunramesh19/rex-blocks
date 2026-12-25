@@ -173,7 +173,7 @@ def main():
             try:
                 line = json.loads(last)
             except ValueError:
-                continue  # This line is damaged, such as when the disk was full. The others still count.
+                continue  # A full disk can cut a line in half. The others still count.
             if isinstance(line, dict) and "kind" in line:
                 lines.append(line)
         added = rows(json.load(sys.stdin), me, lines)
