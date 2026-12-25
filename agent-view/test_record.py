@@ -109,6 +109,9 @@ assert rows(prompt, pane, "cup", lines[-2:])[0]["from"] == "critic"
 note = "<task-notification>\n<task-id>1</task-id>\n</task-notification>"
 added = happen("critic", "UserPromptSubmit", prompt=note)
 assert [line["kind"] for line in added] == ["agent"]
+happen("critic", "PermissionRequest", tool_name="Bash", tool_input={"command": "boil"})
+assert happen("critic", "UserPromptSubmit", prompt=note) == [], "nor does it answer a question"
+happen("critic", "UserPromptSubmit", prompt="Never mind.")
 
 # One command can send two messages.
 runs("planner", "rex send -b critic 'Milk?'; rex send -b critic 'Sugar?'")
