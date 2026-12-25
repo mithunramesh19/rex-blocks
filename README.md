@@ -14,9 +14,9 @@ page beside Rex, with a small block that shows which agents need you.
 
 ## Try the ping block
 
-You need Rex Server 1.1.0-preview.2 or later on the machine Rex runs on. `rex server status` shows yours. As
-of December 2026 that means the preview version, not the regular release. Rex calls its Lua blocks
-experimental and hasn't documented them yet, so an update could break these.
+You need Rex Server 1.1.0-preview.2 or later on the machine Rex runs on. `rex server status` shows
+yours. As of December 2026 that means the preview version, not the regular release. Rex calls its Lua
+blocks experimental and hasn't documented them yet, so an update could break these.
 
 1. From this folder, link the block into Rex's config folder:
 
