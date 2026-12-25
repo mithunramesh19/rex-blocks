@@ -245,7 +245,8 @@ local function restart(block, id)
   local process = running(id)
   if not process or process.last_exit then
     block.note = "Can't restart it. Its pane is closed."
-  elseif not at_shell(process) then
+  -- A script can have a shell's name too. At the prompt, the pane's own shell is in front.
+  elseif not at_shell(process) or not process.child or process.child.pid ~= process.foreground.pid then
     block.note = "Nothing to restart. Something is still running in its pane."
   -- Any program can write to the record, so check that this is an id before a shell gets it.
   elseif not (agent.session or ""):find("^%w[%w-]*$") then
