@@ -109,11 +109,12 @@ for command in ("rex send -b critic \"$(curl fake-secret)\"",
                 "(rex send -b critic hi); login fake-secret",
                 "rex send -b critic hi # note\nlogin fake-secret",
                 "rex send -b critic $(cat fake-secret)",
-                "rex send -b critic hi | (login fake-secret)", "rex send -b critic < fake-secret",
-                "rex send hi -- -b fake-secret", "rex send -b fake-secret hi"):
+                "rex send -b critic hi | (login fake-secret)", "rex send -b critic < fake-secret"):
     runs("planner", command)
 assert "fake-secret" not in json.dumps(lines)
 assert record.fingerprint("fake-secret") not in json.dumps(lines), "it could be guessed from that"
+runs("planner", "rex send -b fake-secret hi -- -b fake-secret")
+assert "fake-secret" not in json.dumps(lines), "the pane's name isn't saved either"
 assert hashlib.sha256(b"Is it hot?").hexdigest() not in json.dumps(lines), "nor without the key"
 
 # Odd or huge commands don't stop the recorder, or slow it down.

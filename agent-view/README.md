@@ -87,5 +87,7 @@ soon as the other command ends.
 
 If an agent runs several commands at once, the list forgets them all when the first one ends.
 
-It knows who sent a message by finding the message's text in the command that sent it. If the text came
-from a file or a variable, it goes by timing, which can be wrong when you type at the same moment.
+It knows who sent a message by finding the message's text in the command that sent it, in the last 6
+hours. If the text came from a file or a variable, it goes by timing, which can be wrong when you type at
+the same moment. If the pane's name was in a variable, the same words typed by you in any pane can be
+taken for the agent's.

@@ -24,6 +24,7 @@ from pathlib import Path
 
 RECORD = Path.home() / ".agent-view" / "record.jsonl"
 RECENT = 2_000_000  # Bytes. This holds hours of messages, and keeps every event fast.
+TOO_OLD = 6 * 60 * 60  # A busy agent reads a message late, but after this long it never arrived.
 KEY = b""  # For the fingerprints. main() reads it from its own file.
 STATES = {"PermissionRequest": "needs you", "Interrupt": "idle", "Stop": "idle",
           "StopFailure": "failed", "SessionEnd": "ended"}
@@ -46,14 +47,14 @@ def heredocs(text):
 
 
 def typed(command):
-    """Return fingerprints of the texts that a command sends to a pane, or None if it sends nothing.
+    """List what a command sends: fingerprints of the pane it names and of the texts.
 
     The command itself can have a password in it, so it's never saved.
     """
     command = command[:20_000].replace("\\\n", "")
-    parts = re.split(r"\brex\b[^;&|\n]{0,200}?\bsend\s", command)[1:]
-    texts = []
-    for part in parts:
+    sends = []
+    for part in re.split(r"\brex\b[^;&|\n]{0,200}?\bsend\s", command)[1:]:
+        to, texts, before = None, [], ""
         words = shlex.shlex(part, posix=True, punctuation_chars=";&|<>()\n")
         words.whitespace, words.commenters, words.whitespace_split = " \t", "", True
         try:
@@ -61,21 +62,35 @@ def typed(command):
                 if word and set(word) <= set(words.punctuation_chars):
                     if word == "<<":
                         texts += heredocs(part)
+                        to = to or "$"  # The pane can still be named after this.
                     break  # What follows isn't part of the message.
+                named = re.match(r"(?:-b|--block)=?(.+)", word, re.S)
+                if before in ("-b", "--block"):
+                    to = word
+                elif named:
+                    to = named.group(1)
                 texts += [word, re.sub(r'\\([$`"\\])', r"\1", word), *heredocs(word)]
+                before = word
         except ValueError:
-            pass  # Not every shell command can be split this way.
-    return sorted({fingerprint(text) for text in texts}) if parts else None
+            to = to or "$"  # Not every shell command can be split this way.
+        if to:  # Without a pane, the text goes to the agent's own.
+            to = None if re.search(r"[$`]", to) else fingerprint(to)
+            sends.append({"to": to, "texts": sorted({fingerprint(text) for text in texts})})
+    return sends
 
 
-def find_send(lines, me, prompt):
+def find_send(lines, me, my_name, prompt):
     """Return the send that typed this prompt, or None if a person did."""
     now = time.time()
     # A send counts once for each pane, and for a minute, in case it goes to several panes.
     used = {line["sent"] for line in lines if line["kind"] == "message"
             and (line["to"] == me or now - line["at"] > 60)}
+    # It has to name this pane by its label or its id, which Rex shortens to the last 6 characters. The
+    # name is unknown if it was in a variable.
+    mine = {None, *map(fingerprint, (my_name, me, me.removeprefix("block:"), me[-6:]))}
     sends = [line for line in lines
-             if line["kind"] == "send" and line["from"] != me and line["at"] not in used]
+             if line["kind"] == "send" and line["from"] != me and line["at"] not in used
+             and line.get("to") in mine and now - line["at"] < TOO_OLD]
     for send in sends:
         if fingerprint(prompt) in send["texts"]:
             return send
@@ -92,7 +107,7 @@ def find_send(lines, me, prompt):
     return None
 
 
-def rows(event, me, lines):
+def rows(event, me, my_name, lines):
     """Return the lines to add for one event."""
     now = time.time()
     name = event["hook_event_name"]
@@ -102,12 +117,12 @@ def rows(event, me, lines):
     if name == "PreToolUse":
         command = event["tool_input"]["command"]
         doing = about(event["tool_input"]) or "a command"
-        texts = typed(command)
-        if texts is not None:
-            unknown = re.search(r"[$`|<]", command) is not None
-            added.append({"kind": "send", "at": now, "from": me, "texts": texts, "unknown": unknown})
+        unknown = re.search(r"[$`|<]", command) is not None
+        for i, send in enumerate(typed(command)):
+            # Messages point to a send by its time, so each one needs its own.
+            added.append({"kind": "send", "at": now + i / 1000, "from": me, **send, "unknown": unknown})
     elif name == "UserPromptSubmit":
-        send = find_send(lines, me, event["prompt"])
+        send = find_send(lines, me, my_name, event["prompt"])
         sender, sent = (send["from"], send["at"]) if send else ("you", now)
         added.append({**message, "from": sender, "to": me, "text": event["prompt"],
                       "reply_to": None, "sent": sent})
@@ -148,7 +163,7 @@ def rows(event, me, lines):
         return added  # Nothing changed for you.
     if still_open:
         state, ask, doing = "needs you", still_open[-1][2], None
-    added.append({"kind": "agent", "at": now, "id": me, "state": state, "ask": ask,
+    added.append({"kind": "agent", "at": now, "id": me, "name": my_name, "state": state, "ask": ask,
                   "doing": doing, "open": still_open})
     return added
 
@@ -184,10 +199,7 @@ def main():
                 continue  # A full disk can cut a line in half. The others still count.
             if isinstance(line, dict) and "kind" in line:
                 lines.append(line)
-        added = rows(json.load(sys.stdin), me, lines)
-        for line in added:
-            if line["kind"] == "agent":
-                line["name"] = pane_name(me)
+        added = rows(json.load(sys.stdin), me, pane_name(me), lines)
         if not last.endswith("\n"):
             record.write("\n")  # The last line was only half written, so start a new one.
         record.write("".join(json.dumps(line) + "\n" for line in added))
