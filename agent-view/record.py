@@ -4,8 +4,8 @@
   send     an agent ran a command that types into another pane. This finds a message's sender.
   message  an agent got a prompt or gave a reply: id, from, to, text, reply_to, sent, at
   agent    an agent changed state: id, name, state, ask, doing, at. If it failed, ask is the error.
-           While it runs a command, doing says what the command is for. Asker is the helper agent
-           that the event came from, if any, and tool is the tool that it was about.
+           While it runs a command, doing says what the command is for. Open lists its
+           questions that you haven't answered: the helper that asked, if any, the tool, and the text.
 
 Agents are named by their full Rex block id. A person is "you".
 """
@@ -131,17 +131,25 @@ def rows(event, me, lines):
     state = STATES.get(name) or ("planning" if planning else "working")
     if event.get("reason") == "clear":  # Typing /clear ends the session, but not the agent.
         state = "idle"
-    # While a question is open, the agent or its helpers can go on with other work. Only an event from
-    # whoever asked, about the same tool, means that you answered.
-    asker, tool = event.get("agent_id"), event.get("tool_name")
+    # The agent and its helpers can each have a question open, while the others go on with their work.
+    # You answered one when its tool ends. You refused it if whoever asked stops.
     before = [line for line in lines if line["kind"] == "agent" and line["id"] == me][-1:]
-    if (before and before[0]["state"] == "needs you"
-            and name not in ("PermissionRequest", "UserPromptSubmit", "Interrupt", "SessionEnd")
-            and (doing or asker != before[0].get("asker")
-                 or tool not in (None, before[0].get("tool")))):
-        return added
+    was_open = before[0].get("open", []) if before else []
+    asker, tool = event.get("agent_id"), event.get("tool_name")
+    if name in ("PermissionRequest", "PostToolUse", "PostToolUseFailure"):
+        still_open = [question for question in was_open if question[:2] != [asker, tool]]
+    elif name in ("Stop", "SubagentStop"):
+        still_open = [question for question in was_open if question[0] != asker]
+    else:
+        still_open = was_open if name == "PreToolUse" else []
+    if name == "PermissionRequest":
+        still_open.append([asker, tool, ask])
+    elif still_open == was_open and (was_open or name == "SubagentStop"):
+        return added  # Nothing changed for you.
+    if still_open:
+        state, ask, doing = "needs you", still_open[-1][2], None
     added.append({"kind": "agent", "at": now, "id": me, "state": state, "ask": ask,
-                  "doing": doing, "asker": asker, "tool": tool})
+                  "doing": doing, "open": still_open})
     return added
 
 

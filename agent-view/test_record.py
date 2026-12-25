@@ -114,7 +114,7 @@ asks = {"questions": [{"question": "Which cup?"}]}
 ask = {"tool_name": "Bash", "tool_input": {"command": "boil"}}
 happen("tester", "PermissionRequest", **ask)
 assert runs("tester", "ls") == []
-assert happen("tester", "PostToolUse")[0]["state"] == "working"
+assert happen("tester", "PostToolUse", **ask)[0]["state"] == "working"
 
 # It still needs you while a helper agent works, even when the agent itself has nothing left to do.
 happen("tester", "PermissionRequest", **ask)
@@ -184,9 +184,9 @@ assert state["ask"] == "Allow mcp__issue?", "another tool's description isn't ab
 
 state = happen("critic", "PermissionRequest", tool_name="mcp__quiz", tool_input={"questions": ["?"]})[0]
 assert state["ask"] == "Allow mcp__quiz?"
+assert happen("critic", "Interrupt")[0]["state"] == "idle"
 state = happen("critic", "PostToolUse", permission_mode="plan")[0]
 assert (state["state"], state["ask"]) == ("planning", None)
-assert happen("critic", "Interrupt")[0]["state"] == "idle"
 assert happen("critic", "Stop")[-1]["state"] == "idle"
 failed = happen("critic", "StopFailure", error="rate_limit")[0]
 assert (failed["state"], failed["ask"]) == ("failed", "rate_limit")

@@ -82,7 +82,8 @@ An agent needs you when Claude Code asks a question with choices or asks for per
 the end of an ordinary reply isn't noticed. After you give permission for a command, the agent still
 shows as needing you until the command ends.
 
-If an agent asks you two things at once, such as itself and a helper, answering one clears both.
+When an agent asks about one command while it runs another, the question can disappear from the list as
+soon as the other command ends.
 
 If an agent runs several commands at once, the list forgets them all when the first one ends.
 
