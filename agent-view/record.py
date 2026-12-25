@@ -53,8 +53,12 @@ def typed(command):
     """
     command = command[:20_000].replace("\\\n", "")
     sends = []
-    for part in re.split(r"\brex\b[^;&|\n]{0,200}?\bsend\s", command)[1:]:
-        to, texts, before = None, [], ""
+    end = 0
+    for found in re.finditer(r"\brex\b[^;&|\n]{0,200}?\bsend\s", command):
+        if found.start() < end or len(sends) == 20:  # It's part of the last text, or too many.
+            continue
+        part = command[found.end():]
+        to, texts, before, options = None, [], "", True
         words = shlex.shlex(part, posix=True, punctuation_chars=";&|<>()\n")
         words.whitespace, words.commenters, words.whitespace_split = " \t", "", True
         try:
@@ -65,12 +69,14 @@ def typed(command):
                         to = to or "$"  # The pane can still be named after this.
                     break  # What follows isn't part of the message.
                 named = re.match(r"(?:-b|--block)=?(.+)", word, re.S)
-                if before in ("-b", "--block"):
+                options = options and word != "--"
+                if options and before in ("-b", "--block"):
                     to = word
-                elif named:
+                elif options and named:
                     to = named.group(1)
                 texts += [word, re.sub(r'\\([$`"\\])', r"\1", word), *heredocs(word)]
                 before = word
+            end = found.end() + words.instream.tell()
         except ValueError:
             to = to or "$"  # Not every shell command can be split this way.
         if to:  # Without a pane, the text goes to the agent's own.
