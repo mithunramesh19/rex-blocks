@@ -10,6 +10,7 @@ Agents are named by their full Rex block id. A person is "you".
 """
 
 import fcntl
+import hashlib
 import json
 import os
 import re
@@ -32,17 +33,29 @@ def about(tool_input):
     return tool_input.get("description") or (program.group() if program else "")
 
 
-def says(command, prompt):
-    """Check whether a shell command has the prompt written in it."""
-    unescaped = re.sub(r'\\([$`"\\])', r"\1", command)
-    if len(prompt) > 20 and (prompt in command or prompt in unescaped):
-        return True  # Shorter words could be part of anything, so they have to match exactly.
-    words = shlex.shlex(command, posix=True, punctuation_chars=True)
-    words.whitespace_split = True
-    try:
-        return prompt in [word.strip() for word in words]
-    except ValueError:
-        return False  # Not every shell command can be split this way.
+def fingerprint(text):
+    return hashlib.sha256(text.strip().encode()).hexdigest()
+
+
+def typed(command):
+    """Return fingerprints of the texts that a command sends to a pane, or None if it sends nothing.
+
+    The command itself can have a password in it, so it's never saved.
+    """
+    parts = re.split(r"\brex\b[^;&|\n]*?\bsend\s", command.replace("\\\n", ""))[1:]
+    texts = re.findall(r"<<-?\s*['\"]?(\w+)['\"]?\n(.*?)\n\s*\1\b", "".join(parts), re.S)
+    texts = [text for _, text in texts]
+    for part in parts:
+        words = shlex.shlex(part, posix=True, punctuation_chars=";&|<>()\n")
+        words.whitespace, words.whitespace_split = " \t", True
+        try:
+            for word in words:
+                if word and set(word) <= set(";&|\n"):
+                    break  # The next command isn't part of the message.
+                texts += [word, re.sub(r'\\([$`"\\])', r"\1", word)]
+        except ValueError:
+            pass  # Not every shell command can be split this way.
+    return sorted({fingerprint(text) for text in texts}) if parts else None
 
 
 def find_send(lines, me, prompt):
@@ -54,7 +67,7 @@ def find_send(lines, me, prompt):
     sends = [line for line in lines
              if line["kind"] == "send" and line["from"] != me and line["at"] not in used]
     for send in sends:
-        if says(send["command"], prompt.strip()):
+        if fingerprint(prompt) in send["texts"]:
             return send
     # shortcut: text from a variable or a file can't be compared. It counts if the command is still
     # running or ended in the last 2 seconds, so your own words could be taken for the agent's then.
@@ -64,7 +77,7 @@ def find_send(lines, me, prompt):
         ended = next((line["at"] for line in lines if line["kind"] == "agent"
                       and line["id"] == send["from"] and line["at"] > send["at"]
                       and not line.get("doing")), now)
-        if re.search(r"[$`|<]", send["command"]) and now - ended < 2:
+        if send["unknown"] and now - ended < 2:
             return send
     return None
 
@@ -79,8 +92,10 @@ def rows(event, me, lines):
     if name == "PreToolUse":
         command = event["tool_input"]["command"]
         doing = about(event["tool_input"]) or "a command"
-        if re.search(r"\brex\b.*\bsend\s", command):
-            added.append({"kind": "send", "at": now, "from": me, "command": command})
+        texts = typed(command)
+        if texts is not None:
+            unknown = re.search(r"[$`|<]", command) is not None
+            added.append({"kind": "send", "at": now, "from": me, "texts": texts, "unknown": unknown})
     elif name == "UserPromptSubmit":
         send = find_send(lines, me, event["prompt"])
         sender, sent = (send["from"], send["at"]) if send else ("you", now)

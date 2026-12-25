@@ -70,11 +70,12 @@ for line in lines:
     line["sent"] = line.get("sent", 0) - 100
 assert happen("builder", "UserPromptSubmit", prompt="continue")[0]["from"] == "you"
 
-# Commands are never saved, not even the part around a message. The message itself is found all the same.
+# Commands are never saved, not even the part around a message. The message is found all the same.
 runs("planner", "export KEY=fake-secret; rex send -b critic 'Is it hot?' && curl -H fake-secret x.test")
 assert happen("critic", "UserPromptSubmit", prompt="Is it hot?")[0]["from"] == "planner"
 runs("planner", 'rex send -b critic "$(curl -H fake-secret x.test)"')
 assert "fake-secret" not in json.dumps(lines)
+assert record.fingerprint("fake-secret") not in json.dumps(lines), "it could be guessed from that"
 happen("planner", "PostToolUse")
 
 # Commands that don't type into a pane aren't messages.
