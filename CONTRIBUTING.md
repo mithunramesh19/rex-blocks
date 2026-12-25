@@ -1,26 +1,24 @@
 # How we build this
 
-The goal is code that mit, who owns this repository, can explain line by line, starting without any
-Lua or Rex. Instructions for agents are in [AGENTS.md](AGENTS.md).
+We build first and understand later. Each change is the least code that fully works. Instructions for
+agents are in [AGENTS.md](AGENTS.md).
 
 ## Each pull request
 
 1. Has one idea, small enough to read in one sitting.
-2. Follows the pull request template, including a walkthrough of any new code in the order it runs.
-3. Is explained by mit in a pull request comment, in mit's own words, before it merges. If any step is
-   unclear, we simplify the code or the walkthrough first.
+2. Follows the pull request template.
+3. Is merged by mit, who owns this repository. mit can ask for an explanation of any code, before or
+   after merging.
 
 ## Comments in the code
 
 - Each file starts with what it's for and how it fits with the others.
 - Other comments give a reason the code can't show, such as a Rex limit or a choice we made.
-- Don't repeat the code in words. Teaching belongs in the walkthrough.
+- Don't repeat the code in words.
 
-## Automatic checks (planned)
+## Automatic checks
 
-The first pull request with code will add tests and style checks that GitHub runs on every pull
-request, and a rule on `main` that blocks merging while they fail. Automatic releases start when
-there's something to install.
+GitHub runs a linter and the tests on every pull request.
 
 ## Independent review
 

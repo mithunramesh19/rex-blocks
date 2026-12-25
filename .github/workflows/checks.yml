@@ -1,0 +1,21 @@
+name: Checks
+on:
+  pull_request:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  checks:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Install selene and LuaJIT
+        run: |
+          curl -fsSL -o /tmp/selene.zip https://github.com/Kampfkarren/selene/releases/download/0.33.0/selene-0.33.0-linux.zip
+          echo "713a9c35758e51ca008a00f6fdc2bdfe36504a04212f06e63013fa5a6fe41168  /tmp/selene.zip" | sha256sum --check
+          sudo unzip -q /tmp/selene.zip -d /usr/local/bin
+          sudo chmod +x /usr/local/bin/selene
+          sudo apt-get update -q && sudo apt-get install -q -y luajit
+      - run: selene ping
+      - run: luajit ping/test.lua

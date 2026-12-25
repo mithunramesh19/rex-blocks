@@ -1,0 +1,5 @@
+# Tells selene, the linter, that Rex provides a global called `rex`.
+base: lua51
+globals:
+  rex:
+    any: true
