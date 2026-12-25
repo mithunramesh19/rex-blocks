@@ -71,7 +71,7 @@ texts, which can hold something private, so don't share the file:
 - When it asks for permission: the tool, and the file's path or the same description.
 
 It doesn't save commands, their output or the contents of files. It can't recognize a password: one in a
-prompt, a reply, a question or a description is saved.
+prompt, a reply, a question or a description is saved, and so is one that is a command's first word.
 
 To find out who sent a message, it also saves a fingerprint of each word or quoted text after `rex send`.
 Nobody can guess the text from it without the file `~/.agent-view/key`, so never share that one.
