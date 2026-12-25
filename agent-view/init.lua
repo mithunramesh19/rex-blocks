@@ -235,8 +235,8 @@ local function draw(block, screen)
       if line.time then
         if line.agent.doing and not line.agent.why then
           local left = math.max(24, rex.text.width(text) + 4)
-          local room = math.max(0, width - left - 6)
-          local doing = rex.text.truncate((line.agent.doing:gsub("%c", " ")), room)
+          local free = math.max(0, width - left - 6)
+          local doing = rex.text.truncate((line.agent.doing:gsub("%c", " ")), free)
           screen:print(left, y, paint(doing, SOFT, background))
         end
         screen:print(width - #line.time, y, paint(line.time, SOFT, background))
