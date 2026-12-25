@@ -20,7 +20,7 @@ rex = {
   end,
   exec = function(command)
     ran = command
-    if command[2] == "send" then
+    if command[2]:find("^send") then
       return { code = 0 }
     end
     return { code = 3, stderr = "Error: block target not found" }
@@ -314,6 +314,32 @@ end
 write("builder", "rm it")
 agents.key(block, { key = "enter" })
 assert(not sent(), "an unknown program gets nothing")
+panes.builder = pane("claude")
+add("builder", "working", 0)
+timers[1]()
+
+-- S asks first, and then Y stops the chosen agent with Escape. Any other key leaves it alone.
+local function stop(id, answer)
+  ran, block.selected = nil, id
+  agents.draw(block, screen)
+  agents.key(block, { key = "s", text = "s" })
+  agents.key(block, { key = answer, text = answer })
+  return ran and ran[2] == "send-key" and ran[4] == id and ran[5] == "esc"
+end
+assert(not stop("builder", "n"), "it asks first")
+assert(stop("builder", "y") and footer("Asked builder to stop"), "it stops the agent")
+assert(not stop("waiting", "y") and footer("isn't working"), "Escape would answer a question")
+add("builder", "planning", 0)
+timers[1]()
+assert(stop("builder", "y"), "planning is work too")
+stop("builder", "n")
+agents.key(block, { key = "s" })
+add("builder", "needs you", 0, "Now?")
+agents.key(block, { key = "y" })
+assert(ran == nil, "a question that just opened stays open")
+add("builder", "working", 0)
+panes.builder = pane("zsh")
+assert(not stop("builder", "y"), "a shell gets nothing")
 panes.builder = pane("claude")
 add("builder", "working", 0)
 timers[1]()
