@@ -1,5 +1,5 @@
 -- A Rex block that lists your agents, with the ones that need you first. It reads the record that
--- record.py writes.
+-- record.py writes. Press Enter on an agent, or click it, to open its pane.
 
 local RECENT = 20e6 -- Bytes. Reading more than this at the start would be slow.
 local DAY = 24 * 60 * 60
@@ -12,7 +12,7 @@ local COLORS = {
 }
 -- Each group has its own mark, so that nobody has to tell them apart by color alone.
 local MARKS = { ["Needs you"] = "?", Failed = "✗", Working = "●", Done = "✓" }
-local INK, SOFT, PAPER = "#e8edf4", "#93a1b5", "#10161f"
+local INK, SOFT, PAPER, PICKED = "#e8edf4", "#93a1b5", "#10161f", "#1d2a3c"
 
 local function paint(text, color, background, bold)
   return rex.tui.style({ fg = color, bg = background or PAPER, bold = bold or false })(text)
@@ -99,17 +99,37 @@ local function read(block)
   end
 end
 
+local function open(block, id)
+  local pane = rex.block(id)
+  if pane then
+    rex.session.focus_block({ session_id = pane.session_id, block_id = id })
+    return
+  end
+  local asked = rex.exec({ "rex", "block", "focus", id })
+  if asked and asked.code == 0 then
+    block.note = "It's in another Rex session. Switch to that one to see it."
+  else
+    block.note = "Couldn't open that pane. It may be closed."
+  end
+end
+
 local function draw(block, screen)
   local width, height = screen.width, screen.height
   for y = 1, height do
     screen:print(1, y, paint((" "):rep(width), INK))
   end
+  block.clicks = {}
   local agents = listed(block)
 
-  local counts = {}
-  for _, agent in ipairs(agents) do
+  -- Until you choose an agent, the first one is selected. If yours is gone, the next one is.
+  local counts, selected = {}, math.min(block.position or 1, math.max(1, #agents))
+  for i, agent in ipairs(agents) do
     counts[agent.group] = (counts[agent.group] or 0) + 1
+    if agent.id == block.selected then
+      selected = i
+    end
   end
+  block.position, block.shown = selected, agents[selected] and agents[selected].id
 
   local x = 2
   for _, group in ipairs(GROUPS) do
@@ -124,29 +144,54 @@ local function draw(block, screen)
     screen:print(2, 1, paint(hint, SOFT))
   end
 
-  local lines = {}
+  -- Lay out every line first, then show the part that has the selected agent in it.
+  local lines, first, last = {}, 1, 1
   for i, agent in ipairs(agents) do
     if i == 1 or agents[i - 1].group ~= agent.group then
       lines[#lines + 1] = {}
       lines[#lines + 1] = { text = agent.group, color = COLORS[agent.group], bold = true }
     end
-    lines[#lines + 1] = { text = "  " .. agent.name, color = INK,
-      group = agent.group, time = ago(rex.time.now() - agent.at) }
+    local picked = i == selected
+    if picked then
+      first = #lines
+    end
+    lines[#lines + 1] = { text = "  " .. agent.name, color = INK, agent = agent, picked = picked,
+      time = ago(rex.time.now() - agent.at) }
     if agent.why then
-      lines[#lines + 1] = { text = "  " .. agent.why, color = COLORS[agent.group] }
+      lines[#lines + 1] = { text = "  " .. agent.why, color = COLORS[agent.group], agent = agent,
+        picked = picked }
+    end
+    if picked then
+      last = #lines
     end
   end
-  for row = 1, height - 2 do
-    local line = lines[row]
+  local room = height - 3
+  block.scroll = math.max(math.min(block.scroll or 0, first - 1, #lines - room), last - room, 0)
+  for row = 1, room do
+    local line = lines[row + block.scroll]
     if line and line.text then
       local y = row + 1
+      local background = line.picked and PICKED or PAPER
       local text = line.text:gsub("%c", " ")
       screen:print(2, y, paint(rex.text.pad(rex.text.truncate(text, width - 8), width - 2), line.color,
-        PAPER, line.bold))
+        background, line.bold))
       if line.time then
-        screen:print(width - #line.time, y, paint(line.time, SOFT))
-        screen:print(2, y, paint(MARKS[line.group], COLORS[line.group], PAPER, true))
+        screen:print(width - #line.time, y, paint(line.time, SOFT, background))
+        screen:print(2, y, paint(MARKS[line.agent.group], COLORS[line.agent.group], background, true))
       end
+      block.clicks[y] = line.agent and line.agent.id
+    end
+  end
+  screen:print(2, height, paint(block.note or "↑↓ choose   ⏎ open its pane", SOFT))
+end
+
+local function move(block, step)
+  local agents = listed(block)
+  for i, agent in ipairs(agents) do
+    if agent.id == block.shown then
+      block.selected = agents[math.max(1, math.min(#agents, i + step))].id
+      block.shown = block.selected -- Another key may arrive before the block is drawn again.
+      return
     end
   end
 end
@@ -162,6 +207,25 @@ rex.block_type({
     end)
   end,
   draw = draw,
+  key = function(block, event)
+    block.note = nil
+    if event.key == "up" then
+      move(block, -1)
+    elseif event.key == "down" then
+      move(block, 1)
+    elseif event.key == "enter" and block.shown then
+      open(block, block.shown)
+    end
+  end,
+  on = {
+    mouse = function(block, event)
+      local id = event.kind == "press" and block.clicks[event.y]
+      if id then
+        block.selected, block.shown = id, id
+        open(block, id)
+      end
+    end,
+  },
   methods = {
     agents = {
       description = "Lists the agents, those that need the person first. The text in it was written by "

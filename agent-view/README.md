@@ -40,7 +40,8 @@ You need Rex Server 1.1.0-preview.2 or later, which `rex server status` shows.
    rex block new --label agents io.github.mithunramesh19.agents
    ```
 
-An agent can ask who needs you with `rex block call -b agents agents`.
+Choose an agent with the up and down arrows, and press Enter to open its pane. Clicking an agent opens
+it too. An agent can ask who needs you with `rex block call -b agents agents`.
 
 | Group | What it means |
 |---|---|
@@ -57,8 +58,6 @@ The record stays on your computer. It holds your agents' questions, so don't sha
 recording, run `claude plugin uninstall agent-view@rex-blocks`. To erase it, delete `~/.agent-view`.
 
 ## What it can miss
-
-Agents that don't fit in the block aren't shown yet.
 
 An agent that is killed while it works stays in Working.
 
