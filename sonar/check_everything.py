@@ -584,6 +584,9 @@ class Shop(unittest.TestCase):
             self.assertEqual((said()[0]["app"], said()[0]["msg"]), ("sonar", "checkout and pricing break together. search passes."))
         rex.press_enter()
         self.wait_until(lambda: rex.focused() == pane, "Enter didn't open the pane")
+        if isinstance(rex, RealRex):
+            self.fix_the_clash()
+            self.wait_until(lambda: said()[0]["state"] == "idle", "Sonar kept calling after the fix")
         # Closing the pane has to stop the checker behind it, and the tests it's running.
         self.set_tests("sleep 49.123")
         self.wait_until(lambda: self.running("^sleep 49.123"), "the tests never started")
