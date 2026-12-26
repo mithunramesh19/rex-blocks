@@ -41,15 +41,18 @@ priv fn fit(repo: Repo, agent: Agent) -> Fit needs { std.sys.Process, std.sys.Fs
     }
 }
 
+/// What broke an agent's work, for programs (a range of commits) and for people. Empty if unknown.
+priv struct Cause { range: str = "", words: str = "" }
+
 /// Says which change to main broke work that fails or conflicts on main as it is now. Gives back
 /// nothing if main hasn't moved, or if the work fails where the agent started.
 ///
 /// Tests can be slow, so it runs them only there. For the versions of main in between it uses
 /// results Sonar already has, and if those leave a gap it says how many changes it could be.
-priv fn who_broke(repo: Repo, report: Report, agent: Agent, live: bool) -> str
+priv fn who_broke(repo: Repo, report: Report, agent: Agent, live: bool) -> Cause
     needs { std.sys.Process, std.sys.Fs, std.sys.Stdio } fails { Trouble, std.sys.IoError } {
     let steps = steps_of_main(repo, agent.snapshot)?
-    if steps.len() == 1 { return "" }
+    if steps.len() == 1 { return Cause {} }
     let then = repo.clone()
     then.main = steps[0].clone()
     let start = fit(then, agent)?
@@ -60,7 +63,7 @@ priv fn who_broke(repo: Repo, report: Report, agent: Agent, live: bool) -> str
         // On the commit it started from, the agent's work is exactly its own files.
         if combine(then, [agent.snapshot.clone()])? is .Tree(tree) && run_tests(then, tree)?.passed { start = .Fine }
     }
-    if start != .Fine { return "" }
+    if start != .Fine { return Cause {} }
     // Walk back from now to the newest version that is fine. `broken` is the oldest one before
     // any gap, so the change is one of those after `i`, up to and including `broken`.
     let broken = steps.len() - 1
@@ -76,7 +79,10 @@ priv fn who_broke(repo: Repo, report: Report, agent: Agent, live: bool) -> str
         i -= 1
     }
     let last = title(repo, steps[broken])?
-    if broken - i == 1 { last } else { "one of the ${broken - i} changes up to $last" }
+    Cause {
+        range: "${steps[i]}..${steps[broken]}"
+        words: if broken - i == 1 { last } else { "one of the ${broken - i} changes up to $last" }
+    }
 }
 
 /// Checks main, then each agent alone, then everyone who passed alone together. If that
@@ -137,12 +143,12 @@ pub fn check(repo: Repo, move agents: Vec<Agent>, live: bool) -> Report
         if agent.alone != .Fails && agent.alone != .Conflicts { continue }
         // The verdict holds even if this can't be worked out, so say so and carry on.
         let cause = who_broke(repo, report, agent, live) catch {
-            Trouble { message } => { report.summary.push(" Sonar couldn't tell whether ${report.main} broke ${agent.name}: $message"); "" }
+            Trouble { message } => { report.summary.push(" Sonar couldn't tell whether ${report.main} broke ${agent.name}: $message"); Cause {} }
             std.sys.IoError { kind, path } => fail std.sys.IoError { kind, path }
         }
         let before = if agent.alone == .Conflicts { "merged cleanly" } else { "passed" }
-        if !cause.is_empty() { report.summary.push(" ${agent.name} $before until ${report.main} got $cause.") }
-        report.agents[i].broken_by = cause
+        if !cause.range.is_empty() { report.summary.push(" ${agent.name} $before until ${report.main} got ${cause.words}.") }
+        report.agents[i].broken_by = cause.range
     }
     report.testing = []
     report.summary.push(unchecked_sentence(repo.uncommitted))

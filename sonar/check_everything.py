@@ -213,7 +213,10 @@ class Shop(unittest.TestCase):
 
     def broken_by(self):
         report = self.sonar(code=1)
-        return {a["name"]: a["broken_by"] for a in report["agents"] if a["broken_by"]}, report["summary"]
+        # The titles of the changes in each range, newest first.
+        titles = {a["name"]: self.sh(f"git log --first-parent --format=%s {a['broken_by']}").splitlines()
+                  for a in report["agents"] if a["broken_by"]}
+        return titles, report["summary"]
 
     def commit(self, message, file="note", text="", agent="main"):
         pathlib.Path(self.shop, agent, file).write_text(text or message)
@@ -227,7 +230,7 @@ class Shop(unittest.TestCase):
     def test_says_which_merge_broke_an_agent(self):
         merge = self.merge_pricing()
         broken, summary = self.broken_by()
-        self.assertEqual(broken, {"checkout": merge})
+        self.assertEqual(broken, {"checkout": ["Merge pricing"]})
         self.assertIn(f"checkout passed until main got {merge}.", summary)
 
     def test_names_the_change_only_when_it_is_sure(self):
@@ -237,7 +240,9 @@ class Shop(unittest.TestCase):
         self.commit("Break main", "test_new.py", "oops(")
         self.commit("Fix main", "test_new.py", "# Nothing to test yet.")
         merge = self.merge_pricing()
-        self.assertEqual(self.broken_by()[0], {"checkout": f"one of the 3 changes up to {merge}"})
+        broken, summary = self.broken_by()
+        self.assertEqual(broken, {"checkout": ["Merge pricing", "Fix main", "Break main"]})
+        self.assertIn(f"checkout passed until main got one of the 3 changes up to {merge}.", summary)
         # main, checkout and search alone, then checkout where it started. pricing is merged.
         self.assertEqual(len(count.read_text().split()), 4)
 
@@ -245,10 +250,10 @@ class Shop(unittest.TestCase):
         self.commit("First")
         self.commit("Second")
         self.sonar(code=1)
-        merge = self.merge_pricing()
-        self.assertEqual(self.broken_by()[0], {"checkout": merge})
+        self.merge_pricing()
+        self.assertEqual(self.broken_by()[0], {"checkout": ["Merge pricing"]})
         self.commit("Third")
-        self.assertEqual(self.broken_by()[0], {"checkout": merge})
+        self.assertEqual(self.broken_by()[0], {"checkout": ["Merge pricing"]})
 
     def test_does_not_blame_a_change_that_was_undone(self):
         self.merge_pricing()
@@ -258,7 +263,7 @@ class Shop(unittest.TestCase):
         self.commit("Undo pricing")
         self.sh("git revert --no-commit HEAD")
         self.commit("Bring pricing back")
-        self.assertRegex(self.broken_by()[0]["checkout"], '^one of the 3 changes up to "Bring pricing back"')
+        self.assertEqual(self.broken_by()[0], {"checkout": ["Bring pricing back", "Undo pricing", "Merge pricing"]})
 
     def test_says_which_commit_an_agent_conflicts_with(self):
         self.fix_the_clash()
@@ -267,7 +272,7 @@ class Shop(unittest.TestCase):
         self.sh("git commit -qam 'Search in lower case'")
         self.assertIn('search merged cleanly until main got "Search in lower case"', self.broken_by()[1])
         self.commit("Last")
-        self.assertIn("Search in lower case", self.broken_by()[0]["search"])
+        self.assertEqual(self.broken_by()[0], {"search": ["Search in lower case"]})
 
     def test_keeps_the_verdict_when_it_cannot_look_back(self):
         self.merge_pricing()

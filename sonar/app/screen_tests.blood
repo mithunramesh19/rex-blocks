@@ -24,7 +24,7 @@ test "the list says when a change to main broke an agent, and only then" {
     let report = sample(.NotReady)
     report.agents[0].alone = .Fails
     assert !shown(report, 120, 34).contains("broken by main")
-    report.agents[0].broken_by = "\"Merge pricing\" (1a2b3c4)"
+    report.agents[0].broken_by = "1a2b3c4..5d6e7f8"
     assert shown(report, 120, 34).contains("! broken by main")
     report.agents[0].alone = .Conflicts
     assert shown(report, 120, 34).contains("can't merge")
