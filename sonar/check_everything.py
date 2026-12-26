@@ -563,7 +563,7 @@ class Shop(unittest.TestCase):
             until(lambda r: True)
             self.sh("git checkout -q .", "search")
             [warning] = until(lambda r: r["warnings"])["warnings"]
-        self.assertNotIn("git -C", warning)
+        self.assertNotIn("restore", warning)
         copy = warning.split("Git kept a copy in commit ")[1].split()[0].strip(".")
         self.assertIn("+2", self.sh(f"git diff HEAD {copy}", "search"))
 
@@ -599,6 +599,10 @@ class Shop(unittest.TestCase):
             self.sh("git checkout -q .", "search")
             command = until(lambda r: r["warnings"])["warnings"][0].split("get them back with: ")[1]
             file.write_text("newer")
+            with self.assertRaises(subprocess.CalledProcessError):
+                self.sh(command)
+            self.assertEqual(file.read_text(), "newer")
+            self.sh("git commit -qam newer", "search")  # someone may have copied the command before this
             with self.assertRaises(subprocess.CalledProcessError):
                 self.sh(command)
         self.assertEqual(file.read_text(), "newer")
