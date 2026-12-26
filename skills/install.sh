@@ -52,8 +52,8 @@ while IFS='|' read -r name repo commit folder; do
     continue
   fi
 
-  # Several skills share a repository, so download each one once.
-  checkout="$downloads/$repo"
+  # Several skills share a repository, so download each version of it once.
+  checkout="$downloads/$repo/$commit"
   if [ ! -d "$checkout" ]; then
     git init -q "$checkout"
     if ! git -C "$checkout" fetch -q --depth 1 "https://github.com/$repo" "$commit" ||

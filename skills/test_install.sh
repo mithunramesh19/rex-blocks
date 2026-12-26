@@ -37,6 +37,15 @@ install || fail "changing the version stopped with an error"
 grep -q "$old" "$out/grilling/.installed-from" || fail "the version was not changed"
 if cmp -s "$work/new-text" "$out/grilling/SKILL.md"; then fail "the listed version was not downloaded"; fi
 
+# Two skills can use different versions of the same repository in one run.
+{
+  line grilling | sed 's/^grilling/new-version/'
+  line grilling | sed "s/^grilling/old-version/; s/| [0-9a-f]* |/| $old |/"
+} > "$list"
+install || fail "installing two versions stopped with an error"
+cmp -s "$work/new-text" "$out/new-version/SKILL.md" || fail "the newer of two versions is wrong"
+cmp -s "$out/grilling/SKILL.md" "$out/old-version/SKILL.md" || fail "the older of two versions is wrong"
+
 # Two installs at once take turns.
 line grilling > "$list"
 "$work/install.sh" "$out" > "$work/log1" 2>&1 & first=$!
