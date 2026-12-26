@@ -72,4 +72,5 @@ PY
 # search ignores capital letters, which gets in nobody's way.
 cd ../search
 sed -i.old 's/if word in name/if word.lower() in name/' search.py
+echo '        self.assertEqual(search("MU"), ["mug"])' >> test_shop.py
 rm -f ../*/*.old
