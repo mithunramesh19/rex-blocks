@@ -124,8 +124,8 @@ which Docker uses on Apple silicon Macs, but nobody has tried them here.
 - **It's only as good as your tests.** It also assumes they give the same answer every time. After a
   flaky failure, or a change outside the repo such as a new compiler, run it with `--fresh`. If the
   screen is open, quit it first.
-- **It gives up on a test run** after 10 minutes, and that counts as a failure. Over 128 MB of output
-  stops the check.
+- **It gives up on a test run** after 10 minutes, and that counts as a failure.
+  `git config sonar.timeout 120` makes that 2 minutes.
 - **It names one clash at a time.** Fix that one and the next appears.
 - **It only sees this repo's worktrees.** Agents that share a folder count as one, and separate clones
   are missed.

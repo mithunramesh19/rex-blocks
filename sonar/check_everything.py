@@ -272,6 +272,28 @@ class Shop(unittest.TestCase):
         self.sh("git commit -qam oops")
         self.assertEqual(self.sonar(code=1)["verdict"], "MainBroken")
 
+    def test_shows_where_the_tests_got_stuck(self):
+        self.sh("git config sonar.timeout 1")
+        self.set_tests("echo waiting; sleep 46.123")
+        self.assertEqual(self.sonar(code=1)["evidence"], ["waiting", "The tests didn't finish in time. Sonar's limit is 1 seconds."])
+        self.assertEqual(self.running("^sleep 46.123"), [])
+        # With enough time, the same files pass, so the first result mustn't be reused.
+        self.set_tests("sleep 1.5")
+        self.sonar(code=1)
+        self.sh("git config sonar.timeout 60")
+        self.assertEqual(self.sonar()["verdict"], "Clear")
+
+    def test_endless_output_does_not_fill_the_disk(self):
+        # The folder's own name plus .log is where Sonar keeps the output.
+        self.set_tests('head -c 150000000 /dev/zero | tr "\\0" a; sleep 1; echo; echo still here; test $(wc -c < "$(pwd -P).log") -lt 100000000 && echo cut; exit 1')
+        self.assertEqual(self.sonar(code=1)["evidence"][-2:], ["still here", "cut"])
+
+    def test_refuses_a_timeout_it_cannot_use(self):
+        for value in ("2m", "0", "-5", "99999999999"):
+            with self.subTest(value=value):
+                self.sh(f"git config sonar.timeout -- {value}")
+                self.assertIn("number of seconds", self.sonar(code=2))
+
     def test_asks_for_a_test_command(self):
         self.sh("git config --unset sonar.test")
         self.assertIn("git config sonar.test", self.sonar(code=2))

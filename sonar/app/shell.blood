@@ -8,16 +8,19 @@ pub struct Finished { pub ok: bool, pub code: u8, pub output: str, pub errors: s
 
 /// Runs a program to the end. If `errors` is true, its error output is mixed into `output`.
 pub fn run(program: str, move args: Vec<str>, folder: str, errors: bool) -> Finished
+    needs { std.sys.Process } fails { Trouble } { run_for(600, program, move args, folder, errors)? }
+
+/// Like `run`, but stops the program after this many seconds and gives the exit code 124,
+/// the same as the `timeout` command does.
+pub fn run_for(seconds: u64, program: str, move args: Vec<str>, folder: str, errors: bool) -> Finished
     needs { std.sys.Process } fails { Trouble } {
     let command = std.sys.command(program)
     command.args = move args
     command.cwd = folder.clone()
     command.stderr = if errors { .MergeStdout } else { .Capture }
-    command.timeout_ns = 600000000000
+    command.timeout_ns = seconds * 1000000000
     let done = std.sys.Process.run_status(command) catch {
-        std.sys.IoError { kind: .TimedOut, .. } => {
-            return Finished { ok: false, code: 124, output: "Stopped after 10 minutes." }
-        }
+        std.sys.IoError { kind: .TimedOut, .. } => { return Finished { ok: false, code: 124, output: "" } }
         std.sys.IoError { .. } => fail Trouble { message: "Couldn't run $program in ${printable(folder)}." }
     }
     let code: u8 = match done.status { .Code(c) => c, _ => 255 }

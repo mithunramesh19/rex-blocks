@@ -90,12 +90,15 @@ pub fn watch(folder: str, scratch: str) needs { std.sys.Process, std.sys.Fs, std
     let checked = ""
     let shown = Report { verdict: .Testing, summary: "" }
     while true {
+        // A check sends its progress, so its answer has to follow, even if it's the same as before.
+        let asked = false
         let next = try {
             let repo = open_repo(folder, scratch)?
             let agents = find_agents(repo)?
             add_panes(mut agents)
-            let work = "${repo.main} ${repo.uncommitted} ${repo.test_command} ${std.text.join(["${a.name} ${a.snapshot}" for a in agents], " ")}"
+            let work = "${repo.main} ${repo.uncommitted} ${repo.test_command} ${repo.seconds} ${std.text.join(["${a.name} ${a.snapshot}" for a in agents], " ")}"
             if work != checked {
+                asked = true
                 let report = check(repo, move agents, true)?
                 checked = work
                 report
@@ -112,7 +115,7 @@ pub fn watch(folder: str, scratch: str) needs { std.sys.Process, std.sys.Fs, std
             Trouble { message } => { checked = ""; Report { verdict: .Error, summary: message } }
             std.sys.IoError { kind, path } => fail std.sys.IoError { kind, path }
         }
-        if next != shown {
+        if asked || next != shown {
             send(next)?
             shown = next
         }
