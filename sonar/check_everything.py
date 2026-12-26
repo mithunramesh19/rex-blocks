@@ -322,6 +322,11 @@ class Shop(unittest.TestCase):
         self.set_tests('head -c 150000000 /dev/zero | tr "\\0" a; sleep 1; echo; echo still here; test $(wc -c < "$(pwd -P).log") -lt 100000000 && echo cut; exit 1')
         self.assertEqual(self.sonar(code=1)["evidence"][-2:], ["still here", "cut"])
 
+    def test_keeps_the_last_words_of_a_test_that_prints_a_lot_and_then_hangs(self):
+        self.sh("git config sonar.timeout 3")
+        self.set_tests('head -c 150000000 /dev/zero | tr "\\0" a; echo; echo last step; sleep 46.123')
+        self.assertIn('"last step"', json.dumps(self.sonar(code=1)))
+
     def test_refuses_a_timeout_it_cannot_use(self):
         for value in ("2m", "0", "-5", "99999999999"):
             with self.subTest(value=value):
