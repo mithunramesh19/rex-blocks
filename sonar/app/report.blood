@@ -168,6 +168,17 @@ pub fn exit_code(r: Report) -> u8 {
     match p.kind { .Clash | .Conflicts | .Fails => 1, .CouldNotCheck => 2, .Flaky => 0 }
 }
 
+/// What Sonar's own tab in Rex says. "blocked" means that a person is needed. An agent failing by
+/// itself is normal in the middle of its work, so that doesn't call anyone.
+pub fn tab_state(r: Report) -> str {
+    match r.verdict {
+        .Testing => "working"
+        .Clash | .MainBroken => "blocked"
+        .CouldNotCheck if r.fit.is_empty() => "blocked"
+        _ => "idle"
+    }
+}
+
 /// Warns about work in the main folder. Without this, agents that share it would seem all clear.
 pub fn unchecked_sentence(files: u64) -> str {
     match files {

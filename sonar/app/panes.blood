@@ -1,5 +1,5 @@
-// Finds the Rex pane each agent is working in. Sonar only reads from Rex. The one thing it
-// asks Rex to do is show a pane, when you press Enter.
+// Finds the Rex pane each agent is working in. This only reads from Rex. The
+// screen also asks Rex to show a pane, when you press Enter, and sets the status of Sonar's own tab.
 namespace sonar
 
 @derive(std.Json) priv struct SessionList { sessions: Vec<Session> = [] }
@@ -9,7 +9,7 @@ namespace sonar
 @derive(std.Json) priv struct Processes { child: Option<RexProcess> = .None, foreground: Option<RexProcess> = .None }
 @derive(std.Json) priv struct RexProcess { cwd: str = "" }
 @derive(std.Json) priv struct StatusList { records: Vec<Status> = [] }
-@derive(std.Json) priv struct Status { state: str }
+@derive(std.Json) priv struct Status { state: str, app: str = "" }
 
 /// Asks Rex a question, and gives "{}" if there's no Rex to answer.
 priv fn ask(args: Vec<str>) -> str needs { std.sys.Process } {
@@ -47,6 +47,8 @@ pub fn add_panes(mut agents: Vec<Agent>) needs { std.sys.Process } {
             if !is_inside(process.cwd, agent.folder) { continue }
             let silent = StatusList {}
             let said = std.json.decode<StatusList>(ask(["block", "call", "-b", "$id", "program_status"])) catch { std.json.Bad { .. } => silent }
+            // Sonar's own screen, opened in this agent's folder.
+            if !said.records.is_empty() && said.records[0].app == "sonar" { continue }
             let status = if said.records.is_empty() { "" } else { printable(said.records[0].state) }
             if agent.pane.is_empty() || agent.status.is_empty() {
                 agent.pane = id.clone()
