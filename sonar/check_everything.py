@@ -417,6 +417,16 @@ class Shop(unittest.TestCase):
         self.assertIn("couldn't read the branches on origin", self.sonar(code=2))
         self.assertLess(time.time() - start, 25)
 
+    def test_gives_up_on_a_download_that_never_finishes(self):
+        self.second_computer()
+        # Answers which branches there are, then hangs when asked for their commits.
+        slow = pathlib.Path(self.root, "slow.sh")
+        slow.write_text(f'[ -e {self.root}/asked ] && sleep 80.123; touch {self.root}/asked; exec git-upload-pack "$@"\n')
+        self.sh(f"git config sonar.branches 'claude/*'; git config remote.origin.uploadpack 'sh {slow}'")
+        start = time.time()
+        self.assertIn("couldn't download the branches on origin", self.sonar(code=2))
+        self.assertLess(time.time() - start, 50)
+
     def test_reading_pushed_branches_leaves_git_alone(self):
         self.second_computer()
         self.sh("git config sonar.branches 'claude/*'; git fetch -q")
@@ -530,6 +540,33 @@ class Shop(unittest.TestCase):
         self.assertEqual(pathlib.Path(self.shop, "search", odd).read_text(), "2")
         self.assertFalse(pathlib.Path(self.shop, "main/oops").exists())
 
+    def test_the_command_only_touches_the_files_it_names(self):
+        # To Git, a[1].py is also a pattern that matches a1.py.
+        named, other = pathlib.Path(self.shop, "search/a[1].py"), pathlib.Path(self.shop, "search/a1.py")
+        for f in (named, other): f.write_text("1")
+        self.sh("git add .; git commit -qm brackets", "search")
+        named.write_text("2")
+        with self.watching() as until:
+            until(lambda r: True)
+            self.sh("git checkout -q .", "search")
+            command = until(lambda r: r["warnings"])["warnings"][0].split("get them back with: ")[1]
+            other.write_text("someone's newer work")
+            self.sh(command)
+        self.assertEqual((named.read_text(), other.read_text()), ("2", "someone's newer work"))
+
+    def test_shows_no_command_when_it_cannot_print_the_name(self):
+        odd = pathlib.Path(self.shop, "search/a\x1bb.py")
+        odd.write_text("1")
+        self.sh("git add .; git commit -qm odd", "search")
+        odd.write_text("2")
+        with self.watching() as until:
+            until(lambda r: True)
+            self.sh("git checkout -q .", "search")
+            [warning] = until(lambda r: r["warnings"])["warnings"]
+        self.assertNotIn("git -C", warning)
+        copy = warning.split("Git kept a copy in commit ")[1].split()[0].strip(".")
+        self.assertIn("+2", self.sh(f"git diff HEAD {copy}", "search"))
+
     def test_watch_only_mentions_work_that_is_really_gone(self):
         with self.watching() as until:
             until(lambda r: True)
@@ -639,6 +676,20 @@ class Shop(unittest.TestCase):
         rex.open(self.shop + "/main/.claude/worktrees/inside", "working")
         self.env = rex.env
         self.assertEqual(self.sonar()["warnings"], [])
+
+    def test_a_pane_belongs_to_the_innermost_worktree(self):
+        self.fix_the_clash()
+        # search is listed before inner, and contains it. search-2 only starts with the same letters.
+        self.sh("git worktree add -q -b inner ../search/inner; git worktree add -q -b search-2 ../search-2; mkdir ../search/inner/deep; echo /inner/ >> .git/info/exclude")
+        rex = FakeRex(self)
+        rex.open(self.shop + "/search", "working")
+        rex.open(self.shop + "/search/inner/deep", "blocked")
+        rex.open(self.shop + "/search-2", "done")
+        self.env = rex.env
+        report = self.sonar()
+        self.assertEqual(report["warnings"], [])
+        status = {a["name"]: a["status"] for a in report["agents"]}
+        self.assertEqual((status["search"], status["inner"], status["search-2"]), ("working", "blocked", "done"))
 
     def test_watch_updates_the_warning_without_new_code(self):
         rex = FakeRex(self)
