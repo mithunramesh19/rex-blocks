@@ -127,9 +127,7 @@ pub fn conclude(mut r: Report) {
     if !everyone.is_empty() { parts = [everyone] }
     r.summary = if parts.is_empty() { "No agent has changed anything yet." } else { std.text.join(parts, " ") }
     if !r.unchecked.is_empty() { r.summary.push(" ${r.unchecked}") }
-    if r.fit.contains(r.you) {
-        r.not_tested_with = [a.name.clone() for a in r.agents if a.alone != .NoChanges && !r.fit.contains(a.name)]
-    }
+    r.not_tested_with = [a.name.clone() for a in r.agents if r.fit.contains(r.you) && a.alone != .NoChanges && !r.fit.contains(a.name)]
     r.next = advice(r)
 }
 
