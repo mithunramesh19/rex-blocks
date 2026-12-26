@@ -408,13 +408,19 @@ class Shop(unittest.TestCase):
         self.sh("git config --unset sonar.test")
         self.assertIn("git config sonar.test", self.sonar(code=2)["summary"])
 
-    def test_skips_a_worktree_that_is_half_made_or_half_deleted(self):
+    def test_reports_a_half_made_worktree_and_skips_a_half_deleted_one(self):
         self.fix_the_clash()
         # Git makes a new worktree's list of files last, so this is what one looks like while it's being made.
         self.sh("git worktree add -q --no-checkout -b new ../new")
         # Inside main's folder, Git would take what's left of a deleted worktree for main itself.
         self.sh("git worktree add -q -b old old; rm old/.git; echo not an agent > mine.txt")
-        self.assertEqual([a["name"] for a in self.sonar()["agents"]], ["checkout", "pricing", "search"])
+        report = self.sonar(code=2)
+        self.assertEqual([a["name"] for a in report["agents"]], ["checkout", "new", "pricing", "search"])
+        self.assertEqual(self.kinds(report), [("CouldNotCheck", ["new"])])
+        self.assertEqual(report["fit"], ["checkout", "pricing", "search"])
+        # Once Git has finished, it's an agent like any other.
+        self.sh("git reset -q --hard", "new")
+        self.sonar()
 
     def test_keeps_the_tests_git_commands_out_of_the_repo(self):
         self.fix_the_clash()
