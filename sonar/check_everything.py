@@ -94,7 +94,10 @@ class FakeRex:
             return self.seen.decode(errors="replace")
 
     def press_enter(self):
-        os.write(self.terminal, b"\r")
+        self.press(b"\r")
+
+    def press(self, key):
+        os.write(self.terminal, key)
 
     def close_sonar(self):
         if self.terminal:
@@ -428,6 +431,31 @@ class Shop(unittest.TestCase):
     @unittest.skipUnless(shutil.which("rex"), "rex isn't installed")
     def test_reads_panes_and_opens_one_with_the_real_rex(self):
         self.check_panes(RealRex(self))
+
+    def test_enter_never_opens_a_pane_you_did_not_choose(self):
+        rex = FakeRex(self)
+        self.env = rex.env
+        first = rex.open(self.shop + "/main")
+        rex.open(self.shop + "/checkout")
+        pricing = rex.open(self.shop + "/pricing")
+        rex.open(self.shop + "/search")
+        rex.start_sonar()
+        def removed(agent, sign):
+            rex.screen()
+            rex.seen = b""
+            self.sh(f"git worktree remove --force ../{agent}")
+            self.wait_until(lambda: sign in rex.screen(), f"the screen never noticed that {agent} is gone")
+        self.wait_until(lambda: "CLASH" in rex.screen(), "the screen never showed the clash")
+        rex.press(b"j")  # from checkout, the first in the list, to pricing
+        removed("checkout", "CLEAR")
+        rex.press_enter()
+        self.wait_until(lambda: rex.focused() == pricing, "Enter opened another agent's pane")
+        os.remove(self.root + "/focused")
+        removed("pricing", "search")  # it moves to a new place on the sonar
+        rex.press_enter()
+        time.sleep(0.5)
+        self.assertEqual(rex.focused(), first, "Enter opened a pane although the chosen agent is gone")
+        rex.close_sonar()
 
     def assert_same(self, fake, real):
         """The real answer has everything the fake one has. It can have more, which Sonar ignores."""
