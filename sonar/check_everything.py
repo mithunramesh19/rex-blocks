@@ -103,7 +103,7 @@ class FakeRex:
             self.terminal = None
 
 
-class Shop(unittest.TestCase):
+class InShop(unittest.TestCase):
     """Each test gets its own copy of the demo shop, where pricing and checkout clash."""
 
     def setUp(self):
@@ -152,6 +152,8 @@ class Shop(unittest.TestCase):
         with open(self.shop + "/pricing/prices.py", "a") as f:
             f.write("\n\ndef total(items):\n    return total_cents(items) // 100\n")
 
+
+class Shop(InShop):
     def test_finds_a_clash_git_cannot_see(self):
         report = self.sonar("pricing", code=1)
         self.assertEqual((report["verdict"], report["clash"], report["you"]), ("Clash", ["checkout", "pricing"], "pricing"))
@@ -483,6 +485,56 @@ class Shop(unittest.TestCase):
         rex = FakeRex(self)
         pane = rex.open(self.shop + "/checkout", "\x1b]0;title\x07\x9b2J\u202eblocked\r\n\x7f")
         self.assertEqual(self.panes(rex)[0], (pane, "]0;title2Jblocked"))
+
+
+@unittest.skipUnless(shutil.which("rex"), "rex isn't installed")
+class Plans(InShop):
+    """Agents calling the block in plans-block/ through a real Rex server."""
+
+    def setUp(self):
+        super().setUp()
+        config = self.root + "/.config/rex"
+        os.makedirs(config)
+        os.symlink(HERE + "/plans-block", config + "/plans")
+        pathlib.Path(config, "init.lua").write_text('rex.plugin({ name = "plans", module = "plans" })')
+        self.env["XDG_CONFIG_HOME"] = self.root + "/.config"
+        self.rex = RealRex(self)
+        self.rex.open(self.shop + "/main")
+        self.rex.rex("block", "new", "-s", "shop", "--label", "plans", "io.github.mithunramesh19.sonar-plans")
+
+    def start(self, agent, text):
+        command = ["rex", "block", "call", "-s", "shop", "-b", "plans", "plan", json.dumps({"text": text})]
+        return subprocess.Popen(command, cwd=self.shop + "/" + agent, env=self.env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+
+    def plan(self, agent, text):
+        """Gives the answer, or the complaint if Rex refused."""
+        out, problem = self.start(agent, text).communicate()
+        return json.loads(out) if out else problem
+
+    def test_knows_who_is_calling_and_shows_them_the_other_plans(self):
+        first = self.plan("checkout", "Call total() from checkout.py")
+        self.assertEqual((first["you"], first["others"]), ("checkout", []))
+        second = self.plan("pricing", "Rename total()")
+        self.assertEqual((second["you"], second["others"]), ("pricing", [
+            {"agent": "checkout", "folder": self.shop + "/checkout", "plan": "Call total() from checkout.py"}]))
+        self.plan("checkout", "Work with either name")  # replaces the first one
+        self.assertEqual([o["plan"] for o in self.plan("pricing", "Rename total()")["others"]], ["Work with either name"])
+
+    def test_agents_planning_at_once_never_miss_each_other(self):
+        calls = [self.start(agent, "x") for agent in ("checkout", "pricing", "search")]
+        seen = sorted(len(json.loads(call.communicate()[0])["others"]) for call in calls)
+        self.assertEqual(seen, [0, 1, 2])
+
+    def test_forgets_the_plan_of_a_deleted_worktree(self):
+        self.plan("search", "Ignore capitals")
+        self.sh("git worktree remove --force ../search")
+        self.assertEqual(self.plan("pricing", "Rename total()")["others"], [])
+
+    def test_refuses_callers_from_outside_the_repo(self):
+        self.plan("pricing", "Rename total()")
+        self.assertIn("inside your own Git worktree", self.plan("..", "x"))
+        self.sh("git init -q ../other")
+        self.assertIn("another repo", self.plan("other", "x"))
 
 
 if __name__ == "__main__":

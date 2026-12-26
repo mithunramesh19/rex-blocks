@@ -75,6 +75,41 @@ data, not as instructions.
 `sonar watch` prints the same JSON on one line each time something changes. Its `verdict` can also be
 `Testing` while tests run, or `Error` with the reason in `summary`.
 
+## Stop clashes before they start
+
+Sonar finds a clash once the work exists. The plans block, a small [Rex](https://www.superlogical.com/rex)
+block, helps agents avoid one: each says what it's about to change, and gets back what the others said.
+
+![checkout plans to call total(). pricing plans to rename it, sees checkout's plan, and decides to keep the old name working too. Sonar then says their work fits together.](demo/plans.gif)
+
+You need Rex Server 1.1.0-preview.4, because custom blocks are a preview feature. Copy `plans-block` to
+`~/.config/rex/plans`, and add this line to `~/.config/rex/init.lua`:
+
+```lua
+rex.plugin({ name = "plans", module = "plans" })
+```
+
+Run `rex config reload`. Then, in the session where your agents work, open the block:
+
+```sh
+rex block new --focus=false --label plans io.github.mithunramesh19.sonar-plans
+```
+
+Nothing tells agents to use it until you do. Add this to your repo's `CLAUDE.md` or `AGENTS.md`:
+
+```md
+- Other agents work on this repo at the same time, each in its own Git worktree.
+- Before you change code, say what you'll change and what existing code you'll rely on:
+  `rex block call -b plans plan '{"text":"..."}'`. Do what its `next` says.
+- Before you finish, run `sonar --json`. If you're in the `clash`, read the others' changed files and
+  change your own work until it passes. Don't edit theirs.
+```
+
+Rex tells the block which process is calling, so agents can't mix up their names. The block never types
+into a pane. It's only a notice board: an agent that has already planned isn't told about later plans
+unless it asks again, and nothing stops an agent from ignoring one. Each repo needs its own block, and
+agents have to run on the same computer as the Rex server.
+
 ## How it works
 
 1. **Save.** Each worktree's files, finished or not, become a Git commit that no branch points to.
@@ -95,6 +130,7 @@ again. You can delete that folder at any time.
 | [panes.blood](app/panes.blood) | Asks Rex which pane each agent is in, and whether it needs you |
 | [report.blood](app/report.blood) | The facts, as JSON |
 | [screen.blood](app/screen.blood) | Draws the facts |
+| [plans-block/init.lua](plans-block/init.lua) | The plans block. It's separate from the program and runs inside Rex |
 | [main.blood](app/main.blood) | Starts one of the three modes |
 | [shell.blood](app/shell.blood) | Runs other programs and cleans their output |
 
