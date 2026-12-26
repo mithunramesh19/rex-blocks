@@ -2,7 +2,7 @@
 
     blood build sonar.main -o ./sonar && python3 check_everything.py
 """
-import concurrent.futures, contextlib, json, os, pathlib, pty, shutil, signal, subprocess, tempfile, time, unittest
+import concurrent.futures, contextlib, json, os, pathlib, pty, shutil, signal, subprocess, tempfile, threading, time, unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SONAR = HERE + "/sonar"
@@ -163,11 +163,10 @@ class Shop(unittest.TestCase):
         self.assertIn("cannot import name 'total'", "\n".join(report["evidence"]))
 
     def test_leaves_the_agents_work_alone(self):
+        self.sh("git add prices.py", "pricing")  # a staged change has to survive too
         def state():
-            files = {}
-            for agent in ("main", "pricing", "checkout", "search"):
-                self.sh("git add prices.py", agent)  # a staged change has to survive too
-                files[agent] = self.sh("git status --porcelain; git diff; git diff --cached; git ls-files -s", agent)
+            files = {agent: self.sh("git status --porcelain; git diff; git diff --cached; git ls-files -s", agent)
+                     for agent in ("main", "pricing", "checkout", "search")}
             return files, self.sh("git for-each-ref; git worktree list")
         before = state()
         self.sonar(code=1)
@@ -259,6 +258,9 @@ class Shop(unittest.TestCase):
         self.assertEqual(len(count.read_text().split()), 5)
         self.sonar(extra=["--fresh"])
         self.assertEqual(len(count.read_text().split()), 10)
+        self.set_tests(f"echo run >> {count}; true")  # another command could give another result
+        self.sonar()
+        self.assertEqual(len(count.read_text().split()), 15)
 
     def test_agents_checking_at_once_share_one_run_at_a_time(self):
         self.fix_the_clash()
@@ -404,12 +406,20 @@ class Shop(unittest.TestCase):
         self.assertEqual((search["alone"], search["changed_files"]), ("Fails", ["search.py", "test_shop.py"]))
 
     @contextlib.contextmanager
-    def watch(self):
+    def watch(self, agent="main"):
         """Runs `sonar watch`. Calling what it gives waits for the next report."""
-        watch = subprocess.Popen([SONAR, "watch"], cwd=self.shop + "/main", env=self.env, stdout=subprocess.PIPE, text=True)
+        watch = subprocess.Popen([SONAR, "watch"], cwd=f"{self.shop}/{agent}", env=self.env, stdout=subprocess.PIPE, text=True)
+        # If it goes quiet, stopping it ends the wait below, so the test fails instead of hanging.
+        too_long = threading.Timer(60, watch.terminate)
+        too_long.start()
+        def report():
+            line = watch.stdout.readline()
+            self.assertTrue(line, "sonar watch stopped, or printed nothing new for too long")
+            return json.loads(line)
         try:
-            yield lambda: json.loads(watch.stdout.readline())
+            yield report
         finally:
+            too_long.cancel()
             watch.terminate()
             watch.wait()
             watch.stdout.close()
@@ -445,20 +455,15 @@ class Shop(unittest.TestCase):
         self.assertEqual(len(count.read_text().split()), 5)
 
     def test_watch_reports_a_fix(self):
-        watch = subprocess.Popen([SONAR, "watch"], cwd=self.shop + "/pricing", env=self.env, stdout=subprocess.PIPE, text=True)
-        try:
-            verdicts = iter(lambda: json.loads(watch.stdout.readline())["verdict"], None)
-            first = json.loads(watch.stdout.readline())
+        with self.watch("pricing") as report:
+            verdicts = iter(lambda: report()["verdict"], None)
+            first = report()
             self.assertEqual((first["verdict"], first["you"]), ("Testing", "pricing"))
             self.assertEqual(next(v for v in verdicts if v != "Testing"), "Clash")
             self.fix_the_clash()
             self.assertEqual(next(v for v in verdicts if v not in ("Testing", "Clash")), "Clear")
             pathlib.Path(self.shop, "main/new.py").write_text("")
-            self.assertIn("Not checked: 1 uncommitted file", json.loads(watch.stdout.readline())["summary"])
-        finally:
-            watch.terminate()
-            watch.wait()
-            watch.stdout.close()
+            self.assertIn("Not checked: 1 uncommitted file", report()["summary"])
 
     def check_panes(self, rex):
         self.env = rex.env
@@ -612,6 +617,23 @@ class Shop(unittest.TestCase):
         self.assertEqual(panes(), expected)
         outer = rex.open(self.shop + "/checkout", "done")
         self.assertEqual(panes(), {**expected, "checkout": (outer, "done")})
+
+    def test_does_not_wait_for_a_rex_that_is_stuck(self):
+        rex = FakeRex(self)
+        checkout = rex.open(self.shop + "/checkout", "blocked")
+        for call, expected in ((f"block call -b {checkout} program_status", (checkout, "")), ("ls --json", ("", ""))):
+            with self.subTest(call=call):
+                rex.answer(f"{ASK} {call}", "stuck")
+                start = time.time()
+                self.assertEqual(self.panes(rex)[0], expected)
+                self.assertLess(time.time() - start, 20)
+
+    def test_uses_the_folder_of_the_program_in_front(self):
+        # The shell that opened the pane can be in another folder than the agent it started.
+        rex = FakeRex(self)
+        pane = rex.open(self.shop + "/checkout", "working")
+        rex.answer(f"{ASK} block call -b {pane} process", {"child": {"cwd": self.shop + "/pricing"}, "foreground": {"cwd": self.shop + "/checkout"}})
+        self.assertEqual(self.panes(rex), [(pane, "working"), ("", "")])
 
     def test_prefers_the_pane_with_a_status_when_two_share_a_folder(self):
         rex = FakeRex(self)
