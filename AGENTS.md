@@ -10,6 +10,8 @@ they're already there. Then use them at these points:
 | When | Skill |
 | --- | --- |
 | Deciding what to build | `grilling`. Interview mit first, and settle every assumption. |
+| Before the first build, test or run, or when something won't start | `env-doctor` |
+| Before saying how a running system is set up, or changing it | `truth-first` |
 | Writing a prompt for another agent | `prompt-master` |
 | Designing a web page | `hallmark` |
 | Writing or changing code | `ponytail` and `test-driven-development` |
@@ -21,7 +23,6 @@ they're already there. Then use them at these points:
 
 - Run the checks in Docker, so they don't depend on one computer. Cover the edge cases, and check that
   each mock behaves like the real thing.
-- Look at the real state of files, tools and containers. Don't assume it from their settings.
 - If a claim wasn't tested, test it, say that it's untested, or remove it.
 - Never run an agent with its permission checks off, even where a skill's template does.
 - This repository's rules win where a skill disagrees with them.

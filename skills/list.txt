@@ -2,14 +2,16 @@
 #
 # Each line: name | repository | commit | folder in that repository
 # The commit is the version we read. To update a skill, read what changed, then change its commit.
-#
-# Left out: env-doctor and truth-first. Their site (agensi.io) needs an account and doesn't show their
-# text or license, so we couldn't read them first.
 
 # Decide what to build
 grilling | mattpocock/skills | 688f28b1fffc493a91d0d92f4a41ec1a8a853194 | skills/productivity/grilling
 grill-me | mattpocock/skills | 688f28b1fffc493a91d0d92f4a41ec1a8a853194 | skills/productivity/grill-me
 prompt-master | nishkarsh-shah/prompt-master | 45e454c2fbe2eb4913cf44321230f08de61ba09d | claude/plugin/skills/prompt-master
+
+# Check before you trust. We wrote these two, in this repository. After editing one, push it, then put
+# that commit here.
+env-doctor | mithunramesh19/rex-blocks | d763f0b1be104b05748b456a82bba72995cfa3b5 | skills/env-doctor
+truth-first | mithunramesh19/rex-blocks | d763f0b1be104b05748b456a82bba72995cfa3b5 | skills/truth-first
 
 # Design
 hallmark | nutlope/hallmark | 04977e15f3dfd6ee4b74c887dac3eb52665d6c92 | skills/hallmark
