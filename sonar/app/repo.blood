@@ -51,6 +51,7 @@ pub fn no_answer(code: u8, seconds: u64) -> str {
         126 | 127 => "The test command couldn't start (exit code $code)."
         // Killed, or asked to stop. Crashes in the code itself have other codes.
         137 | 143 => "Something stopped the tests before they finished. Often that's too little memory."
+        129 | 130 => "The tests were interrupted before they finished."
         _ => ""
     }
 }
@@ -109,24 +110,24 @@ pub fn open_repo(folder: str, scratch: str) -> Repo needs { std.sys.Process } fa
 }
 
 /// Saves one folder's files, finished or not, as a commit that no branch points to.
-priv fn take_snapshot(repo: Repo, folder: str) -> Option<str> needs { std.sys.Process, std.sys.Fs } fails { Trouble } {
+priv fn take_snapshot(repo: Repo, folder: str) -> str needs { std.sys.Process, std.sys.Fs } fails { Trouble } {
     let index = "${repo.scratch}/agent.index"
     // Starting from a copy of the agent's staged files keeps any it added despite .gitignore.
     let own = git(folder, "", ["rev-parse", "--path-format=absolute", "--git-path", "index"])?
-    // While Git is still filling a new worktree, this list doesn't exist yet.
-    if !(std.sys.Fs.exists(own) ?? false) { return .None }
+    // Git makes this list last, so a new worktree doesn't have it for a moment.
+    if !(std.sys.Fs.exists(own) ?? false) { fail Trouble { message: "Git hasn't finished making it, or its list of files is missing. If that lasts, run git status in it." } }
     // -p keeps its time, which Git needs to notice an edit made in the same second.
     must("cp", ["-p", "$own", "$index"])?
     git(folder, index, ["add", "--all"])?
     let tree = git(folder, index, ["write-tree"])?
-    .Some(git(folder, "", ["commit-tree", "$tree", "-p", "HEAD", "-m", "sonar snapshot"])?)
+    git(folder, "", ["commit-tree", "$tree", "-p", "HEAD", "-m", "sonar snapshot"])?
 }
 
-/// One folder's snapshot, and the names of the files it changes. Empty if Git is still making it.
-priv fn read_work(repo: Repo, folder: str) -> Option<(str, str)> needs { std.sys.Process, std.sys.Fs } fails { Trouble } {
-    let .Some(snapshot) = take_snapshot(repo, folder)? else { return .None }
+/// One folder's snapshot, and the names of the files it changes.
+priv fn read_work(repo: Repo, folder: str) -> (str, str) needs { std.sys.Process, std.sys.Fs } fails { Trouble } {
+    let snapshot = take_snapshot(repo, folder)?
     let changed = git(folder, "", ["diff", "--name-only", "${repo.main}...$snapshot"])?
-    .Some((snapshot, changed))
+    (snapshot, changed)
 }
 
 /// Every worktree except the main one is an agent.
@@ -149,11 +150,10 @@ pub fn find_agents(repo: Repo) -> Vec<Agent> needs { std.sys.Process, std.sys.Fs
         // Without a branch, two agents can have folders with the same name.
         for a in agents { if a.name == name { name = printable(folder); break } }
         // One agent's damaged folder mustn't hide what's true about everyone else.
-        let work = read_work(repo, folder) catch { Trouble { message, .. } => {
+        let (snapshot, changed) = read_work(repo, folder) catch { Trouble { message, .. } => {
             agents.push(Agent { name, folder, alone: .CouldNotCheck, trouble: message })
             continue
         } }
-        let .Some((snapshot, changed)) = work else { continue }
         agents.push(Agent {
             name, folder, snapshot
             alone: if changed.is_empty() { .NoChanges } else { .Untested }
@@ -192,7 +192,9 @@ pub fn remembered(repo: Repo, tree: str) -> Option<Tested> needs { std.sys.Fs } 
 priv const KEEP_OUTPUT: str = """
 echo $$$$ > "$$1"
 while sleep 0.2; do
-  if [ "$$(wc -c < "$$3")" -gt 64000000 ]; then : > "$$3"; fi
+  if [ "$$(wc -c < "$$3")" -gt 64000000 ]; then
+    tail -c 65536 "$$3" > "$$3.end"; cat "$$3.end" > "$$3"; rm "$$3.end"
+  fi
 done > /dev/null 2>&1 &
 exec sh -c "$$2" >> "$$3" 2>&1
 """
@@ -206,8 +208,8 @@ pub fn run_tests(repo: Repo, tree: str) -> Tested needs { std.sys.Process, std.s
     // The shell notes its process group, so that programs the tests leave running can be
     // stopped. One that starts a session of its own, with setsid, is missed.
     let group = "${repo.scratch}/$RUNNING"
-    // Output goes to a file, so that what a stuck test printed isn't lost. A loop empties the file
-    // when it gets over 64 MB, so that a test that never stops printing can't fill the disk.
+    // Output goes to a file, so that what a stuck test printed isn't lost. A loop cuts it down to
+    // its end when it gets over 64 MB, so that a test that never stops printing can't fill the disk.
     let log = "$folder.log"
     // In a Git hook, these settings would point the tests' own git commands at the agent's repo.
     let done = run_for(repo.seconds, "env", ["-u", "GIT_DIR", "-u", "GIT_WORK_TREE", "-u", "GIT_INDEX_FILE",
