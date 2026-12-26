@@ -207,6 +207,14 @@ class Shop(unittest.TestCase):
         self.set_tests("head -c 1000000 /dev/zero | tr '\\0' a; false")
         self.assertEqual([len(line) for line in self.sonar(code=1)["evidence"]], [300])
 
+    def test_leaves_its_temporary_folder_out_of_the_evidence(self):
+        # On a Mac the usual temporary folder is a link, and tests print the real path.
+        os.mkdir(self.root + "/real")
+        os.symlink(self.root + "/real", self.root + "/link")
+        self.env["TMPDIR"] = self.root + "/link"
+        self.set_tests("echo $(pwd -P)/shop.py; false")
+        self.assertEqual(self.sonar(code=1)["evidence"], ["shop.py"])
+
     def test_watch_reports_a_fix(self):
         watch = subprocess.Popen([SONAR, "watch"], cwd=self.shop + "/pricing", env=self.env, stdout=subprocess.PIPE, text=True)
         try:

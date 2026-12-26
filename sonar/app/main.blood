@@ -115,7 +115,9 @@ pub fn main() -> u8 {
             if a == "--help" || a == "-h" { std.sys.Stdio.write_out(USAGE) ?? (); return 0 }
         }
         try {
-            let scratch = must("mktemp", ["-d", "-t", "sonar.XXXXXX"])?
+            let made = must("mktemp", ["-d", "-t", "sonar.XXXXXX"])?
+            // The real path, as tests print it. On a Mac the usual temporary folder is a link.
+            let scratch = must("sh", ["-c", "cd \"$$1\" && pwd -P", "sh", "$made"])?
             let cleaner = start_cleaner(scratch)?
             defer { cleaner.close_stdin(); let _ = std.sys.IoChild.wait(move cleaner) ?? .Unknown }
             start(args, scratch)?
