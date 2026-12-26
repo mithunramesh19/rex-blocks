@@ -75,7 +75,7 @@ priv fn loss_sentences(agent: Agent, gone: Vec<Edited>) -> Vec<str> {
         let what = if files.len() > 3 { "${files.len()} files" } else { names(files) }
         let git = "git -C ${shell_quoted(agent.folder)}"
         let quoted = std.text.join([shell_quoted(f) for f in files], " ")
-// The first half stops the command if someone has edited the files since.
+        // The first half stops the command if someone has edited the files since.
         sentences.push(printable("Unfinished changes to $what in ${agent.name} are gone. If nobody meant that, get them back with: $git diff --quiet HEAD -- $quoted && $git restore --source=${g.snapshot[0..12]} -- $quoted"))
     }
     sentences
