@@ -329,7 +329,7 @@ class Shop(unittest.TestCase):
         self.assertIn('"last step"', json.dumps(self.sonar(code=2)))
 
     def test_refuses_a_timeout_it_cannot_use(self):
-        for value in ("2m", "0", "-5", "99999999999"):
+        for value in ("2m", "0", "-5", "86401", "99999999999"):
             with self.subTest(value=value):
                 self.sh(f"git config sonar.timeout -- {value}")
                 self.assertIn("number of seconds", self.sonar(code=2)["summary"])
