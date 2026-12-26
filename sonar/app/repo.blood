@@ -212,3 +212,19 @@ pub fn run_tests(repo: Repo, tree: str) -> Tested needs { std.sys.Process, std.s
     std.sys.write_text(saved_result(repo, tree), std.json.encode(tested)) ?? ()
     tested
 }
+
+/// Read the patch once per rewrite for the live screen. The header already names the file.
+pub fn rewrite_diff(folder: str, edit: Rewrite) -> str needs { std.sys.Process } {
+    let diff = git_within(2, folder, "", ["--literal-pathspecs", "diff", "--no-ext-diff", "--no-textconv",
+        "--no-color", "--no-renames", "-U1", edit.before.clone(), edit.after.clone(), "--", edit.file.clone()]) catch {
+        Trouble { message } => { return printable(message) }
+    }
+    if !diff.ok || diff.output.is_empty() { return "Git could not show this change. The earlier commit may be unavailable." }
+    let header = diff.output.find("\n@@ ") ?? 0
+    if header == 0 { return "Git returned no text changes." }
+    let patch = diff.output[header + 1..diff.output.len()]
+    if patch.len() > 65536 {
+        return "${patch[0..std.text.floor_char_boundary(patch, 65536)]}\n[Preview limited to 64 KiB]"
+    }
+    patch.clone()
+}

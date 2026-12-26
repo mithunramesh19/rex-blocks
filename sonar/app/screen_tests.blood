@@ -71,3 +71,29 @@ test "three agents that only break as a trio are drawn as one group, not as pair
         }
     }
 }
+
+test "dropped edits are offered separately from the verdict" {
+    let report = Report { verdict: .Clear, summary: "Tests pass." }
+    assert !shown(report, 60, 20).contains("Inspect dropped edits")
+    report.rewrites.push(Rewrite { branch: "origin/cart", before: "a", after: "b", file: "cart.py" })
+    for width in [60u64, 120] {
+        let screen = shown(report, width, 20)
+        assert screen.contains("d  Inspect dropped edits")
+        assert screen.contains("ALL CLEAR") && screen.contains("Tests pass.")
+    }
+}
+
+test "the diff shows the branch and both versions without terminal controls" {
+    let edits: Vec<Rewrite> = [Rewrite { branch: "origin/cart", before: "a", after: "b", file: "cart.py" }]
+    let frame = batatui.Terminal {}.frame(batatui.rect(0, 0, 60, 10))
+    let patch = "@@ -1 +1 @@\n-    old\x1b\u{202e}()\n+    new()"
+    assert draw_diff(edits, 0, patch, 0, mut frame.buffer) == 0
+    let view = frame.buffer.plain()
+    for label in ["Dropped edits", "origin/cart", "cart.py", "-    old()", "+    new()", "d/Esc back"] {
+        assert view.contains(label)
+    }
+    let long_patch = std.text.repeat("-old\n", 20)
+    long_patch.push("+last")
+    assert draw_diff(edits, 0, long_patch, 100, mut frame.buffer) > 0
+    assert frame.buffer.plain().contains("+last")
+}

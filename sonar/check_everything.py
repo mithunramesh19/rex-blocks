@@ -753,6 +753,28 @@ class Shop(unittest.TestCase):
             again = until(lambda r: "Not checked: 1 uncommitted file" in r["summary"])
             self.assertEqual((again["warnings"], again["rewrites"]), ([], [change]))
 
+    @unittest.skipUnless(shutil.which("rex"), "rex isn't installed")
+    def test_inspect_dropped_lines_in_rex(self):
+        self.checkout_with_two_edits()
+        rex = RealRex(self)
+        rex.open(self.shop + "/main")
+        rex.start_sonar()
+        try:
+            self.wait_until(lambda: "ALL CLEAR" in rex.screen(), "initial check never finished")
+            self.assertNotIn("Inspect dropped edits", rex.screen())
+            self.edit("cloud", "test_shop.py", "def test_search_by_name(", "def test_search(")
+            self.amend_checkout()
+            self.wait_until(lambda: "Inspect dropped edits" in rex.screen(), "no inspection offered", seconds=20)
+            rex.rex("send-key", "-b", rex.first, "d")
+            self.wait_until(lambda: "Dropped edits" in rex.screen(), "diff never opened")
+            screen = rex.screen()
+            for text in ("origin/claude/checkout", "test_shop.py", "-    def test_search_by_name(", "+    def test_search("):
+                self.assertIn(text, screen)
+            rex.rex("send-key", "-b", rex.first, "d")
+            self.wait_until(lambda: "ALL CLEAR" in rex.screen(), "did not return to the live report")
+        finally:
+            rex.close_sonar()
+
     def test_watch_ignores_an_ordinary_edit_and_rebase(self):
         before = self.checkout_with_two_edits()
         with self.watching() as until:

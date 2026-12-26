@@ -4,14 +4,20 @@ namespace sonar
 /// How main plus some agents' work did.
 priv struct Outcome { broken: bool, conflict_files: Vec<str> = [], evidence: Vec<str> = [] }
 
-/// Prints a report as one line of JSON. `sonar watch` sends one for every change.
-pub fn send(report: Report) needs { std.sys.Stdio } fails { std.sys.IoError } {
-    std.sys.Stdio.write_out("${std.json.encode(report)}\n")?
+/// Only the live screen gets source lines. Public watch output stays a plain Report.
+@derive(std.Json)
+pub struct ScreenReport { pub report: Report, pub diffs: Vec<str> }
+
+pub fn send(report: Report, diffs: Vec<str> = []) needs { std.sys.Env, std.sys.Stdio } fails { std.sys.IoError } {
+    let line = if std.os.args().contains("--screen") {
+        std.json.encode(ScreenReport { report: report.clone(), diffs: diffs.clone() })
+    } else { std.json.encode(report) }
+    std.sys.Stdio.write_out("$line\n")?
 }
 
 /// Combines and tests the named agents' work. If `live`, says so before a slow test run.
 priv fn try_group(repo: Repo, mut report: Report, group: Vec<str>, live: bool) -> Outcome
-    needs { std.sys.Process, std.sys.Fs, std.sys.Stdio } fails { Trouble, std.sys.IoError } {
+    needs { std.sys.Env, std.sys.Process, std.sys.Fs, std.sys.Stdio } fails { Trouble, std.sys.IoError } {
     let snapshots = [a.snapshot.clone() for a in report.agents if group.contains(a.name)]
     let tree = match combine(repo, snapshots)? {
         .Conflict(files) => { return Outcome { broken: true, conflict_files: files } }
@@ -29,7 +35,7 @@ priv fn try_group(repo: Repo, mut report: Report, group: Vec<str>, live: bool) -
 /// Checks main, then each agent alone, then everyone who passed alone together. If that
 /// last step breaks, finds the agents responsible.
 pub fn check(repo: Repo, move agents: Vec<Agent>, move warnings: Vec<str>, live: bool) -> Report
-    needs { std.sys.Process, std.sys.Fs, std.sys.Stdio } fails { Trouble, std.sys.IoError } {
+    needs { std.sys.Env, std.sys.Process, std.sys.Fs, std.sys.Stdio } fails { Trouble, std.sys.IoError } {
     let report = Report {
         verdict: .Testing, summary: "Testing everyone's work together."
         main: repo.branch.clone(), test_command: repo.test_command.clone(), agents: move agents, warnings: move warnings
@@ -92,12 +98,13 @@ priv const LOOKS_PER_FETCH: u64 = 5
 ///
 /// A check can take minutes, so it looks again before giving an answer. If work changed meanwhile,
 /// the answer is about old files: it's only mentioned, as part of a `Testing` report.
-pub fn watch(folder: str, scratch: str) needs { std.sys.Process, std.sys.Fs, std.sys.Stdio, std.sys.Clock } fails { std.sys.IoError } {
+pub fn watch(folder: str, scratch: str) needs { std.sys.Env, std.sys.Process, std.sys.Fs, std.sys.Stdio, std.sys.Clock } fails { std.sys.IoError } {
     let checked = ""
     let answer = Report { verdict: .Testing, summary: "" }
     let shown = answer.clone()
     let pushed: Vec<Pushed> = []
     let rewrites: Vec<Rewrite> = []
+    let diffs: Vec<str> = []
     let offline = ""
     let unfinished: Vec<Unfinished> = []
     let safe: Vec<Pushed> = []
@@ -109,7 +116,11 @@ pub fn watch(folder: str, scratch: str) needs { std.sys.Process, std.sys.Fs, std
                 offline = ""
                 let fresh = pushed_branches(repo) catch { Trouble { message } => { offline = message; [] } }
                 if offline.is_empty() {
-                    rewrites = inspect_rewrites(repo, pushed, fresh, rewrites)?
+                    let changes = inspect_rewrites(repo, pushed, fresh, rewrites)?
+                    if changes != rewrites && std.os.args().contains("--screen") {
+                        diffs = [rewrite_diff(repo.folder, edit) for edit in changes]
+                    }
+                    rewrites = move changes
                     pushed = move fresh
                 }
             }
@@ -158,7 +169,7 @@ pub fn watch(folder: str, scratch: str) needs { std.sys.Process, std.sys.Fs, std
             std.sys.IoError { kind, path } => fail std.sys.IoError { kind, path }
         }
         if next != shown {
-            send(next)?
+            if next.rewrites.is_empty() { send(next)? } else { send(next, diffs)? }
             shown = next
         }
         std.time.sleep(std.time.seconds(1))

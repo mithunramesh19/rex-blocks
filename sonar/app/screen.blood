@@ -148,6 +148,9 @@ priv fn write_text(words: str, style: batatui.Style, area: batatui.Rect, mut b: 
 priv fn draw_facts(report: Report, selected: str, area: batatui.Rect, mut b: batatui.Buffer) {
     let (title, color) = verdict_look(report.verdict)
     let rest = write_text(title, bold(color), area, mut b)
+    if !report.rewrites.is_empty() {
+        rest = write_text("d  Inspect dropped edits", bold(WAIT), rest, mut b)
+    }
     let now = if report.testing.is_empty() { report.summary.clone() }
         else { "Running the tests on ${report.main} plus ${names(report.testing)}." }
     rest = write_text("$now\n ", batatui.fg(PLAIN), rest, mut b)
@@ -192,4 +195,25 @@ pub fn draw(report: Report, selected: str, tick: u64, mut b: batatui.Buffer) {
     let columns = batatui.split(rows[1], .Horizontal, [.Fill(1), .Length(48)], 1)
     draw_sonar(report, selected, tick, columns[0], mut b)
     draw_facts(report, selected, columns[1].inner(1, 1), mut b)
+}
+
+/// Show the old tip against its replacement. Keep navigation visible while the patch scrolls.
+pub fn draw_diff(edits: Vec<Rewrite>, file: u64, diff: str, scroll: u64, mut b: batatui.Buffer) -> u64 {
+    let edit = edits[file]
+    b.paint(b.area, batatui.Style { fg: PLAIN, bg: DEEP })
+    let rows = batatui.split(b.area, .Vertical, [.Length(1), .Fill(1), .Length(1)], 0)
+    b.write(rows[0], " Dropped edits  ${file + 1}/${edits.len()}", bold(WAIT))
+    let more = if edits.len() > 1 { "   n next file" } else { "" }
+    b.write(rows[2], " d/Esc back   ↑/↓ scroll$more   q quit", bold(PLAIN))
+    let area = rows[1].inner(1, 0)
+    let body = batatui.text("${printable(edit.branch)}  ${printable(edit.file)}\n- before   + after")
+    for line in diff.lines() {
+        let color = if line.starts_with("-") { BAD } else if line.starts_with("+") { GOOD }
+            else if line.starts_with("@@") { WAIT } else { PLAIN }
+        body.lines.push(batatui.rich([batatui.span(printable(line.replace("\t", "    ")), batatui.fg(color))]))
+    }
+    let patch = batatui.Paragraph { content: move body, wrap: true }
+    patch.scroll_y = batatui.min(scroll, batatui.sub(patch.line_count(area.w), area.h))
+    patch.render(area, mut b)
+    patch.scroll_y
 }

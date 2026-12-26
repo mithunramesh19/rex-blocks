@@ -28,6 +28,10 @@ priv struct Screen {
     /// chosen, so Enter can't open a pane you didn't pick.
     selected: str = ""
     tick: u64 = 0
+    diffs: Vec<str> = []
+    inspecting: bool = false
+    file: u64 = 0
+    scroll: u64 = 0
 }
 
 /// Chooses the agent `steps` further down the list, or the first one if nothing is chosen.
@@ -46,27 +50,52 @@ priv fn Screen.catch_up(mut s: Screen) {
             std.sys.IoError { .. } => 0
         }
         if size == 0 {
-            s.report.verdict = .Error
-            s.report.summary = "The checker stopped. Quit and start Sonar again."
+            s.inspecting = false
+            s.diffs = []
+            s.report = Report { verdict: .Error, summary: "The checker stopped. Quit and start Sonar again." }
             return
         }
     }
     let text = s.unread.to_str() ?? ""
     let lines = text.split("\n")
     if lines.len() < 2 { return }
-    s.report = std.json.decode<Report>(lines[lines.len() - 2]) catch { std.json.Bad { .. } => { return } }
+    let next = std.json.decode<ScreenReport>(lines[lines.len() - 2]) catch { std.json.Bad { .. } => { return } }
     s.unread.clear()
     s.unread.push_str(lines[lines.len() - 1])
+    // A progress update has no comparison. Keep the open diff until a completed check replaces it.
+    if s.inspecting && next.report.verdict == .Testing { return }
+    if next.report.verdict == .Error || next.diffs.len() != next.report.rewrites.len() {
+        next.diffs = []
+        next.report.rewrites = []
+    }
+    if s.report.rewrites != next.report.rewrites { s.inspecting = false }
+    s.report = move next.report
+    s.diffs = move next.diffs
     if s.selected.is_empty() && !s.report.agents.is_empty() { s.selected = s.report.agents[0].name.clone() }
 }
 
+priv fn Screen.inspect(mut s: Screen, index: u64) {
+    s.file = index
+    s.scroll = 0
+    s.inspecting = true
+}
+
 impl batatui.Application for Screen {
-    fn view(mut s: Self, mut frame: batatui.Frame, now: std.time.Timestamp) { draw(s.report, s.selected, s.tick, mut frame.buffer) }
+    fn view(mut s: Self, mut frame: batatui.Frame, now: std.time.Timestamp) {
+        if !s.inspecting { draw(s.report, s.selected, s.tick, mut frame.buffer) }
+        else { s.scroll = draw_diff(s.report.rewrites, s.file, s.diffs[s.file], s.scroll, mut frame.buffer) }
+    }
     fn on_event(mut s: Self, event: batatui.Event, area: batatui.Rect) -> batatui.Action {
         let count = s.report.agents.len()
         match event {
-            .Tick => { s.tick += 1; s.catch_up() }
+            .Tick => { s.tick += 1; s.catch_up(); if s.inspecting { return .Continue } }
             .Key("q") => { return .Quit }
+            .Key("d" | "\x1b") if s.inspecting => s.inspecting = false
+            .Key("d") if !s.diffs.is_empty() => s.inspect(0)
+            .Key("n") if s.inspecting => s.inspect((s.file + 1) % s.diffs.len())
+            .Key("j" | "\x1b[B") if s.inspecting => s.scroll += 1
+            .Key("k" | "\x1b[A") if s.inspecting => s.scroll = batatui.sub(s.scroll, 1)
+            .Key(_) if s.inspecting => {}
             .Key("j" | "\x1b[B") if count > 0 => s.move_by(1)
             .Key("k" | "\x1b[A") if count > 0 => s.move_by(count - 1)
             .Key("\r" | "\n") if count > 0 => {
@@ -85,7 +114,7 @@ priv fn show_screen(me: str) needs { std.sys.Process, std.sys.Tty, std.sys.Stdio
     // The shell waits on a pipe that closes when this screen ends for any reason, even if its
     // pane is closed. Then it stops the checker, whose own cleaner stops the tests.
     let command = std.sys.command("sh")
-    command.args = ["-c", "\"$$0\" watch & exec >&-; read -r _; kill 0", "$me"]
+    command.args = ["-c", "\"$$0\" watch --screen & exec >&-; read -r _; kill 0", "$me"]
     let checker = std.sys.spawn_io(command, options)?
     let shell = std.sys.command("sh")
     shell.args = ["-c", "while read -r id; do env -u REX_BLOCK rex focus \"$$id\" >/dev/null 2>&1; done"]
@@ -107,7 +136,7 @@ priv fn start_cleaner(scratch: str) -> std.sys.IoChild needs { std.sys.Process }
 
 /// Runs the chosen mode and gives back the exit code.
 priv fn start(args: Vec<str>, scratch: str) -> u8
-    needs { std.sys.Process, std.sys.Fs, std.sys.Tty, std.sys.Stdio, std.os.Libc, std.sys.Clock } fails { Trouble, std.sys.IoError } {
+    needs { std.sys.Env, std.sys.Process, std.sys.Fs, std.sys.Tty, std.sys.Stdio, std.os.Libc, std.sys.Clock } fails { Trouble, std.sys.IoError } {
     let repo = open_repo(".", scratch)?
     if args.contains("--fresh") { run("rm", ["-rf", "${repo.git_folder}/sonar"], "/", false)? }
     if args.contains("watch") { watch(".", scratch)?; return 0 }
