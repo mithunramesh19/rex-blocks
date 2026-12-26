@@ -84,30 +84,39 @@ pub fn check(repo: Repo, move agents: Vec<Agent>, live: bool) -> Report
     report
 }
 
-/// Looks every second, and repeats the check if an agent's files or main changed. Ends when it
-/// has something to say and nobody is reading.
+/// Looks every second, and repeats the check if anything in the report could have changed. Ends
+/// when it has something to say and nobody is reading.
+///
+/// A check can take minutes, so it looks again before giving an answer. If work changed meanwhile,
+/// the answer is about old files: it's only mentioned, as part of a `Testing` report.
 pub fn watch(folder: str, scratch: str) needs { std.sys.Process, std.sys.Fs, std.sys.Stdio, std.sys.Clock } fails { std.sys.IoError } {
     let checked = ""
-    let shown = Report { verdict: .Testing, summary: "" }
+    let answer = Report { verdict: .Testing, summary: "" }
+    let shown = answer.clone()
     while true {
         let next = try {
             let repo = open_repo(folder, scratch)?
             let agents = find_agents(repo)?
             add_panes(mut agents)
-            let work = "${repo.main} ${repo.uncommitted} ${repo.test_command} ${std.text.join(["${a.name} ${a.snapshot}" for a in agents], " ")}"
+            let work = "${repo.main} ${repo.branch} ${repo.here} ${repo.uncommitted} ${repo.test_command} ${std.text.join(["${a.name} ${a.folder} ${a.snapshot}" for a in agents], " ")}"
             if work != checked {
-                let report = check(repo, move agents, true)?
-                checked = work
-                report
-            } else {
-                // Same code, so the verdict still holds. Only the panes may have changed.
-                let report = shown.clone()
-                for i in 0..agents.len() {
-                    report.agents[i].pane = agents[i].pane.clone()
-                    report.agents[i].status = agents[i].status.clone()
+                if !checked.is_empty() && answer != shown {
+                    answer.verdict = .Testing
+                    answer.summary = "Something changed during that check, so here's another. Before the change: ${answer.summary}"
+                    send(answer)?
+                    shown = answer.clone()
                 }
-                report
+                // Tests only run for files that haven't been tested, so a renamed folder is quick.
+                answer = check(repo, move agents, true)?
+                checked = work
+                continue
             }
+            // Same work, so the answer still holds. Only the panes may have changed.
+            for i in 0..agents.len() {
+                answer.agents[i].pane = agents[i].pane.clone()
+                answer.agents[i].status = agents[i].status.clone()
+            }
+            answer.clone()
         } catch {
             Trouble { message } => { checked = ""; Report { verdict: .Error, summary: message } }
             std.sys.IoError { kind, path } => fail std.sys.IoError { kind, path }
