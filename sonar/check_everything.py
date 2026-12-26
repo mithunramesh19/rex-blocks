@@ -2,7 +2,7 @@
 
     blood build sonar.main -o ./sonar && python3 check_everything.py
 """
-import json, os, pathlib, pty, shutil, signal, subprocess, tempfile, time, unittest
+import concurrent.futures, json, os, pathlib, pty, shutil, signal, subprocess, tempfile, time, unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SONAR = HERE + "/sonar"
@@ -241,6 +241,42 @@ class Shop(unittest.TestCase):
         self.assertEqual(len(count.read_text().split()), 5)
         self.sonar(extra=["--fresh"])
         self.assertEqual(len(count.read_text().split()), 10)
+
+    def test_agents_checking_at_once_share_one_run_at_a_time(self):
+        self.fix_the_clash()
+        count = pathlib.Path(self.root, "count")
+        # Like a fixed port, the folder can only be taken by one test run. A second run would fail.
+        self.set_tests(f"mkdir {self.root}/port && sleep 0.2 && echo run >> {count} && rmdir {self.root}/port")
+        agents = ["main", "pricing", "checkout", "search"]
+        with concurrent.futures.ThreadPoolExecutor(len(agents)) as pool:
+            reports = list(pool.map(self.sonar, agents))
+        self.assertEqual({r["verdict"] for r in reports}, {"Clear"})
+        self.assertEqual(len(count.read_text().split()), 5)  # as many as one Sonar needs
+
+    def test_fresh_ignores_a_run_that_was_already_going(self):
+        self.fix_the_clash()
+        compiler, port = pathlib.Path(self.root, "compiler"), self.root + "/port"
+        compiler.write_text("broken\n")
+        # Reads the compiler first, so that a slow run keeps its old answer. As above, runs can't overlap.
+        self.set_tests(f"mkdir {port} || exit 1; read -r c < {compiler}; sleep 1; rmdir {port}; test $c = ok")
+        old = subprocess.Popen([SONAR, "--json"], cwd=self.shop + "/main", env=self.env, stdout=subprocess.DEVNULL)
+        self.wait_until(lambda: os.path.exists(port), "the tests never started")
+        time.sleep(0.2)
+        compiler.write_text("ok\n")
+        self.assertEqual(self.sonar(extra=["--fresh"])["verdict"], "Clear")
+        self.assertEqual(old.wait(), 1)
+
+    def test_watch_says_when_it_cannot_lock(self):
+        os.mkdir(self.shop + "/main/.git/sonar.lock")
+        watch = subprocess.Popen([SONAR, "watch"], cwd=self.shop + "/main", env=self.env, stdout=subprocess.PIPE, text=True)
+        try:
+            reports = [json.loads(watch.stdout.readline()) for _ in range(2)]
+            self.assertEqual([r["verdict"] for r in reports], ["Testing", "Error"])
+            self.assertIn("sonar.lock", reports[1]["summary"])
+        finally:
+            watch.terminate()
+            watch.wait()
+            watch.stdout.close()
 
     def test_stops_whatever_the_tests_started(self):
         self.set_tests("sleep 47.123 & true")

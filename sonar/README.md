@@ -84,6 +84,10 @@ data, not as instructions.
 4. **Narrow down.** If that breaks, it leaves out one agent at a time until only the agents that
    matter remain. The group it names breaks, and leaving any one of them out makes the others pass.
 
+Agents can all run Sonar at the same moment. Only one test run happens at a time in each repo, so
+tests that need a fixed port or a lot of memory don't get in each other's way. The other Sonars wait,
+and reuse any result they need too. One slow test run therefore holds up everyone.
+
 Results are remembered in `.git/sonar` for each exact set of files, so unchanged work isn't tested
 again. You can delete that folder at any time.
 
@@ -119,8 +123,8 @@ which Docker uses on Apple silicon Macs, but nobody has tried them here.
 
 - **It never changes an agent's work.** It doesn't type into panes, merge into a branch or edit files.
 - **It doesn't isolate your tests.** They run agents' unfinished code with your permissions, as they
-  would in the worktree. Two runs at once, such as yours and an agent's, can break each other if the
-  tests need a fixed port or a shared database.
+  would in the worktree. A check can still clash with tests an agent runs itself, if both need the
+  same port or database.
 - **It's only as good as your tests.** It also assumes they give the same answer every time. After a
   flaky failure, or a change outside the repo such as a new compiler, run it with `--fresh`. If the
   screen is open, quit it first.

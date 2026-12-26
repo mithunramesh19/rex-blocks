@@ -98,7 +98,7 @@ priv fn start_cleaner(scratch: str) -> std.sys.IoChild needs { std.sys.Process }
 priv fn start(args: Vec<str>, scratch: str) -> u8
     needs { std.sys.Process, std.sys.Fs, std.sys.Tty, std.sys.Stdio, std.os.Libc, std.sys.Clock } fails { Trouble, std.sys.IoError } {
     let repo = open_repo(".", scratch)?
-    if args.contains("--fresh") { run("rm", ["-rf", "${repo.git_folder}/sonar"], "/", false)? }
+    if args.contains("--fresh") { forget(repo)? }
     if args.contains("watch") { watch(".", scratch)?; return 0 }
     if !args.contains("--json") { show_screen(std.sys.Process.self_path()?)?; return 0 }
     let agents = find_agents(repo)?

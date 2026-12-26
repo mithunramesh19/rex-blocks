@@ -22,7 +22,7 @@ priv fn try_group(repo: Repo, mut report: Report, group: Vec<str>, live: bool) -
         report.testing = group.clone()
         send(report)?
     }
-    let tested = run_tests(repo, tree)?
+    let tested = test_in_turn(repo, tree)?
     Outcome { broken: !tested.passed, evidence: tested.evidence.clone() }
 }
 
