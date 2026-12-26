@@ -394,6 +394,29 @@ class Shop(unittest.TestCase):
         self.sh("git fetch -q; git switch -q search; echo more > cloud.txt; git add .; git commit -qm more; git push -q origin search", "cloud")
         self.assertEqual(names(), [*everyone, "origin/search"])  # the other computer has gone further
 
+    def test_says_so_when_a_pattern_matches_no_branch(self):
+        self.second_computer()
+        self.sh("git config sonar.branches 'Claude/*'; git config --add sonar.branches nobody")
+        # Not an error: the other agent may not have pushed yet. But it could also be a typing mistake.
+        self.assertEqual(self.sonar()["warnings"], ["No branch on origin matches Claude/* or nobody, so no other computer's work was checked."])
+        self.sh("git config --add sonar.branches 'claude/*'")
+        report = self.sonar(code=1)
+        self.assertEqual((report["verdict"], report["warnings"]), ("Clash", []))
+
+    def test_includes_a_newer_main_on_origin(self):
+        self.second_computer()
+        self.sh("git config sonar.branches '*'; git worktree remove --force ../search")
+        self.sh("git push -q origin claude/checkout:main", "cloud")
+        self.sh("git push -q origin :claude/checkout", "cloud")
+        self.assertEqual(self.sonar(code=1)["clash"], ["pricing", "origin/main"])
+
+    def test_gives_up_on_an_origin_that_never_answers(self):
+        self.second_computer()
+        self.sh("git config sonar.branches 'claude/*'; git config remote.origin.uploadpack 'sleep 50.123; git-upload-pack'")
+        start = time.time()
+        self.assertIn("couldn't read the branches on origin", self.sonar(code=2))
+        self.assertLess(time.time() - start, 25)
+
     def test_reading_pushed_branches_leaves_git_alone(self):
         self.second_computer()
         self.sh("git config sonar.branches 'claude/*'; git fetch -q")

@@ -145,6 +145,7 @@ priv fn draw_facts(report: Report, selected: u64, area: batatui.Rect, mut b: bat
     let now = if report.testing.is_empty() { report.summary.clone() }
         else { "Running the tests on ${report.main} plus ${names(report.testing)}." }
     rest = write_text("$now\n ", batatui.fg(PLAIN), rest, mut b)
+    for warning in report.warnings { rest = write_text("! $warning\n ", batatui.fg(WAIT), rest, mut b) }
     for i in 0..report.agents.len() {
         let agent = report.agents[i]
         let row = batatui.Rect { h: batatui.min(1, rest.h), ..rest }

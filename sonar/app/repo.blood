@@ -13,8 +13,8 @@ pub struct Repo {
     pub uncommitted: u64
     /// The command that decides whether code works.
     pub test_command: str
-    /// Which branches on origin to include, such as "claude/*". Empty means none.
-    pub branches: str
+    /// Which branches on origin to include, such as "claude/*". Empty means don't ask origin.
+    pub branches: Vec<str>
     /// The folder Sonar was started in.
     pub here: str
     /// Sonar's temporary folder.
@@ -31,17 +31,20 @@ pub struct Tested { pub test_command: str, pub passed: bool, pub evidence: Vec<s
 /// Runs git. `index` replaces the list of staged files Git would normally use.
 /// The fixed dates give the same work the same commit ID every time.
 priv fn git_status(folder: str, index: str, args: Vec<str>) -> Finished needs { std.sys.Process } fails { Trouble } {
+    git_within(LONGEST_RUN, folder, index, args)?
+}
+priv fn git_within(seconds: u64, folder: str, index: str, args: Vec<str>) -> Finished needs { std.sys.Process } fails { Trouble } {
     let all: Vec<str> = ["-u", "GIT_DIR", "-u", "GIT_WORK_TREE", "-u", "GIT_INDEX_FILE",
         "GIT_AUTHOR_DATE=@0 +0000", "GIT_COMMITTER_DATE=@0 +0000", "GIT_OPTIONAL_LOCKS=0",
         // Nobody is there to answer if reaching origin needs a password, so fail instead of waiting.
-        "GIT_TERMINAL_PROMPT=0", "SSH_ASKPASS=false", "SSH_ASKPASS_REQUIRE=force"]
+        "GIT_TERMINAL_PROMPT=0", "GIT_ASKPASS=false", "SSH_ASKPASS=false", "SSH_ASKPASS_REQUIRE=force"]
     if !index.is_empty() { all.push("GIT_INDEX_FILE=$index") }
     // safecrlf would refuse to save files whose line endings Git is set to change.
     for a in ["git", "-c", "user.name=sonar", "-c", "user.email=sonar@localhost", "-c", "core.quotePath=false", "-c", "core.safecrlf=false"] {
         all.push(a.clone())
     }
     for a in args { all.push(a.clone()) }
-    run("env", move all, folder, false)?
+    run_within(seconds, "env", move all, folder, false)?
 }
 priv fn git(folder: str, index: str, args: Vec<str>) -> str needs { std.sys.Process } fails { Trouble } {
     let done = git_status(folder, index, args)?
@@ -68,7 +71,7 @@ pub fn open_repo(folder: str, scratch: str) -> Repo needs { std.sys.Process } fa
     let uncommitted = [l.clone() for l in changed.lines() if !l.is_empty() && !l.ends_with("/")].len()
     Repo {
         uncommitted
-        branches: git_status(folder, "", ["config", "sonar.branches"])?.output.trim().clone()
+        branches: [l.clone() for l in git_status(folder, "", ["config", "--get-all", "sonar.branches"])?.output.lines() if !l.is_empty()]
         git_folder: git(folder, "", ["rev-parse", "--path-format=absolute", "--git-common-dir"])?
         branch: git(main_folder, "", ["rev-parse", "--abbrev-ref", "HEAD"])?
         main: git(main_folder, "", ["rev-parse", "HEAD"])?
@@ -101,12 +104,15 @@ pub struct Pushed { pub name: str, pub commit: str }
 pub fn pushed_branches(repo: Repo) -> Vec<Pushed> needs { std.sys.Process } fails { Trouble } {
     let found: Vec<Pushed> = []
     if repo.branches.is_empty() { return found }
-    let list = git_status(repo.folder, "", ["ls-remote", "origin", "refs/heads/${repo.branches}"])?
-    if !list.ok { fail Trouble { message: "Sonar couldn't read the branches on origin. ${reason(list)}" } }
-    let download: Vec<str> = ["fetch", "--quiet", "--no-tags", "--no-write-fetch-head", "--no-recurse-submodules", "origin"]
+    let question: Vec<str> = ["ls-remote", "origin"]
+    for b in repo.branches { question.push("refs/heads/$b") }
+    // A network that never answers would leave an old verdict on the screen.
+    let list = git_within(15, repo.folder, "", question)?
+    if !list.ok { fail Trouble { message: "Sonar couldn't read the branches on origin. ${if list.errors.is_empty() { list.output.clone() } else { reason(list) }}" } }
+    let download: Vec<str> = ["fetch", "--quiet", "--no-tags", "--no-write-fetch-head", "--no-recurse-submodules", "--no-auto-maintenance", "origin"]
     for line in list.output.lines() {
         let parts = line.split("\trefs/heads/")
-        if parts.len() != 2 || parts[1] == repo.branch { continue }
+        if parts.len() != 2 { continue }
         found.push(Pushed { name: "origin/${printable(parts[1])}", commit: parts[0].clone() })
         download.push(parts[0].clone())
     }
@@ -146,7 +152,7 @@ pub fn find_agents(repo: Repo, pushed: Vec<Pushed>) -> Vec<Agent> needs { std.sy
     for a in agents { here.push(a.snapshot.clone()) }
     for p in pushed {
         // Prints nothing if the work is already here, as it is for a branch pushed from this computer.
-        let show: Vec<str> = ["log", "-1", "--format=%cd", "--date=iso-local", "${p.commit}"]
+        let show: Vec<str> = ["log", "-1", "--format=%cd", "--date=iso-local", "--no-show-signature", "${p.commit}"]
         for h in here { show.push(h.clone()) }
         let committed = git(repo.folder, "", show)?
         if committed.is_empty() { continue }

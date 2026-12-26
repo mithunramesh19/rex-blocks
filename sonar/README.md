@@ -58,7 +58,7 @@ An agent in a cloud session, or on another machine, has no worktree here. Sonar 
 pushes to `origin` instead:
 
 ```sh
-git config sonar.branches "claude/*"    # or "*" for every branch
+git config sonar.branches "claude/*"    # or "*" for every branch; use --add for a second pattern
 ```
 
 Each one shows up as `origin/BRANCH`, with the time of its last commit where a worktree has its Rex pane.
@@ -77,6 +77,7 @@ Run `sonar --json` in your worktree before you say you're done. It prints the fa
 | `verdict` | `Clear`, `Clash`, `NotReady` (an agent fails alone or conflicts with main) or `MainBroken` |
 | `summary` | The verdict as a sentence |
 | `you` | Your name in this report, from the folder you're in. Empty in the main folder |
+| `warnings` | Things the verdict doesn't cover, as sentences |
 | `clash` | The agents that break when combined. If `you` is in it, your work is involved |
 | `evidence` | The end of the failing test output |
 | `conflict_files` | Files Git couldn't merge. Empty if the merge was fine and the tests failed |
@@ -146,7 +147,8 @@ which Docker uses on Apple silicon Macs, but nobody has tried them here.
 - **It names one clash at a time.** Fix that one and the next appears.
 - **It only sees this repo's worktrees,** and pushed branches if you ask for them. Agents that share a
   folder count as one.
-- **Old pushed branches count too.** Delete the ones you've finished with, or choose a narrower pattern. If
+- **Old pushed branches count too.** Delete the ones you've finished with, or choose a narrower pattern. A clash among dozens of
+  them takes many test runs. If
   you rewrite commits you already pushed, the pushed copy can clash with your worktree until you push again.
 - **Main is whatever branch the main folder is on.** Changes there are left out until they're
   committed, and `summary` says so. Agents working there need a worktree to be checked.
@@ -155,6 +157,8 @@ which Docker uses on Apple silicon Macs, but nobody has tried them here.
 - **The screen doesn't scroll.** If your agents don't fit, use `--json`.
 - **Every check starts from a clean copy,** so slow installs make slow checks. In our trials, three
   agents took 5 test runs when all was clear and 8 when two clashed. Eight agents took 10 and 28.
+- **Pushed branches may need more history** than a shallow clone has. Git then says there's no merge base;
+  `git fetch --unshallow` fixes it.
 - **Submodules are left empty,** and so are repos inside the repo.
 - **Saved work stays in the repo's Git storage** until `git gc` removes it, once it's two weeks old. That
   includes new files Git isn't ignoring. It's on no branch, so an ordinary push doesn't send it.

@@ -101,9 +101,11 @@ priv fn start(args: Vec<str>, scratch: str) -> u8
     if args.contains("--fresh") { run("rm", ["-rf", "${repo.git_folder}/sonar"], "/", false)? }
     if args.contains("watch") { watch(".", scratch)?; return 0 }
     if !args.contains("--json") { show_screen(std.sys.Process.self_path()?)?; return 0 }
-    let agents = find_agents(repo, pushed_branches(repo)?)?
+    let pushed = pushed_branches(repo)?
+    let agents = find_agents(repo, pushed)?
     add_panes(mut agents)
     let report = check(repo, move agents, false)?
+    report.warnings = warnings(repo.branches, pushed.len())
     std.sys.Stdio.write_out("${std.json.format_pretty(std.json.encode(report)) ?? ""}\n")?
     if report.verdict == .Clear { 0 } else { 1 }
 }

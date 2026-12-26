@@ -6,17 +6,23 @@ pub struct Trouble { pub message: str }
 
 pub struct Finished { pub ok: bool, pub code: u8, pub output: str, pub errors: str = "" }
 
+/// How many seconds a program, such as your tests, gets before Sonar stops it.
+pub const LONGEST_RUN: u64 = 600
+
 /// Runs a program to the end. If `errors` is true, its error output is mixed into `output`.
 pub fn run(program: str, move args: Vec<str>, folder: str, errors: bool) -> Finished
+    needs { std.sys.Process } fails { Trouble } { run_within(LONGEST_RUN, program, move args, folder, errors)? }
+
+pub fn run_within(seconds: u64, program: str, move args: Vec<str>, folder: str, errors: bool) -> Finished
     needs { std.sys.Process } fails { Trouble } {
     let command = std.sys.command(program)
     command.args = move args
     command.cwd = folder.clone()
     command.stderr = if errors { .MergeStdout } else { .Capture }
-    command.timeout_ns = 600000000000
+    command.timeout_ns = seconds * 1000000000
     let done = std.sys.Process.run_status(command) catch {
         std.sys.IoError { kind: .TimedOut, .. } => {
-            return Finished { ok: false, code: 124, output: "Stopped after 10 minutes." }
+            return Finished { ok: false, code: 124, output: "Stopped after ${if seconds < 120 { "$seconds seconds" } else { "${seconds / 60} minutes" }}." }
         }
         std.sys.IoError { .. } => fail Trouble { message: "Couldn't run $program in ${printable(folder)}." }
     }

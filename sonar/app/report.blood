@@ -50,6 +50,8 @@ pub struct Report {
     pub verdict: Verdict
     /// The verdict as a sentence.
     pub summary: str
+    /// Things the verdict doesn't cover and the reader should know, one sentence each.
+    pub warnings: Vec<str> = []
     /// The agents that break when combined. Without any one of them, the rest pass.
     pub clash: Vec<str> = []
     /// Files Git couldn't merge. Empty when the merge was clean but the tests failed.
@@ -103,4 +105,11 @@ pub fn unchecked_sentence(files: u64) -> str {
         1 => " Not checked: 1 uncommitted file in the main folder."
         _ => " Not checked: $files uncommitted files in the main folder."
     }
+}
+
+/// What to warn about when Sonar was told to look at pushed branches.
+pub fn warnings(branches: Vec<str>, pushed: u64) -> Vec<str> {
+    if branches.is_empty() || pushed > 0 { return [] }
+    // The other agent may not have pushed yet, or the pattern may have a typing mistake in it.
+    ["No branch on origin matches ${std.text.join(branches, " or ")}, so no other computer's work was checked."]
 }
