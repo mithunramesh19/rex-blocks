@@ -62,11 +62,10 @@ class Shop(unittest.TestCase):
         self.assertIn("cannot import name 'total'", "\n".join(report["evidence"]))
 
     def test_leaves_the_agents_work_alone(self):
+        self.sh("git add prices.py", "pricing")  # a staged change has to survive too
         def state():
-            files = {}
-            for agent in ("main", "pricing", "checkout", "search"):
-                self.sh("git add prices.py", agent)  # a staged change has to survive too
-                files[agent] = self.sh("git status --porcelain; git diff; git diff --cached; git ls-files -s", agent)
+            files = {agent: self.sh("git status --porcelain; git diff; git diff --cached; git ls-files -s", agent)
+                     for agent in ("main", "pricing", "checkout", "search")}
             return files, self.sh("git for-each-ref; git worktree list")
         before = state()
         self.sonar(code=1)
@@ -158,6 +157,9 @@ class Shop(unittest.TestCase):
         self.assertEqual(len(count.read_text().split()), 5)
         self.sonar(extra=["--fresh"])
         self.assertEqual(len(count.read_text().split()), 10)
+        self.set_tests(f"echo run >> {count}; true")  # another command could give another result
+        self.sonar()
+        self.assertEqual(len(count.read_text().split()), 15)
 
     def test_stops_whatever_the_tests_started(self):
         self.set_tests("sleep 47.123 & true")

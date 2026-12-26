@@ -17,8 +17,9 @@ test "the clash is right for every possible way four agents can break" {
         let table = half + 32768
         let clash = smallest_clash(everyone) { group => ((table >> number_of(group)) & 1) == 1 }
         assert ((table >> number_of(clash)) & 1) == 1
-        for i in 0..clash.len() {
-            assert ((table >> number_of(without(clash, i))) & 1) == 0
+        // Takes each member out by its number. Using `without` would hide a mistake in `without`.
+        for name in clash {
+            assert ((table >> (number_of(clash) - number_of(["$name"]))) & 1) == 0
         }
     }
 }
