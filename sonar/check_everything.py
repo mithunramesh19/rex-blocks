@@ -2,7 +2,7 @@
 
     blood build sonar.main -o ./sonar && python3 check_everything.py
 """
-import json, os, pathlib, pty, shutil, signal, subprocess, tempfile, time, unittest
+import json, os, pathlib, pty, shutil, signal, subprocess, tempfile, threading, time, unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SONAR = HERE + "/sonar"
@@ -523,8 +523,15 @@ class Shop(unittest.TestCase):
         search = next(a for a in self.sonar(code=1)["agents"] if a["name"] == "search")
         self.assertEqual((search["alone"], search["changed_files"]), ("Fails", ["search.py", "test_shop.py"]))
 
+    def give_up_after(self, seconds, program):
+        """Stops a program that never answers. Otherwise, reading its next line would wait forever."""
+        timer = threading.Timer(seconds, program.kill)
+        timer.start()
+        self.addCleanup(timer.cancel)
+
     def test_watch_reports_a_fix(self):
         watch = subprocess.Popen([SONAR, "watch"], cwd=self.shop + "/pricing", env=self.env, stdout=subprocess.PIPE, text=True)
+        self.give_up_after(150, watch)
         try:
             reports = iter(lambda: json.loads(watch.stdout.readline()), None)
             verdicts = (r["verdict"] for r in reports)
@@ -547,6 +554,7 @@ class Shop(unittest.TestCase):
         self.fix_the_clash()
         self.set_tests(f"test -e {self.root}/docker-is-up || exit 125")
         watch = subprocess.Popen([SONAR, "watch"], cwd=self.shop + "/main", env=self.env, stdout=subprocess.PIPE, text=True)
+        self.give_up_after(150, watch)
         try:
             answers = (r["verdict"] for r in iter(lambda: json.loads(watch.stdout.readline()), None) if not r["testing"])
             self.assertEqual(next(answers), "CouldNotCheck")
