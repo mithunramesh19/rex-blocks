@@ -123,6 +123,8 @@ pub fn watch(folder: str, scratch: str) needs { std.sys.Process, std.sys.Fs, std
             if work != checked {
                 let report = check(repo, move agents, move notes, true)?
                 checked = work
+                // Tests can be slow, so origin may have moved on. Ask again at the next look.
+                looks = 0
                 report
             } else {
                 // Same code, so the verdict still holds. Only the panes and warnings may have changed.

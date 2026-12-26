@@ -417,6 +417,16 @@ class Shop(unittest.TestCase):
         self.assertIn("couldn't read the branches on origin", self.sonar(code=2))
         self.assertLess(time.time() - start, 25)
 
+    def test_gives_up_on_a_download_that_never_finishes(self):
+        self.second_computer()
+        # Answers which branches there are, then hangs when asked for their commits.
+        slow = pathlib.Path(self.root, "slow.sh")
+        slow.write_text(f'[ -e {self.root}/asked ] && sleep 80.123; touch {self.root}/asked; exec git-upload-pack "$@"\n')
+        self.sh(f"git config sonar.branches 'claude/*'; git config remote.origin.uploadpack 'sh {slow}'")
+        start = time.time()
+        self.assertIn("couldn't download the branches on origin", self.sonar(code=2))
+        self.assertLess(time.time() - start, 50)
+
     def test_reading_pushed_branches_leaves_git_alone(self):
         self.second_computer()
         self.sh("git config sonar.branches 'claude/*'; git fetch -q")
@@ -629,6 +639,20 @@ class Shop(unittest.TestCase):
         rex.open(self.shop + "/main/.claude/worktrees/inside", "working")
         self.env = rex.env
         self.assertEqual(self.sonar()["warnings"], [])
+
+    def test_a_pane_belongs_to_the_innermost_worktree(self):
+        self.fix_the_clash()
+        # search is listed before inner, and contains it. search-2 only starts with the same letters.
+        self.sh("git worktree add -q -b inner ../search/inner; git worktree add -q -b search-2 ../search-2; mkdir ../search/inner/deep; echo /inner/ >> .git/info/exclude")
+        rex = FakeRex(self)
+        rex.open(self.shop + "/search", "working")
+        rex.open(self.shop + "/search/inner/deep", "blocked")
+        rex.open(self.shop + "/search-2", "done")
+        self.env = rex.env
+        report = self.sonar()
+        self.assertEqual(report["warnings"], [])
+        status = {a["name"]: a["status"] for a in report["agents"]}
+        self.assertEqual((status["search"], status["inner"], status["search-2"]), ("working", "blocked", "done"))
 
     def test_watch_updates_the_warning_without_new_code(self):
         rex = FakeRex(self)
