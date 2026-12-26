@@ -382,7 +382,8 @@ class Shop(unittest.TestCase):
 
     def test_keeps_the_last_words_of_a_test_that_prints_a_lot_and_then_hangs(self):
         self.sh("git config sonar.timeout 3")
-        self.set_tests('head -c 150000000 /dev/zero | tr "\\0" a; echo; echo last step; sleep 46.123')
+        # Makes the file big at once, so that the last step is in it before Sonar looks.
+        self.set_tests('dd if=/dev/zero of="$(pwd -P).log" bs=1 count=0 seek=150000000 2> /dev/null; echo; echo last step; sleep 46.125')
         self.assertIn('"last step"', json.dumps(self.sonar(code=2)))
 
     def test_refuses_a_timeout_it_cannot_use(self):
