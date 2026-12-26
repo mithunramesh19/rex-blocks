@@ -106,35 +106,41 @@ priv fn draw_sonar(report: Report, selected: str, tick: u64, area: batatui.Rect,
             canvas.segment(center, places[i], .Rgb(36, 110, 82), .None)
         }
     }
-    let middles: Vec<batatui.Point> = []
+    let label = batatui.Style { fg: DEEP, bg: BAD, add: batatui.BOLD }
+    let labels: Vec<(batatui.Point, u64, str)> = []
+    let groups: u64 = 0
     for p in report.problems {
         if p.kind != .Clash { continue }
-        let labelled = false
-        for i in 0..count { for j in i + 1..count {
-            if p.agents.contains(report.agents[i].name) && p.agents.contains(report.agents[j].name) {
-                let middle = draw_clash(mut canvas, places[i], places[j])
-                // One label is enough, however many pairs of agents a clash has.
-                if !labelled { middles.push(middle); labelled = true }
-            }
-        } }
+        let clashing = [places[i] for i in 0..count if p.agents.contains(report.agents[i].name)]
+        if clashing.len() == 2 {
+            labels.push((draw_clash(mut canvas, clashing[0], clashing[1]), 0, " break together "))
+            continue
+        }
+        // A line between two of three agents would say that those two break, and they don't.
+        // So a larger group meets at main instead.
+        for a in clashing {
+            for shift in [-0.012f64, 0.0, 0.012] { canvas.segment(batatui.point(shift, 0.0), batatui.point(a.x + shift, a.y), BAD, .None) }
+        }
+        groups += 1
+        labels.push((center, groups, " break as a group of ${clashing.len()} "))
     }
     canvas.layer(mut b)
-
-    for p in middles { write_at(canvas, p, 0, " break together ", batatui.Style { fg: DEEP, bg: BAD, add: batatui.BOLD }, mut b) }
+    for (place, below, words) in labels { write_at(canvas, place, below, words, label, mut b) }
     write_at(canvas, center, 0, " ${report.main} ", bold(if report.verdict == .MainBroken { BAD } else { PLAIN }), mut b)
-    for i in 0..count {
+    // The clashing agents go last, so that no other name covers theirs.
+    for in_clash in [false, true] { for i in 0..count {
         let agent = report.agents[i]
+        let problem = problem_of(report, agent.name)
+        if (problem is .Some(kind) && kind == .Clash) != in_clash { continue }
         let (words, color) = alone_look(agent.alone)
         let mark = std.text.next_grapheme(words, 0)
         let icon = words[0..mark].clone()
-        let problem = problem_of(report, agent.name)
         if problem is .Some(kind) { let look = problem_look(kind); icon = look.0.clone(); color = look.1 }
         if report.testing.contains(agent.name) { icon = "◌"; color = WAIT }
-        let chosen = agent.name == selected
-        let style = if chosen { batatui.Style { fg: DEEP, bg: color, add: batatui.BOLD } } else { bold(color) }
+        let style = if agent.name == selected { batatui.Style { fg: DEEP, bg: color, add: batatui.BOLD } } else { bold(color) }
         write_at(canvas, places[i], 0, " $icon ${agent.name} ", style, mut b)
         if agent.status == "blocked" { write_at(canvas, places[i], 1, " needs you ", bold(WAIT), mut b) }
-    }
+    } }
 }
 
 /// Writes wrapped text at the top of `area` and gives back the space left under it.
