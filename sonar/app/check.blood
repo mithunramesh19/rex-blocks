@@ -95,6 +95,7 @@ pub fn watch(folder: str, scratch: str) needs { std.sys.Process, std.sys.Fs, std
     let pushed: Vec<Pushed> = []
     let offline = ""
     let unfinished: Vec<Unfinished> = []
+    let safe: Vec<Pushed> = []
     let looks: u64 = 0
     while true {
         let next = try {
@@ -110,6 +111,7 @@ pub fn watch(folder: str, scratch: str) needs { std.sys.Process, std.sys.Fs, std
             let sharing = add_panes(repo, mut agents)
             let notes = warnings(repo.branches, pushed.len())
             for s in sharing { notes.push(s.clone()) }
+            for f in notice_forced_pushes(repo, mut safe, pushed)? { notes.push(f.clone()) }
             let folders = agents.clone()
             // main's own edits aren't tested, but agents that share its folder can still erase them.
             if take_snapshot(repo, repo.folder)? is .Some(s) {

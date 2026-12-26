@@ -543,6 +543,25 @@ class Shop(unittest.TestCase):
             self.sh("git commit -qam 'Ignore capitals'; echo y > other.txt", "search")
             self.assertEqual(changed(["other.txt", "search.py"]), [])
 
+    def test_watch_notices_commits_erased_by_a_forced_push(self):
+        self.second_computer()
+        self.fix_the_clash()
+        self.sh("git config sonar.branches 'claude/*'")
+        old = self.sh("git rev-parse HEAD", "cloud").strip()
+        with self.watching() as until:
+            until(lambda r: True)
+            # The same commit with another date and more in it, as after an amend or a rebase.
+            self.sh("echo '# more' >> checkout.py; git commit -qa --amend --no-edit; git push -qf origin claude/checkout", "cloud")
+            new = self.sh("git rev-parse HEAD", "cloud").strip()
+            self.assertEqual(until(lambda r: r["agents"][-1]["snapshot"] == new)["warnings"], [])
+            self.sh("git reset -q --hard main; echo x > x.txt; git add .; git commit -qm 'Something else'; git push -qf origin claude/checkout", "cloud")
+            [warning] = until(lambda r: r["warnings"])["warnings"]
+            self.assertIn('A forced push removed "Add checkout" from origin/claude/checkout.', warning)
+            self.assertIn("checkout.py", self.sh(warning.split("To see what it had: ")[1]))
+            self.sh(f"git push -qf origin {new}:claude/checkout", "cloud")
+            until(lambda r: not r["warnings"])
+        self.assertNotEqual(old, new)
+
     def check_shared_folders(self, rex):
         self.env = rex.env
         rex.open(self.shop + "/main")  # an ordinary shell, which reports no status

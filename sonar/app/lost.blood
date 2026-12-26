@@ -1,5 +1,5 @@
-// Notices when unfinished work disappears, such as when another agent in the same folder runs
-// `git checkout .`. Every look already saves each folder as a commit, so the work can be got back.
+// Notices when work disappears: unfinished edits, such as when another agent in the same folder runs
+// `git checkout .`, and pushed commits that a forced push replaced. Every look already saves each folder as a commit, so the work can be got back.
 // Sonar only says how. It never changes an agent's files itself.
 namespace sonar
 
@@ -58,6 +58,37 @@ priv fn loss_sentences(agent: Agent, gone: Vec<Edited>) -> Vec<str> {
         sentences.push(printable("Unfinished changes to $what in ${agent.name} are gone. To get them back: git -C ${shell_quoted(agent.folder)} restore --source=${g.snapshot[0..12]} -- $quoted"))
     }
     sentences
+}
+
+/// Compares the branches on origin with the last time it was asked, and gives back a warning for each
+/// one that lost commits. `seen` keeps the commit whose work is missing, so the warning stays until
+/// that work is back on the branch or Sonar is restarted.
+///
+/// Rebasing and amending also replace commits, and that's normal. So a commit only counts as lost if
+/// main and the branch have none by the same author with the same title.
+pub fn notice_forced_pushes(repo: Repo, mut seen: Vec<Pushed>, pushed: Vec<Pushed>) -> Vec<str> needs { std.sys.Process } fails { Trouble } {
+    let warnings: Vec<str> = []
+    let next: Vec<Pushed> = []
+    for now in pushed {
+        let keep = now.commit.clone()
+        for old in seen {
+            if old.name != now.name || old.commit == now.commit { continue }
+            let titles = titles_only_in(repo, now.commit, old.commit)?
+            let lost = [t[t.find(" ") ?? 0..t.len()].trim().clone() for t in titles_only_in(repo, old.commit, now.commit)? if !titles.contains(t)]
+            if lost.is_empty() { continue }
+            keep = old.commit.clone()
+            let what = if lost.len() > 3 { "${lost.len()} commits" } else { names(["\"$t\"" for t in lost]) }
+            warnings.push(printable("A forced push removed $what from ${now.name}. To see what it had: git -C ${shell_quoted(repo.folder)} log --stat ${old.commit[0..12]} --not ${now.commit[0..12]} ${shell_quoted(repo.branch)}"))
+        }
+        next.push(Pushed { name: now.name.clone(), commit: move keep })
+    }
+    seen = move next
+    warnings
+}
+
+/// The author and title of each commit that `commit` has, and `other` and main don't.
+priv fn titles_only_in(repo: Repo, commit: str, other: str) -> Vec<str> needs { std.sys.Process } fails { Trouble } {
+    [l.clone() for l in git(repo.folder, "", ["log", "--no-merges", "--no-show-signature", "--format=%ae %s", "$commit", "--not", "$other", "${repo.main}"])?.lines() if !l.is_empty()]
 }
 
 /// Text as one word of a shell command, whatever is in it.

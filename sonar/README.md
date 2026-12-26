@@ -76,6 +76,12 @@ While Sonar's screen is open it notices, and shows the command that brings them 
 Sonar looks once a second, but not while tests are running, so it can miss an edit that came and went in
 between. It ignores new files that were never committed, because agents delete their own all the time. Git keeps the saved copy for about two weeks.
 
+Commits that a forced push removed from a pushed branch are noticed the same way, if you've
+[included that branch](#include-agents-on-other-computers). Rebased and amended commits don't count. Sonar
+shows you what was lost, and putting it back is up to you. To stop forced pushes altogether, add a
+[branch rule](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-rulesets/available-rules-for-rulesets)
+on GitHub.
+
 ## For agents
 
 Run `sonar --json` in your worktree before you say you're done. It prints the facts the person sees.
