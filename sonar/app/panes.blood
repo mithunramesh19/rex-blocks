@@ -22,6 +22,17 @@ priv fn ask(args: Vec<str>) -> str needs { std.sys.Process } {
 
 pub fn is_inside(path: str, folder: str) -> bool { path == folder || path.starts_with("$folder/") }
 
+/// Which agent works in `path`. One worktree can be inside another, so the deepest folder wins.
+priv fn agent_at(path: str, agents: Vec<Agent>) -> Option<u64> {
+    let best: Option<u64> = .None
+    let depth: u64 = 0
+    for i in 0..agents.len() {
+        let folder = agents[i].folder
+        if is_inside(path, folder) && folder.len() > depth { best = .Some(i); depth = folder.len() }
+    }
+    best
+}
+
 priv fn all_blocks() -> Vec<RexBlock> needs { std.sys.Process } {
     let blocks: Vec<RexBlock> = []
     let no_sessions = SessionList {}
@@ -48,23 +59,17 @@ pub fn add_panes(repo: Repo, mut agents: Vec<Agent>) -> Vec<str> needs { std.sys
         let unknown = Processes {}
         let running = std.json.decode<Processes>(ask(["block", "call", "-b", "$id", "process"])) catch { std.json.Bad { .. } => unknown }
         let process = running.foreground.clone() ?? running.child.clone() ?? RexProcess {}
-        // Worktrees can be inside each other, and the innermost has the longest path. They can also be
-        // inside the main folder, so main only gets the panes that no worktree has.
-        let place = agents.len()
-        for i in 0..agents.len() {
-            let f = agents[i].folder
-            if f.is_empty() || !is_inside(process.cwd, f) { continue }
-            if place == agents.len() || f.len() > agents[place].folder.len() { place = i }
-        }
-        if place == agents.len() && !is_inside(process.cwd, repo.folder) { continue }
+        let place = agent_at(process.cwd, agents)
+        // Worktrees can be inside the main folder, so main only gets the panes that no worktree has.
+        if place == .None && !is_inside(process.cwd, repo.folder) { continue }
         let silent = StatusList {}
         let said = std.json.decode<StatusList>(ask(["block", "call", "-b", "$id", "program_status"])) catch { std.json.Bad { .. } => silent }
         let speaks: u64 = if said.records.is_empty() { 0 } else { 1 }
-        if place == agents.len() { in_main += speaks; continue }
-        in_folder[place] += speaks
-        if agents[place].pane.is_empty() || agents[place].status.is_empty() {
-            agents[place].pane = id.clone()
-            agents[place].status = if said.records.is_empty() { "" } else { printable(said.records[0].state) }
+        let .Some(i) = place else { in_main += speaks; continue }
+        in_folder[i] += speaks
+        if agents[i].pane.is_empty() || agents[i].status.is_empty() {
+            agents[i].pane = id.clone()
+            agents[i].status = if said.records.is_empty() { "" } else { printable(said.records[0].state) }
         }
     }
     let warnings: Vec<str> = []
