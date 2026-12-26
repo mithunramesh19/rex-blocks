@@ -159,7 +159,6 @@ which Docker uses on Apple silicon Macs, but nobody has tried them here.
 - **It has to write to the repo's `.git`.** An agent in a sandbox that forbids this can't run it.
 - **Every check starts from a clean copy,** so slow installs make slow checks. In our trials, three
   agents took 5 test runs when all was clear and 13 when two clashed. Eight agents took 10 and 34.
-- **The screen doesn't scroll.** If your agents don't fit, use `--json`.
 - **Submodules are left empty,** and so are repos inside the repo.
 - **Saved work stays in the repo's Git storage** until `git gc` removes it, once it's two weeks old. That
   includes new files Git isn't ignoring. It's on no branch, so an ordinary push doesn't send it.
