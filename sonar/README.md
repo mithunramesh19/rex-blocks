@@ -78,7 +78,8 @@ edit that came and went in between. It can't tell who erased something, and also
 undoes its own edit. It ignores new files that were never committed, because agents delete their own all the time. Git keeps the saved copy for about two weeks.
 
 Commits that a forced push removed from a pushed branch are noticed the same way, if you've
-[included that branch](#include-agents-on-other-computers). Rebased and amended commits don't count. Sonar
+[included that branch](#include-agents-on-other-computers). Rebased, squashed
+and amended commits don't count, unless an amended one has both a new title and different changes. Sonar
 shows you what was lost, and putting it back is up to you. To stop forced pushes altogether, add a
 [branch rule](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-rulesets/available-rules-for-rulesets)
 on GitHub.

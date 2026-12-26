@@ -82,34 +82,61 @@ priv fn loss_sentences(agent: Agent, gone: Vec<Edited>) -> Vec<str> {
 }
 
 /// Compares the branches on origin with the last time it was asked, and gives back a warning for each
-/// one that lost commits. `seen` keeps the commit whose work is missing, so the warning stays until
-/// that work is back on the branch or Sonar is restarted.
-///
-/// Rebasing and amending also replace commits, and that's normal. So a commit only counts as lost if
-/// main and the branch have none by the same author with the same title.
+/// forced push that lost commits. `seen` holds every tip whose work may be missing, so a warning
+/// stays until that work is back on the branch or in main, or Sonar is restarted.
 pub fn notice_forced_pushes(repo: Repo, mut seen: Vec<Pushed>, pushed: Vec<Pushed>) -> Vec<str> needs { std.sys.Process } fails { Trouble } {
     let warnings: Vec<str> = []
     let next: Vec<Pushed> = []
-    for now in pushed {
-        let keep = now.commit.clone()
-        for old in seen {
-            if old.name != now.name || old.commit == now.commit { continue }
-            let titles = titles_only_in(repo, now.commit, old.commit)?
-            let lost = [t[t.find(" ") ?? 0..t.len()].trim().clone() for t in titles_only_in(repo, old.commit, now.commit)? if !titles.contains(t)]
+    for now in pushed { next.push(Pushed { name: now.name.clone(), commit: now.commit.clone() }) }
+    for old in seen {
+        let gone = true
+        for now in pushed {
+            if now.name != old.name { continue }
+            gone = false
+            let lost = lost_titles(repo, old.commit, now.commit)?
             if lost.is_empty() { continue }
-            keep = old.commit.clone()
+            next.push(Pushed { name: old.name.clone(), commit: old.commit.clone() })
             let what = if lost.len() > 3 { "${lost.len()} commits" } else { names(["\"$t\"" for t in lost]) }
-            warnings.push(printable("A forced push removed $what from ${now.name}. To see what it had: git -C ${shell_quoted(repo.folder)} log --stat ${old.commit[0..12]} --not ${now.commit[0..12]} ${shell_quoted(repo.branch)}"))
+            warnings.push(printable("A forced push removed $what from ${now.name}. To see what it had: git -C ${shell_quoted(repo.folder)} log --stat ${old.commit[0..12]} --not ${now.commit[0..12]} ${shell_quoted(repo.branch)} --"))
         }
-        next.push(Pushed { name: now.name.clone(), commit: move keep })
+        // The branch is gone, which is normal once it's merged. Compare again if it comes back.
+        if gone { next.push(Pushed { name: old.name.clone(), commit: old.commit.clone() }) }
     }
     seen = move next
     warnings
 }
 
-/// The author and title of each commit that `commit` has, and `other` and main don't.
-priv fn titles_only_in(repo: Repo, commit: str, other: str) -> Vec<str> needs { std.sys.Process } fails { Trouble } {
-    [l.clone() for l in git(repo.folder, "", ["log", "--no-merges", "--no-show-signature", "--format=%ae %s", "$commit", "--not", "$other", "${repo.main}"])?.lines() if !l.is_empty()]
+/// The titles of commits that were in `old` and are in neither `now` nor main.
+///
+/// Rebasing, amending and squashing replace commits without losing work. So a commit isn't lost if
+/// one by the same author with the same title took its place, or if its changes are there anyway.
+priv fn lost_titles(repo: Repo, old: str, now: str) -> Vec<str> needs { std.sys.Process } fails { Trouble } {
+    let left = titles(repo, ["$old", "--not", "$now", "${repo.main}"])?
+    if left.is_empty() { return left }
+    let new = titles(repo, ["$now", "${repo.main}", "--not", "$old"])?
+    let lost: Vec<str> = []
+    for l in left {
+        let match_at = new.len()
+        for i in 0..new.len() { if new[i] == l { match_at = i; break } }
+        if match_at < new.len() { new = without(new, match_at) }
+        else { lost.push(l[l.find(" ") ?? 0..l.len()].trim().clone()) }
+    }
+    if !lost.is_empty() && (adds_nothing(repo, now, old)? || adds_nothing(repo, repo.main, old)?) { return [] }
+    lost
+}
+
+/// The author and title of each commit that `git log` finds.
+priv fn titles(repo: Repo, range: Vec<str>) -> Vec<str> needs { std.sys.Process } fails { Trouble } {
+    let args: Vec<str> = ["log", "--no-merges", "--no-show-signature", "--format=%ae %s"]
+    for r in range { args.push(r.clone()) }
+    args.push("--")
+    [l.clone() for l in git(repo.folder, "", args)?.lines() if !l.is_empty()]
+}
+
+/// Whether merging `work` into `target` would change none of its files.
+priv fn adds_nothing(repo: Repo, target: str, work: str) -> bool needs { std.sys.Process } fails { Trouble } {
+    let merged = git_status(repo.folder, "", ["merge-tree", "--write-tree", "--no-messages", "$target", "$work"])?
+    merged.ok && merged.output.trim() == git(repo.folder, "", ["rev-parse", "$target^{tree}"])?
 }
 
 /// Text as one word of a shell command, whatever is in it.

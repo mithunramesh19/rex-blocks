@@ -589,9 +589,27 @@ class Shop(unittest.TestCase):
             [warning] = until(lambda r: r["warnings"])["warnings"]
             self.assertIn('A forced push removed "Add checkout" from origin/claude/checkout.', warning)
             self.assertIn("checkout.py", self.sh(warning.split("To see what it had: ")[1]))
-            self.sh(f"git push -qf origin {new}:claude/checkout", "cloud")
-            until(lambda r: not r["warnings"])
+            # A second loss doesn't hide the first. This time a commit with the same title survives.
+            self.sh("echo y > y.txt; git add .; git commit -qm 'Something else'; git push -q origin claude/checkout", "cloud")
+            until(lambda r: "y.txt" in r["agents"][-1]["changed_files"])
+            self.sh("git reset -q --hard HEAD~1; git push -qf origin claude/checkout", "cloud")
+            both = " ".join(until(lambda r: len(r["warnings"]) == 2)["warnings"])
+            self.assertIn('"Something else"', both)
+            self.assertIn('"Add checkout"', both)
+            self.sh(f"git push -qf origin {new}:claude/checkout; git fetch -q", "cloud")
+            self.assertNotIn('"Add checkout"', " ".join(until(lambda r: r["agents"][-1]["snapshot"] == new)["warnings"]))
         self.assertNotEqual(old, new)
+
+    def test_watch_accepts_a_branch_that_was_reset_after_its_work_was_merged(self):
+        self.second_computer()
+        self.fix_the_clash()
+        self.sh("git config sonar.branches 'claude/*'")
+        with self.watching() as until:
+            until(lambda r: True)
+            # GitHub's squash merge makes one new commit with a title of its own.
+            self.sh("git fetch -q; git merge -q --squash origin/claude/checkout; git commit -qm 'Checkout (#1)'; git push -q origin main")
+            self.sh("git fetch -q; git reset -q --hard origin/main; echo n > next.txt; git add .; git commit -qm Next; git push -qf origin claude/checkout", "cloud")
+            self.assertEqual(until(lambda r: r["agents"][-1]["changed_files"] == ["next.txt"])["warnings"], [])
 
     def check_shared_folders(self, rex):
         self.env = rex.env
