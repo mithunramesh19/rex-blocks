@@ -44,7 +44,7 @@ pub fn add_panes(mut agents: Vec<Agent>) needs { std.sys.Process } {
         let running = std.json.decode<Processes>(ask(["block", "call", "-b", "$id", "process"])) catch { std.json.Bad { .. } => unknown }
         let process = running.foreground.clone() ?? running.child.clone() ?? RexProcess {}
         for agent in mut agents {
-            if !is_inside(process.cwd, agent.folder) { continue }
+            if agent.folder.is_empty() || !is_inside(process.cwd, agent.folder) { continue }
             let silent = StatusList {}
             let said = std.json.decode<StatusList>(ask(["block", "call", "-b", "$id", "program_status"])) catch { std.json.Bad { .. } => silent }
             let status = if said.records.is_empty() { "" } else { printable(said.records[0].state) }

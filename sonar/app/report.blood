@@ -25,7 +25,8 @@ pub enum Alone {
     Conflicts
 }
 
-/// One agent: a Git worktree, plus the Rex pane working in it if there is one.
+/// One agent: a Git worktree, plus the Rex pane working in it if there is one. Or a branch that
+/// another computer pushed, which has no folder or pane here.
 @derive(std.Json, Eq)
 pub struct Agent {
     pub name: str
@@ -37,8 +38,11 @@ pub struct Agent {
     pub pane: str = ""
     /// What the program in that pane told Rex: working, blocked, done, idle or error.
     pub status: str = ""
-    /// A commit holding the agent's unfinished work. It's on no branch.
+    /// A commit holding the agent's work. For a worktree that includes unfinished work, and the
+    /// commit is on no branch.
     pub snapshot: str = ""
+    /// When a pushed branch was last committed to. Its agent may have done more since. Empty for a worktree.
+    pub committed: str = ""
 }
 
 @derive(std.Json, Eq)

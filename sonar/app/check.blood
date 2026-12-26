@@ -84,15 +84,28 @@ pub fn check(repo: Repo, move agents: Vec<Agent>, live: bool) -> Report
     report
 }
 
+/// How many looks go by before asking origin for pushed branches again. It's on the network.
+priv const LOOKS_PER_FETCH: u64 = 5
+
 /// Looks every second, and repeats the check if an agent's files or main changed. Ends when it
 /// has something to say and nobody is reading.
 pub fn watch(folder: str, scratch: str) needs { std.sys.Process, std.sys.Fs, std.sys.Stdio, std.sys.Clock } fails { std.sys.IoError } {
     let checked = ""
     let shown = Report { verdict: .Testing, summary: "" }
+    let pushed: Vec<Pushed> = []
+    let offline = ""
+    let looks: u64 = 0
     while true {
         let next = try {
             let repo = open_repo(folder, scratch)?
-            let agents = find_agents(repo)?
+            if looks % LOOKS_PER_FETCH == 0 {
+                offline = ""
+                pushed = pushed_branches(repo) catch { Trouble { message } => { offline = message; [] } }
+            }
+            looks += 1
+            // Checking without the other computers' work could wrongly say that all is clear.
+            if !offline.is_empty() { fail Trouble { message: offline.clone() } }
+            let agents = find_agents(repo, pushed)?
             add_panes(mut agents)
             let work = "${repo.main} ${repo.uncommitted} ${repo.test_command} ${std.text.join(["${a.name} ${a.snapshot}" for a in agents], " ")}"
             if work != checked {

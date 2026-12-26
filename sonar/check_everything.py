@@ -357,6 +357,77 @@ class Shop(unittest.TestCase):
             watch.wait()
             watch.stdout.close()
 
+    def second_computer(self):
+        """A clone that shares only a Git server with the shop, as a cloud session does. checkout's work is
+        there, pushed as claude/checkout, instead of in a folder here."""
+        self.server, cloud = self.root + "/server.git", self.shop + "/cloud"
+        self.sh(f"git clone -q --bare . {self.server}; git remote add origin {self.server}; git clone -q {self.server} {cloud}")
+        self.sh("git config user.name cloud; git config user.email cloud@localhost; git switch -qc claude/checkout", "cloud")
+        self.sh("mv checkout.py test_checkout.py ../cloud; git worktree remove --force .", "checkout")
+        self.sh("git add .; git commit -qm 'Add checkout'; git push -q origin claude/checkout", "cloud")
+
+    def test_finds_a_clash_with_a_branch_another_computer_pushed(self):
+        self.second_computer()
+        self.assertEqual(self.sonar()["verdict"], "Clear")  # off until asked for: this runs other people's code
+        self.sh("git config sonar.branches 'claude/*'")
+        rex = FakeRex(self)
+        rex.open(self.shop + "/main", "working")
+        self.env = rex.env
+        report = self.sonar(code=1)
+        self.assertEqual((report["verdict"], report["clash"]), ("Clash", ["pricing", "origin/claude/checkout"]))
+        pushed = report["agents"][-1]
+        self.assertEqual((pushed["folder"], pushed["pane"], pushed["changed_files"]), ("", "", ["checkout.py", "test_checkout.py"]))
+        self.assertEqual(pushed["snapshot"], self.sh("git rev-parse HEAD", "cloud").strip())
+        self.assertEqual(pushed["committed"], self.sh("git log -1 --format=%cd --date=iso-local", "cloud").strip())
+
+    def test_counts_a_pushed_branch_once(self):
+        self.second_computer()
+        self.fix_the_clash()
+        self.sh("git config sonar.branches '*'")
+        self.sh("git commit -qam 'Ignore capitals'; git push -q origin search", "search")
+        def names():
+            return [a["name"] for a in self.sonar()["agents"]]
+        everyone = ["pricing", "search", "origin/claude/checkout"]
+        self.assertEqual(names(), everyone)  # not main, and not search again
+        self.sh("echo more > notes.txt", "search")
+        self.assertEqual(names(), everyone)
+        self.sh("git fetch -q; git switch -q search; echo more > cloud.txt; git add .; git commit -qm more; git push -q origin search", "cloud")
+        self.assertEqual(names(), [*everyone, "origin/search"])  # the other computer has gone further
+
+    def test_reading_pushed_branches_leaves_git_alone(self):
+        self.second_computer()
+        self.sh("git config sonar.branches 'claude/*'; git fetch -q")
+        self.sh("echo more >> checkout.py; git commit -qam more; git push -q origin claude/checkout", "cloud")
+        # Moving origin/claude/checkout here would make git push --force-with-lease overwrite work nobody has seen.
+        state = "git for-each-ref; cat .git/FETCH_HEAD"
+        before = self.sh(state)
+        self.sonar(code=1)
+        self.assertEqual(self.sh(state), before)
+
+    def test_never_says_clear_when_it_cannot_read_pushed_branches(self):
+        self.second_computer()
+        self.sh("git config sonar.branches 'claude/*'; git remote set-url origin /nowhere")
+        self.assertIn("couldn't read the branches on origin", self.sonar(code=2))
+
+    def test_watch_notices_a_push(self):
+        self.second_computer()
+        self.sh("git config sonar.branches 'claude/*'")
+        watch = subprocess.Popen([SONAR, "watch"], cwd=self.shop + "/main", env=self.env, stdout=subprocess.PIPE, text=True)
+        try:
+            verdicts = iter(lambda: json.loads(watch.stdout.readline())["verdict"], None)
+            self.assertEqual(next(v for v in verdicts if v != "Testing"), "Clash")
+            self.sh("sed -i.old 's/import total/import total_cents/; s/total(items)/total_cents(items) \\/\\/ 100/' checkout.py; git commit -qam 'Use cents'; git push -q origin claude/checkout", "cloud")
+            # It now needs pricing's new name, so it fails alone instead of clashing.
+            self.assertEqual(next(v for v in verdicts if v not in ("Testing", "Clash")), "NotReady")
+            os.rename(self.server, self.server + ".gone")
+            self.assertEqual(next(v for v in verdicts if v not in ("Testing", "NotReady")), "Error")
+            os.rename(self.server + ".gone", self.server)
+            self.assertEqual(next(v for v in verdicts if v not in ("Testing", "Error")), "NotReady")
+        finally:
+            watch.terminate()
+            watch.wait()
+            watch.stdout.close()
+
     def check_panes(self, rex):
         self.env = rex.env
         first = rex.open(self.shop + "/main")
