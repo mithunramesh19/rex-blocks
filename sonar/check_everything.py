@@ -457,6 +457,21 @@ class Shop(unittest.TestCase):
         rex.answer(f"{ASK} block call -b {checkout} process", None)
         self.assertEqual(self.panes(rex), [("", ""), (pricing, "working")])
 
+    def test_gives_a_pane_to_the_deepest_worktree_that_contains_it(self):
+        # Git lists worktrees by name, so "above" comes before checkout and "inner" after it.
+        self.sh("git worktree add -q -b inner ../checkout/inner; git worktree add -q -b above ../checkout/above")
+        os.mkdir(self.shop + "/checkout/inner/src")
+        rex = FakeRex(self)
+        self.env = rex.env
+        inner = rex.open(self.shop + "/checkout/inner/src", "blocked")
+        above = rex.open(self.shop + "/checkout/above", "working")
+        def panes():
+            return {a["name"]: (a["pane"], a["status"]) for a in json.loads(self.sh(f"{SONAR} --json || true"))["agents"]}
+        expected = {"checkout": ("", ""), "inner": (inner, "blocked"), "above": (above, "working"), "pricing": ("", ""), "search": ("", "")}
+        self.assertEqual(panes(), expected)
+        outer = rex.open(self.shop + "/checkout", "done")
+        self.assertEqual(panes(), {**expected, "checkout": (outer, "done")})
+
     def test_prefers_the_pane_with_a_status_when_two_share_a_folder(self):
         rex = FakeRex(self)
         rex.open(self.shop + "/checkout")
