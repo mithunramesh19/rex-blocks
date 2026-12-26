@@ -151,9 +151,9 @@ class Shop(unittest.TestCase):
 
     def test_stops_the_tests_when_interrupted(self):
         self.set_tests("sleep 48.123")
-        for how in (signal.SIGINT, signal.SIGKILL):
-            with self.subTest(how=how):
-                sonar = subprocess.Popen([SONAR, "--json"], cwd=self.shop + "/main", env=self.env, stdout=subprocess.DEVNULL)
+        for mode, how in (("--json", signal.SIGINT), ("--json", signal.SIGKILL), ("watch", signal.SIGTERM)):
+            with self.subTest(mode=mode, how=how):
+                sonar = subprocess.Popen([SONAR, mode], cwd=self.shop + "/main", env=self.env, stdout=subprocess.DEVNULL)
                 self.wait_until(lambda: self.running("^sleep 48.123"), "the tests never started")
                 sonar.send_signal(how)
                 sonar.wait()
@@ -232,6 +232,20 @@ class Shop(unittest.TestCase):
         os.utime(index, moment)
         search = next(a for a in self.sonar(code=1)["agents"] if a["name"] == "search")
         self.assertEqual((search["alone"], search["changed_files"]), ("Fails", ["search.py", "test_shop.py"]))
+
+    def test_watch_reports_a_fix(self):
+        watch = subprocess.Popen([SONAR, "watch"], cwd=self.shop + "/pricing", env=self.env, stdout=subprocess.PIPE, text=True)
+        try:
+            verdicts = iter(lambda: json.loads(watch.stdout.readline())["verdict"], None)
+            first = json.loads(watch.stdout.readline())
+            self.assertEqual((first["verdict"], first["you"]), ("Testing", "pricing"))
+            self.assertEqual(next(v for v in verdicts if v != "Testing"), "Clash")
+            self.fix_the_clash()
+            self.assertEqual(next(v for v in verdicts if v not in ("Testing", "Clash")), "Clear")
+        finally:
+            watch.terminate()
+            watch.wait()
+            watch.stdout.close()
 
 
 if __name__ == "__main__":

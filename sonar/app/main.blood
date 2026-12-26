@@ -1,10 +1,11 @@
-// Runs Sonar from the command line.
+// The two ways to run Sonar: one answer as JSON, or a stream of answers.
 namespace sonar
 
 priv const USAGE: str = """
 Sonar shows whether your coding agents' unfinished work fits together.
 
   sonar --json    Check once and print the answer as JSON.
+  sonar watch     Print the JSON on one line each time something changes.
 
 Add --fresh to run every test again instead of reusing earlier results.
 
@@ -24,12 +25,13 @@ priv fn start_cleaner(scratch: str) -> std.sys.IoChild needs { std.sys.Process }
 
 /// Runs the chosen mode and gives back the exit code.
 priv fn start(args: Vec<str>, scratch: str) -> u8
-    needs { std.sys.Process, std.sys.Fs, std.sys.Stdio } fails { Trouble, std.sys.IoError } {
+    needs { std.sys.Process, std.sys.Fs, std.sys.Stdio, std.sys.Clock } fails { Trouble, std.sys.IoError } {
     let repo = open_repo(".", scratch)?
     if args.contains("--fresh") { run("rm", ["-rf", "${repo.git_folder}/sonar"], "/", false)? }
+    if args.contains("watch") { watch(".", scratch)?; return 0 }
     if !args.contains("--json") { std.sys.Stdio.write_out(USAGE)?; return 0 }
     let agents = find_agents(repo)?
-    let report = check(repo, move agents)?
+    let report = check(repo, move agents, false)?
     std.sys.Stdio.write_out("${std.json.format_pretty(std.json.encode(report)) ?? ""}\n")?
     if report.verdict == .Clear { 0 } else { 1 }
 }
