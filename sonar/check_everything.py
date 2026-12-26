@@ -171,6 +171,14 @@ class Shop(unittest.TestCase):
         self.sh("git config --unset sonar.test")
         self.assertIn("git config sonar.test", self.sonar(code=2))
 
+    def test_skips_a_worktree_that_is_half_made_or_half_deleted(self):
+        self.fix_the_clash()
+        # Git makes a new worktree's list of files last, so this is what one looks like while it's being made.
+        self.sh("git worktree add -q --no-checkout -b new ../new")
+        # Inside main's folder, Git would take what's left of a deleted worktree for main itself.
+        self.sh("git worktree add -q -b old old; rm old/.git; echo not an agent > mine.txt")
+        self.assertEqual([a["name"] for a in self.sonar()["agents"]], ["checkout", "pricing", "search"])
+
     def test_watch_reports_a_fix(self):
         watch = subprocess.Popen([SONAR, "watch"], cwd=self.shop + "/pricing", env=self.env, stdout=subprocess.PIPE, text=True)
         try:

@@ -63,14 +63,16 @@ pub fn open_repo(folder: str, scratch: str) -> Repo needs { std.sys.Process } fa
 }
 
 /// Saves one folder's files, finished or not, as a commit that no branch points to.
-priv fn take_snapshot(repo: Repo, folder: str) -> str needs { std.sys.Process } fails { Trouble } {
+priv fn take_snapshot(repo: Repo, folder: str) -> Option<str> needs { std.sys.Process, std.sys.Fs } fails { Trouble } {
     let index = "${repo.scratch}/${folder.replace("/", "_")}.index"
     // Starting from a copy of the agent's staged files keeps any it added despite .gitignore.
     let own = git(folder, "", ["rev-parse", "--path-format=absolute", "--git-path", "index"])?
+    // While Git is still filling a new worktree, this list doesn't exist yet.
+    if !(std.sys.Fs.exists(own) ?? false) { return .None }
     must("cp", ["$own", "$index"])?
     git(folder, index, ["add", "--all"])?
     let tree = git(folder, index, ["write-tree"])?
-    git(folder, "", ["commit-tree", "$tree", "-p", "HEAD", "-m", "sonar snapshot"])?
+    .Some(git(folder, "", ["commit-tree", "$tree", "-p", "HEAD", "-m", "sonar snapshot"])?)
 }
 
 /// Every worktree except the main one is an agent.
@@ -84,14 +86,15 @@ pub fn find_agents(repo: Repo) -> Vec<Agent> needs { std.sys.Process, std.sys.Fs
             if l.starts_with("worktree ") { folder = after(l, "worktree ") }
             if l.starts_with("branch ") { name = after(l, "branch refs/heads/") }
         }
-        // Git still lists a worktree after its folder is deleted.
-        if folder.is_empty() || !(std.sys.Fs.exists(folder) ?? false) { continue }
+        // Git still lists a deleted worktree. If files are left in its folder but no .git, Git
+        // would look further up and could take main for this agent.
+        if folder.is_empty() || !(std.sys.Fs.exists("$folder/.git") ?? false) { continue }
         let parent = std.path.parent(folder) ?? ""
         if name.is_empty() { name = std.path.relative(parent, folder) }
         name = printable(name)
         // Without a branch, two agents can have folders with the same name.
         for a in agents { if a.name == name { name = printable(folder); break } }
-        let snapshot = take_snapshot(repo, folder)?
+        let .Some(snapshot) = take_snapshot(repo, folder)? else { continue }
         let changed = git(folder, "", ["diff", "--name-only", "${repo.main}...$snapshot"])?
         agents.push(Agent {
             name, folder, snapshot
