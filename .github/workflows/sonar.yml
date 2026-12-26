@@ -1,0 +1,32 @@
+# Checks Sonar the same way sonar/README.md tells you to.
+name: sonar
+on:
+  pull_request:
+    paths: [sonar/**, .github/workflows/sonar.yml]
+  push:
+    branches: [main]
+    paths: [sonar/**, .github/workflows/sonar.yml]
+permissions:
+  contents: read
+jobs:
+  check:
+    # Ubuntu 24.04 has Clang 18 and Git 2.38 or later, which Sonar needs.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: sonar
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: true
+      - name: Install Blood
+        run: |
+          curl -fsSLO https://raw.githubusercontent.com/anomalyco/blood/v0.0.19/tools/install/install.sh
+          sh install.sh --version 0.0.19
+          echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
+      - run: blood check
+      - run: blood test sonar
+      - run: blood build sonar.main -o ./sonar
+      # The fake Rex runs here. The two tests that need the real one are skipped.
+      - run: python3 check_everything.py -v

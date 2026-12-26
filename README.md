@@ -1,7 +1,8 @@
 # rex-blocks
 
 This is a plan for two [Rex](https://www.superlogical.com/rex) tools that a person and their agents
-can use together. Neither is written yet.
+can use together. Neither is written yet. A third tool, [Sonar](sonar/README.md), works today: it shows
+whether your agents' unfinished work fits together.
 
 - **Agent map:** see which agents are communicating, and open their panes.
 - **Spark block:** see the progress of each stage of a local query, so you can find the slow ones and

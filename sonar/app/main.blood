@@ -1,0 +1,129 @@
+// The three ways to run Sonar: the screen, one answer as JSON, or a stream of answers.
+namespace sonar
+
+priv const USAGE: str = """
+Sonar shows whether your coding agents' unfinished work fits together.
+
+  sonar           Open the live screen.
+  sonar --json    Check once and print the answer as JSON.
+  sonar watch     Print the JSON on one line each time something changes.
+
+Add --fresh to run every test again instead of reusing earlier results.
+
+First, tell it how to run your tests. They run in a clean copy, so include any install step:
+  git config sonar.test "npm ci && npm test"
+
+Exit codes for --json: 0 all clear, 1 something breaks, 2 Sonar couldn't check.
+"""
+
+/// The live screen. A second copy of Sonar, running `sonar watch`, does the checking, so the
+/// screen keeps responding while tests run.
+priv struct Screen {
+    report: Report
+    checker: std.sys.IoChild
+    /// A small shell loop that asks Rex to show each pane whose ID it's given.
+    opener: std.sys.IoChild
+    unread: std.bytes.Bytes = std.bytes.Bytes.new()
+    selected: u64 = 0
+    tick: u64 = 0
+}
+
+/// Takes in whatever the checker has printed, and shows the newest complete line.
+priv fn Screen.catch_up(mut s: Screen) {
+    loop {
+        let size = s.checker.read_stdout_within(mut s.unread, 0) catch {
+            std.sys.IoError { kind: .TimedOut, .. } => { break }
+            std.sys.IoError { .. } => 0
+        }
+        if size == 0 {
+            s.report.verdict = .Error
+            s.report.summary = "The checker stopped. Quit and start Sonar again."
+            return
+        }
+    }
+    let text = s.unread.to_str() ?? ""
+    let lines = text.split("\n")
+    if lines.len() < 2 { return }
+    s.report = std.json.decode<Report>(lines[lines.len() - 2]) catch { std.json.Bad { .. } => { return } }
+    s.unread.clear()
+    s.unread.push_str(lines[lines.len() - 1])
+    if s.selected >= s.report.agents.len() { s.selected = 0 }
+}
+
+impl batatui.Application for Screen {
+    fn view(mut s: Self, mut frame: batatui.Frame, now: std.time.Timestamp) { draw(s.report, s.selected, s.tick, mut frame.buffer) }
+    fn on_event(mut s: Self, event: batatui.Event, area: batatui.Rect) -> batatui.Action {
+        let count = s.report.agents.len()
+        match event {
+            .Tick => { s.tick += 1; s.catch_up() }
+            .Key("q") => { return .Quit }
+            .Key("j" | "\x1b[B") if count > 0 => s.selected = (s.selected + 1) % count
+            .Key("k" | "\x1b[A") if count > 0 => s.selected = (s.selected + count - 1) % count
+            .Key("\r" | "\n") if count > 0 => {
+                let pane = s.report.agents[s.selected].pane
+                if !pane.is_empty() { s.opener.write_all(std.bytes.of_str("$pane\n")) ?? () }
+            }
+            _ => {}
+        }
+        .Redraw
+    }
+}
+
+priv fn show_screen(me: str) needs { std.sys.Process, std.sys.Tty, std.sys.Stdio, std.os.Libc, std.sys.Clock } fails { std.sys.IoError } {
+    let options = std.sys.SpawnOptions { stdin: .Pipe, stdout: .Capture, stderr: .Null, own_group: true, reset_sigpipe: true }
+    // The shell waits on a pipe that closes when this screen ends for any reason, even if its
+    // pane is closed. Then it stops the checker, whose own cleaner stops the tests.
+    let command = std.sys.command("sh")
+    command.args = ["-c", "\"$$0\" watch & exec >&-; read -r _; kill 0", "$me"]
+    let checker = std.sys.spawn_io(command, options)?
+    let shell = std.sys.command("sh")
+    shell.args = ["-c", "while read -r id; do env -u REX_BLOCK rex focus \"$$id\" >/dev/null 2>&1; done"]
+    let opener = std.sys.spawn_io(shell, options) catch {
+        std.sys.IoError { kind, path } => { std.sys.IoChild.abort(move checker); fail std.sys.IoError { kind, path } }
+    }
+    let screen = Screen { report: Report { verdict: .Testing, summary: "Looking for agents." }, checker: move checker, opener: move opener }
+    defer { std.sys.IoChild.abort(move screen.checker); std.sys.IoChild.abort(move screen.opener) }
+    batatui.run_app(mut screen, batatui.Options { tick_ms: 80 })?
+}
+
+/// Starts a shell that waits for Sonar to end, even by Ctrl-C or a crash. Then it stops any
+/// tests still running and deletes the temporary folder.
+priv fn start_cleaner(scratch: str) -> std.sys.IoChild needs { std.sys.Process } fails { std.sys.IoError } {
+    let command = std.sys.command("sh")
+    command.args = ["-c", "read -r _; $STOP_TESTS; chmod -R u+w \"$$1\"; rm -rf \"$$1\"", "sh", "$scratch"]
+    std.sys.spawn_io(command, std.sys.SpawnOptions { stdin: .Pipe, stdout: .Null, stderr: .Null, own_group: true, reset_sigpipe: true })?
+}
+
+/// Runs the chosen mode and gives back the exit code.
+priv fn start(args: Vec<str>, scratch: str) -> u8
+    needs { std.sys.Process, std.sys.Fs, std.sys.Tty, std.sys.Stdio, std.os.Libc, std.sys.Clock } fails { Trouble, std.sys.IoError } {
+    let repo = open_repo(".", scratch)?
+    if args.contains("--fresh") { run("rm", ["-rf", "${repo.git_folder}/sonar"], "/", false)? }
+    if args.contains("watch") { watch(".", scratch)?; return 0 }
+    if !args.contains("--json") { show_screen(std.sys.Process.self_path()?)?; return 0 }
+    let agents = find_agents(repo)?
+    add_panes(mut agents)
+    let report = check(repo, move agents, false)?
+    std.sys.Stdio.write_out("${std.json.format_pretty(std.json.encode(report)) ?? ""}\n")?
+    if report.verdict == .Clear { 0 } else { 1 }
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, std.os.Libc } {
+        let args = std.os.args()
+        for a in args {
+            if a == "--help" || a == "-h" { std.sys.Stdio.write_out(USAGE) ?? (); return 0 }
+        }
+        try {
+            let made = must("mktemp", ["-d", "-t", "sonar.XXXXXX"])?
+            // The real path, as tests print it. On a Mac the usual temporary folder is a link.
+            let scratch = must("sh", ["-c", "cd \"$$1\" && pwd -P", "sh", "$made"])?
+            let cleaner = start_cleaner(scratch)?
+            defer { cleaner.close_stdin(); let _ = std.sys.IoChild.wait(move cleaner) ?? .Unknown }
+            start(args, scratch)?
+        } catch {
+            Trouble { message } => { std.sys.Stdio.eprintln("sonar: $message"); 2 }
+            std.sys.IoError { path, .. } => { std.sys.Stdio.eprintln("sonar: couldn't use ${if path.is_empty() { "the terminal" } else { path }}"); 2 }
+        }
+    }
+}

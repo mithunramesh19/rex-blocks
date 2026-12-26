@@ -1,0 +1,93 @@
+// What Sonar knows, in one value. `sonar --json` prints it for agents and the screen
+// is drawn from the same JSON, so a person and an agent always see the same facts.
+namespace sonar
+
+@derive(std.Json, Eq, Copy)
+pub enum Verdict {
+    /// Tests are running now, so there's no answer yet.
+    Testing
+    /// Everything that was changed works together.
+    Clear
+    /// The agents in `clash` each pass alone, and break when combined.
+    Clash
+    /// At least one agent fails the tests or conflicts with main by itself. The rest work together.
+    NotReady
+    /// main fails the tests before any agent's work is added.
+    MainBroken
+    /// Sonar itself couldn't finish. `summary` says why.
+    Error
+}
+
+@derive(std.Json, Eq, Copy)
+pub enum Alone {
+    Untested, NoChanges, Passes, Fails
+    /// Git can't merge the agent's work into main, so the tests didn't run.
+    Conflicts
+}
+
+/// One agent: a Git worktree, plus the Rex pane working in it if there is one.
+@derive(std.Json, Eq)
+pub struct Agent {
+    pub name: str
+    pub folder: str
+    pub changed_files: Vec<str> = []
+    /// How main plus only this agent's work does.
+    pub alone: Alone = .Untested
+    /// The Rex pane's ID, or empty.
+    pub pane: str = ""
+    /// What the program in that pane told Rex: working, blocked, done, idle or error.
+    pub status: str = ""
+    /// A commit holding the agent's unfinished work. It's on no branch.
+    pub snapshot: str = ""
+}
+
+@derive(std.Json, Eq)
+pub struct Report {
+    pub verdict: Verdict
+    /// The verdict as a sentence.
+    pub summary: str
+    /// The agents that break when combined. Without any one of them, the rest pass.
+    pub clash: Vec<str> = []
+    /// Files Git couldn't merge. Empty when the merge was clean but the tests failed.
+    pub conflict_files: Vec<str> = []
+    /// The end of the failing test output.
+    pub evidence: Vec<str> = []
+    /// Whose work is in the test run happening now.
+    pub testing: Vec<str> = []
+    /// The agent whose folder Sonar was started in, or empty.
+    pub you: str = ""
+    pub main: str = ""
+    pub test_command: str = ""
+    pub agents: Vec<Agent> = []
+}
+
+/// Joins names for a sentence: "a", "a and b", "a, b and c".
+pub fn names(list: Vec<str>) -> str {
+    let n = list.len()
+    if n < 2 { return std.text.join(list, "") }
+    "${std.text.join(list.slice(0, n - 1), ", ")} and ${list[n - 1]}"
+}
+
+pub fn clash_sentence(clash: Vec<str>, conflict_files: Vec<str>) -> str {
+    if conflict_files.is_empty() { "${names(clash)} each pass alone, but break together." }
+    else { "Git can't combine ${names(clash)} because of ${names(conflict_files)}." }
+}
+
+pub fn no_clash_sentence(ready: Vec<str>, failing: Vec<str>, conflicting: Vec<str>, conflict_files: Vec<str>) -> str {
+    let good = match ready.len() {
+        0 => ""
+        1 => "${ready[0]} passes."
+        _ => "${names(ready)} work together."
+    }
+    if failing.is_empty() && conflicting.is_empty() && ready.is_empty() { return "No agent has changed anything yet." }
+    let parts: Vec<str> = []
+    if !conflicting.is_empty() {
+        parts.push("Git can't combine ${names(conflicting)} with main because of ${names(conflict_files)}.")
+    }
+    if !failing.is_empty() {
+        let verb = if failing.len() == 1 { "fails" } else { "fail" }
+        parts.push("${names(failing)} $verb without anyone else's work.")
+    }
+    if !good.is_empty() { parts.push(good) }
+    std.text.join(parts, " ")
+}

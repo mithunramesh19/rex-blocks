@@ -1,0 +1,64 @@
+// Runs other programs: git, rex and your tests.
+namespace sonar
+
+/// Something stopped Sonar from checking, such as a Git error. The message is for the reader.
+pub struct Trouble { pub message: str }
+
+pub struct Finished { pub ok: bool, pub code: u8, pub output: str, pub errors: str = "" }
+
+/// Runs a program to the end. If `errors` is true, its error output is mixed into `output`.
+pub fn run(program: str, move args: Vec<str>, folder: str, errors: bool) -> Finished
+    needs { std.sys.Process } fails { Trouble } {
+    let command = std.sys.command(program)
+    command.args = move args
+    command.cwd = folder.clone()
+    command.stderr = if errors { .MergeStdout } else { .Capture }
+    command.timeout_ns = 600000000000
+    let done = std.sys.Process.run_status(command) catch {
+        std.sys.IoError { kind: .TimedOut, .. } => {
+            return Finished { ok: false, code: 124, output: "Stopped after 10 minutes." }
+        }
+        std.sys.IoError { .. } => fail Trouble { message: "Couldn't run $program in ${printable(folder)}." }
+    }
+    let code: u8 = match done.status { .Code(c) => c, _ => 255 }
+    Finished { ok: code == 0, code, output: done.stdout.clone(), errors: done.stderr.clone() }
+}
+
+/// Runs a program that has to succeed, and gives back what it printed.
+pub fn must(program: str, move args: Vec<str>) -> str needs { std.sys.Process } fails { Trouble } {
+    let done = run(program, move args, "/", true)?
+    if !done.ok { fail Trouble { message: "$program failed: ${printable(done.output)}" } }
+    done.output.trim().clone()
+}
+
+/// Other programs' text goes to a terminal, so drop anything that could control it.
+pub fn printable(raw: str) -> str {
+    let result = ""
+    for c in raw.chars() {
+        // Skips control codes, and the invisible marks that reverse the order of text.
+        let hidden = c < 32 || (c >= 127 && c < 160) || (c >= 8234 && c <= 8238) || (c >= 8294 && c <= 8297)
+        if !hidden { std.text.push_char(mut result, std.text.Char(c)) }
+    }
+    result
+}
+
+priv fn has_words(line: str) -> bool {
+    for c in line.chars() {
+        // Digits, letters and anything beyond ASCII. Rules like "-----" don't count.
+        if (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c > 127 { return true }
+    }
+    false
+}
+
+/// The last lines of a test run that have words in them. One line can be a whole minified file,
+/// so only the start of each is kept.
+pub fn last_lines(output: str, count: u64) -> Vec<str> {
+    let lines = [printable(l[0..std.text.floor_char_boundary(l, 300)]) for l in output.lines() if has_words(l)]
+    let skip = if lines.len() > count { lines.len() - count } else { 0 }
+    lines.slice(skip, lines.len())
+}
+
+/// The file in the temporary folder that says which process group the tests are in.
+pub const RUNNING: str = "tests-running"
+/// Shell code that stops the tests noted in folder $1, if any are left.
+pub const STOP_TESTS: str = "if [ -f \"$$1/tests-running\" ]; then kill -s KILL -- \"-$$(cat \"$$1/tests-running\")\" 2>/dev/null; rm -f \"$$1/tests-running\"; fi"

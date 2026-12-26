@@ -1,0 +1,29 @@
+// Works out which agents clash. Nothing here touches Git, Rex or the disk, so
+// clash_tests.blood can try every possible case.
+namespace sonar
+
+/// Every member of `group` except the one at `index`.
+pub fn without(group: Vec<str>, index: u64) -> Vec<str> {
+    [group[i].clone() for i in 0..group.len() if i != index]
+}
+
+/// Shrinks a group whose combined work breaks the tests to the agents that matter.
+///
+/// `breaks` answers "does main plus this group's work break?". The group must break to
+/// begin with. The result still breaks, and leaving out any one agent fixes it.
+pub fn smallest_clash(everyone: Vec<str>, breaks: Vec<str> -> bool fails E) -> Vec<str> fails E {
+    let group = everyone.clone()
+    let i: u64 = 0
+    while i < group.len() {
+        let rest = without(group, i)
+        if breaks(rest)? {
+            // This agent isn't needed for the break. Start over, because an agent we
+            // kept earlier may not be needed either now that the group is smaller.
+            group = move rest
+            i = 0
+        } else {
+            i += 1
+        }
+    }
+    move group
+}

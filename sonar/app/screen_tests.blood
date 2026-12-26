@@ -1,0 +1,51 @@
+namespace sonar
+
+priv fn sample(verdict: Verdict) -> Report {
+    Report {
+        verdict, summary: clash_sentence(["checkout", "pricing"], []), clash: ["checkout", "pricing"]
+        evidence: ["first line", "ImportError: cannot import name 'total'"], main: "main"
+        agents: [
+            Agent { name: "checkout", folder: "/a", alone: .Passes, changed_files: ["checkout.py"], pane: "block:1", status: "working" }
+            Agent { name: "pricing", folder: "/b", alone: .Passes, pane: "block:2", status: "blocked" }
+        ]
+    }
+}
+priv fn shown(report: Report, wide: u64, high: u64) -> str {
+    let frame = batatui.Terminal {}.frame(batatui.rect(0, 0, wide, high))
+    draw(report, 0, 0, mut frame.buffer)
+    frame.buffer.plain()
+}
+
+test "the screen shows the verdict, the agents, who needs you and the reason" {
+    let screen = shown(sample(.Clash), 120, 34)
+    for words in ["✕ CLASH", "› checkout", "✕ pricing", "needs you", "ImportError"] { assert screen.contains(words) }
+}
+test "a narrow pane keeps the facts and drops the sonar" {
+    let screen = shown(sample(.Clash), 60, 20)
+    assert screen.contains("✕ CLASH") && screen.contains("ImportError")
+    assert !screen.contains("✕ pricing")
+}
+test "no pane size makes drawing fail" {
+    for wide in 1..130u64 { for high in [1u64, 2, 3, 5, 10, 40] {
+        assert shown(sample(.Clash), wide, high).lines().len() == high
+    } }
+    assert shown(Report { verdict: .Testing, summary: "" }, 120, 34).contains("TESTING")
+}
+test "the JSON agents read is all the screen needs" {
+    let report = sample(.Clash)
+    assert std.json.decode<Report>(std.json.encode(report))? == report
+}
+test "other programs' text can't control the terminal" {
+    assert printable("a\x1b[31mb\u{202e}c\td") == "a[31mbcd"
+    assert last_lines("one\n-----\n\ntwo\nthree\n", 2) == ["two", "three"]
+    // The 300th byte falls inside the last é.
+    assert last_lines("a${std.text.repeat("é", 200)}", 1) == ["a${std.text.repeat("é", 149)}"]
+}
+test "sentences fit the number of agents" {
+    assert no_clash_sentence(["a"], ["b"], ["c"], ["x.py"]) ==
+        "Git can't combine c with main because of x.py. b fails without anyone else's work. a passes."
+    assert no_clash_sentence([], [], [], []) == "No agent has changed anything yet."
+    assert no_clash_sentence(["a"], [], [], []) == "a passes."
+    assert no_clash_sentence(["a", "b", "c"], [], [], []) == "a, b and c work together."
+    assert no_clash_sentence(["a", "b"], ["c"], [], []) == "c fails without anyone else's work. a and b work together."
+}

@@ -1,0 +1,477 @@
+"""Runs the built ./sonar against real Git repositories, a fake Rex, and a real one if it's installed.
+
+    blood build sonar.main -o ./sonar && python3 check_everything.py
+"""
+import json, os, pathlib, pty, shutil, signal, subprocess, tempfile, time, unittest
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+SONAR = HERE + "/sonar"
+ASK = "--autostart=false"  # Sonar passes this so that asking about panes never starts a Rex server.
+
+
+class RealRex:
+    """A Rex server in the test's own home. The first pane opened is the one Sonar's screen runs in."""
+
+    def __init__(self, test):
+        self.test, self.env, self.first = test, test.env, None
+        test.addCleanup(subprocess.run, ["rex", "server", "stop"], env=self.env, capture_output=True)
+
+    def rex(self, *args):
+        return subprocess.run(["rex", *args], env=self.env, check=True, capture_output=True, text=True).stdout
+
+    def open(self, folder, status=""):
+        if not self.first:
+            self.rex("new", "shop", "-c", folder)
+            self.first = json.loads(self.rex("block", "ls", "-s", "shop", "--json"))["blocks"][0]["block_id"]
+            return self.first
+        report = rf"printf '\033]7501;state={status}\033\\'; exec sleep 60"
+        pane = json.loads(self.rex("split", "-s", "shop", "-b", self.first, "--focus=false", "-c", folder, "--json", "--", "sh", "-c", report))["block_ids"][0]
+        self.test.wait_until(lambda: status in self.rex("block", "call", "-b", pane, "program_status"), "Rex never heard the status")
+        return pane
+
+    def focused(self):
+        return json.loads(self.rex("session", "inspect", "shop", "--json"))["windows"][0]["focused_block_id"]
+
+    def start_sonar(self):
+        self.rex("send", "--submit", "-b", self.first, SONAR)
+
+    def screen(self):
+        return self.rex("capture", "-b", self.first)
+
+    def press_enter(self):
+        self.rex("send-key", "-b", self.first, "enter")
+
+    def close_sonar(self):
+        self.rex("block", "close", self.first)
+
+
+class FakeRex:
+    """fake_rex.py and the answers it gives. It has no panes, so Sonar's screen gets a plain terminal."""
+
+    def __init__(self, test):
+        self.test, self.panes, self.answers, self.session = test, [], {}, "session:1"
+        self.terminal = None
+        os.mkdir(test.root + "/fake")
+        os.symlink(HERE + "/fake_rex.py", test.root + "/fake/rex")
+        self.env = {**test.env, "PATH": f"{test.root}/fake:{test.env['PATH']}"}
+
+    def answer(self, call, reply):
+        """Sets the reply to a call. Text is sent as it is, and None means Rex can't find the pane."""
+        self.answers[call] = reply if isinstance(reply, str) else json.dumps(reply)
+        if reply is None:
+            del self.answers[call]
+        pathlib.Path(self.test.root, "fake-rex.json").write_text(json.dumps(self.answers))
+
+    def open(self, folder, status="", pane=None):
+        pane = pane or f"block:{len(self.panes) + 1}"
+        self.panes.append(pane)
+        self.answer(f"{ASK} ls --json", {"sessions": [{"session_id": self.session}]})
+        self.answer(f"{ASK} block ls -s {self.session} --json", {"blocks": [{"block_id": p, "ui": ["terminal"]} for p in self.panes]})
+        self.answer(f"{ASK} block call -b {pane} process", {"child": {"cwd": folder}, "foreground": {"cwd": folder}})
+        self.answer(f"{ASK} block call -b {pane} program_status", {"records": [{"state": status}] if status else []})
+        self.answer(f"focus {pane}", "")
+        return pane
+
+    def focused(self):
+        path = pathlib.Path(self.test.root, "focused")
+        return path.read_text() if path.exists() else self.panes[0]
+
+    def start_sonar(self):
+        self.pid, self.terminal = pty.fork()
+        if not self.pid:
+            os.chdir(self.test.shop + "/main")
+            os.execvpe("sh", ["sh", "-c", 'stty rows 40 cols 120; exec "$0"', SONAR], self.env)
+        self.seen = b""
+        self.test.addCleanup(self.close_sonar)
+
+    def screen(self):
+        """Everything drawn so far, which is enough to look for words."""
+        os.set_blocking(self.terminal, False)
+        try:
+            while True:
+                self.seen += os.read(self.terminal, 65536)
+        except BlockingIOError:
+            return self.seen.decode(errors="replace")
+
+    def press_enter(self):
+        os.write(self.terminal, b"\r")
+
+    def close_sonar(self):
+        if self.terminal:
+            os.close(self.terminal)
+            os.waitpid(self.pid, 0)
+            self.terminal = None
+
+
+class Shop(unittest.TestCase):
+    """Each test gets its own copy of the demo shop, where pricing and checkout clash."""
+
+    def setUp(self):
+        self.root = os.path.realpath(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.root)
+        self.shop = self.root + "/shop"
+        subprocess.run(["sh", HERE + "/demo/make-shop.sh", self.shop], check=True)
+        self.set_tests("python3 -m unittest")
+        # A home of its own keeps the test's Rex server apart from yours.
+        self.temporary = self.root + "/tmp"
+        os.mkdir(self.temporary)
+        self.env = {**os.environ, "HOME": self.root, "TMPDIR": self.temporary}
+        for name in ("REX_BLOCK", "REX_SESSION"):
+            self.env.pop(name, None)
+
+    def tearDown(self):
+        self.wait_until(lambda: not os.listdir(self.temporary), "Sonar left temporary files behind")
+
+    def wait_until(self, ready, problem, seconds=10):
+        end = time.time() + seconds
+        while not ready():
+            self.assertLess(time.time(), end, problem)
+            time.sleep(0.05)
+
+    def running(self, words):
+        return subprocess.run(["pgrep", "-f", words], capture_output=True, text=True).stdout.split()
+
+    def set_tests(self, command):
+        subprocess.run(["git", "-C", self.shop + "/main", "config", "sonar.test", command], check=True)
+
+    def sh(self, command, agent="main"):
+        return subprocess.run(command, shell=True, cwd=f"{self.shop}/{agent}", env=self.env, check=True, capture_output=True, text=True).stdout
+
+    def edit(self, agent, file, old, new):
+        path = pathlib.Path(self.shop, agent, file)
+        self.assertIn(old, path.read_text())
+        path.write_text(path.read_text().replace(old, new))
+
+    def sonar(self, agent="main", code=0, extra=()):
+        done = subprocess.run([SONAR, "--json", *extra], cwd=f"{self.shop}/{agent}", env=self.env, capture_output=True, text=True)
+        self.assertEqual(done.returncode, code, done.stdout + done.stderr)
+        return json.loads(done.stdout) if done.stdout else done.stderr
+
+    def fix_the_clash(self):
+        """pricing brings the old name back beside the new one."""
+        with open(self.shop + "/pricing/prices.py", "a") as f:
+            f.write("\n\ndef total(items):\n    return total_cents(items) // 100\n")
+
+    def test_finds_a_clash_git_cannot_see(self):
+        report = self.sonar("pricing", code=1)
+        self.assertEqual((report["verdict"], report["clash"], report["you"]), ("Clash", ["checkout", "pricing"], "pricing"))
+        self.assertEqual(report["conflict_files"], [])
+        self.assertEqual({a["alone"] for a in report["agents"]}, {"Passes"})
+        self.assertIn("cannot import name 'total'", "\n".join(report["evidence"]))
+
+    def test_leaves_the_agents_work_alone(self):
+        def state():
+            files = {}
+            for agent in ("main", "pricing", "checkout", "search"):
+                self.sh("git add prices.py", agent)  # a staged change has to survive too
+                files[agent] = self.sh("git status --porcelain; git diff; git diff --cached; git ls-files -s", agent)
+            return files, self.sh("git for-each-ref; git worktree list")
+        before = state()
+        self.sonar(code=1)
+        self.assertEqual(state(), before)
+
+    def test_clears_once_the_clash_is_fixed(self):
+        self.fix_the_clash()
+        report = self.sonar()
+        self.assertEqual((report["verdict"], report["summary"]), ("Clear", "checkout, pricing and search work together."))
+
+    def test_names_the_file_when_git_cannot_merge(self):
+        self.edit("search", "prices.py", '"mug": 9', '"mug": 10')
+        self.edit("search", "test_shop.py", "13", "14")
+        self.edit("checkout", "prices.py", '"mug": 9', '"mug": 11')
+        self.edit("checkout", "test_shop.py", "13", "15")
+        report = self.sonar(code=1)
+        self.assertEqual(report["verdict"], "Clash")
+        self.assertIn("test_shop.py", report["conflict_files"])
+
+    def test_sets_aside_an_agent_that_fails_alone(self):
+        self.edit("pricing", "prices.py", "* 100", "* 99")
+        report = self.sonar(code=1)
+        self.assertEqual((report["verdict"], report["clash"]), ("NotReady", []))
+        self.assertEqual({a["name"]: a["alone"] for a in report["agents"]}, {"pricing": "Fails", "checkout": "Passes", "search": "Passes"})
+
+    def test_says_when_an_agent_conflicts_with_main(self):
+        self.edit("main", "search.py", "if word in name", "if word in name.lower()")
+        self.sh("git commit -qam 'Search in lower case'")
+        report = self.sonar(code=1)
+        self.assertEqual({a["name"]: a["alone"] for a in report["agents"]}["search"], "Conflicts")
+        self.assertEqual((report["verdict"], report["conflict_files"]), ("Clash", []))  # the clash comes first
+        self.fix_the_clash()
+        report = self.sonar(code=1)
+        self.assertEqual((report["verdict"], report["conflict_files"]), ("NotReady", ["search.py"]))
+        self.assertIn("Git can't combine search with main", report["summary"])
+
+    def test_tells_apart_agents_whose_folders_share_a_name(self):
+        self.sh("git worktree add -q --detach ../x/shop; git worktree add -q --detach ../y/shop")
+        self.fix_the_clash()
+        pathlib.Path(self.shop, "x/shop/prices.py").write_text("not python")
+        pathlib.Path(self.shop, "y/shop/notes.txt").write_text("fine")
+        alone = {a["folder"]: a["alone"] for a in self.sonar(code=1)["agents"]}
+        self.assertEqual((alone[self.shop + "/x/shop"], alone[self.shop + "/y/shop"]), ("Fails", "Passes"))
+
+    def test_copes_with_odd_folders(self):
+        self.fix_the_clash()
+        self.sh("git worktree add -q -b spaces '../my worktree one'; git worktree lock ../search; rm -r ../search")
+        pathlib.Path(self.shop, "my worktree one/notes.txt").write_text("fine")
+        self.assertEqual([a["name"] for a in self.sonar()["agents"]], ["checkout", "spaces", "pricing"])
+
+    def test_includes_files_added_despite_gitignore(self):
+        self.fix_the_clash()
+        pathlib.Path(self.shop, "search/local.cfg").write_text("x")
+        self.sh("echo '*.cfg' >> .gitignore; git add -f local.cfg", "search")
+        search = next(a for a in self.sonar()["agents"] if a["name"] == "search")
+        self.assertIn("local.cfg", search["changed_files"])
+
+    def test_tests_every_file_when_main_hides_some(self):
+        self.fix_the_clash()
+        self.sh("git sparse-checkout set --no-cone '/*' '!/prices.py'")
+        self.assertFalse(pathlib.Path(self.shop, "main/prices.py").exists())
+        self.assertEqual(self.sonar()["verdict"], "Clear")
+
+    def test_every_run_starts_clean(self):
+        self.set_tests("test ! -e cache && mkdir cache && touch cache/left && chmod -w cache")
+        self.assertEqual(self.sonar()["verdict"], "Clear")
+
+    def test_reuses_results_until_told_not_to(self):
+        count = pathlib.Path(self.root, "count")
+        self.set_tests(f"echo run >> {count}")
+        self.sonar()
+        self.assertEqual(len(count.read_text().split()), 5)  # main, three agents, everyone
+        self.sonar()
+        self.assertEqual(len(count.read_text().split()), 5)
+        self.sonar(extra=["--fresh"])
+        self.assertEqual(len(count.read_text().split()), 10)
+
+    def test_stops_whatever_the_tests_started(self):
+        self.set_tests("sleep 47.123 & true")
+        self.sonar()
+        self.assertEqual(self.running("^sleep 47.123"), [])
+
+    def test_stops_the_tests_when_interrupted(self):
+        self.set_tests("sleep 48.123")
+        for mode, how in (("--json", signal.SIGINT), ("--json", signal.SIGKILL), ("watch", signal.SIGTERM)):
+            with self.subTest(mode=mode, how=how):
+                sonar = subprocess.Popen([SONAR, mode], cwd=self.shop + "/main", env=self.env, stdout=subprocess.DEVNULL)
+                self.wait_until(lambda: self.running("^sleep 48.123"), "the tests never started")
+                sonar.send_signal(how)
+                sonar.wait()
+                self.wait_until(lambda: not self.running("^sleep 48.123"), "the tests kept running")
+
+    def test_blames_main_when_main_is_broken(self):
+        self.edit("main", "prices.py", "sum(", "max(")
+        self.sh("git commit -qam oops")
+        self.assertEqual(self.sonar(code=1)["verdict"], "MainBroken")
+
+    def test_asks_for_a_test_command(self):
+        self.sh("git config --unset sonar.test")
+        self.assertIn("git config sonar.test", self.sonar(code=2))
+
+    def test_skips_a_worktree_that_is_half_made_or_half_deleted(self):
+        self.fix_the_clash()
+        # Git makes a new worktree's list of files last, so this is what one looks like while it's being made.
+        self.sh("git worktree add -q --no-checkout -b new ../new")
+        # Inside main's folder, Git would take what's left of a deleted worktree for main itself.
+        self.sh("git worktree add -q -b old old; rm old/.git; echo not an agent > mine.txt")
+        self.assertEqual([a["name"] for a in self.sonar()["agents"]], ["checkout", "pricing", "search"])
+
+    def test_keeps_the_tests_git_commands_out_of_the_repo(self):
+        self.fix_the_clash()
+        self.set_tests("git init -q x && cd x && git add . && git -c user.name=t -c user.email=t@localhost commit -q --allow-empty -m 'made by the tests'")
+        # In a hook, Git's settings point every git command at this repo.
+        self.sh(f"mkdir ../hooks; printf '#!/bin/sh\n{SONAR} --json > ../report\n' > ../hooks/pre-commit; chmod +x ../hooks/pre-commit; git config core.hooksPath $PWD/../hooks")
+        self.sh("git commit -qam 'by the agent'", "search")
+        self.assertIn('"Clear"', pathlib.Path(self.shop, "report").read_text())
+        self.assertNotIn("made by the tests", self.sh("git log --all --format=%s"))
+
+    def test_copes_with_a_very_long_folder(self):
+        self.fix_the_clash()
+        folder = "/".join([self.shop, "a" * 200, "b" * 200])
+        self.sh(f"git worktree add -q -b long {folder}")
+        self.assertIn("long", [a["name"] for a in self.sonar()["agents"]])
+
+    def test_says_why_git_failed(self):
+        self.sh("git init -q inner", "search")
+        self.assertIn("'inner/' does not have a commit checked out", self.sonar(code=2))
+
+    def test_copes_with_strict_line_endings(self):
+        self.fix_the_clash()
+        self.sh("git config core.autocrlf true; git config core.safecrlf true")
+        self.assertEqual(self.sonar()["verdict"], "Clear")
+
+    def test_keeps_evidence_short(self):
+        self.set_tests("head -c 1000000 /dev/zero | tr '\\0' a; false")
+        self.assertEqual([len(line) for line in self.sonar(code=1)["evidence"]], [300])
+
+    def test_leaves_its_temporary_folder_out_of_the_evidence(self):
+        # On a Mac the usual temporary folder is a link, and tests print the real path.
+        os.mkdir(self.root + "/real")
+        os.symlink(self.root + "/real", self.root + "/link")
+        self.env["TMPDIR"] = self.root + "/link"
+        self.set_tests("echo $(pwd -P)/shop.py; false")
+        self.assertEqual(self.sonar(code=1)["evidence"], ["shop.py"])
+
+    def test_does_not_guess_how_agents_conflict(self):
+        self.sh("git rm -q search.py", "checkout")
+        self.set_tests("true")
+        self.assertEqual(self.sonar(code=1)["summary"], "Git can't combine checkout and search because of search.py.")
+
+    def test_sees_an_edit_made_just_after_git_looked(self):
+        self.fix_the_clash()
+        file = pathlib.Path(self.shop, "search/test_shop.py")
+        index = self.shop + "/main/.git/worktrees/search/index"
+        # An edit of the same length in the same second as a git command. Git can only notice it from
+        # the index file's own time.
+        moment = (time.time() - 60,) * 2
+        self.sh("git config core.trustctime false")
+        os.utime(file, moment)
+        self.sh("git add test_shop.py", "search")
+        self.edit("search", "test_shop.py", "13", "14")
+        os.utime(file, moment)
+        os.utime(index, moment)
+        search = next(a for a in self.sonar(code=1)["agents"] if a["name"] == "search")
+        self.assertEqual((search["alone"], search["changed_files"]), ("Fails", ["search.py", "test_shop.py"]))
+
+    def test_watch_reports_a_fix(self):
+        watch = subprocess.Popen([SONAR, "watch"], cwd=self.shop + "/pricing", env=self.env, stdout=subprocess.PIPE, text=True)
+        try:
+            verdicts = iter(lambda: json.loads(watch.stdout.readline())["verdict"], None)
+            first = json.loads(watch.stdout.readline())
+            self.assertEqual((first["verdict"], first["you"]), ("Testing", "pricing"))
+            self.assertEqual(next(v for v in verdicts if v != "Testing"), "Clash")
+            self.fix_the_clash()
+            self.assertEqual(next(v for v in verdicts if v not in ("Testing", "Clash")), "Clear")
+        finally:
+            watch.terminate()
+            watch.wait()
+            watch.stdout.close()
+
+    def check_panes(self, rex):
+        self.env = rex.env
+        first = rex.open(self.shop + "/main")
+        pane = rex.open(self.shop + "/checkout", "blocked")
+        checkout = self.sonar(code=1)["agents"][0]
+        self.assertEqual((checkout["name"], checkout["pane"], checkout["status"]), ("checkout", pane, "blocked"))
+        self.assertEqual(rex.focused(), first)
+        rex.start_sonar()
+        self.wait_until(lambda: "CLASH" in rex.screen(), "the screen never showed the clash")
+        self.assertIn("needs you", rex.screen())
+        rex.press_enter()
+        self.wait_until(lambda: rex.focused() == pane, "Enter didn't open the pane")
+        # Closing the pane has to stop the checker behind it, and the tests it's running.
+        self.set_tests("sleep 49.123")
+        self.wait_until(lambda: self.running("^sleep 49.123"), "the tests never started")
+        rex.close_sonar()
+        self.wait_until(lambda: not self.running(f"{SONAR} watch"), "the checker kept running")
+        self.wait_until(lambda: not self.running("^sleep 49.123"), "the tests kept running")
+
+    def test_reads_panes_and_opens_one_with_the_fake_rex(self):
+        self.check_panes(FakeRex(self))
+
+    @unittest.skipUnless(shutil.which("rex"), "rex isn't installed")
+    def test_reads_panes_and_opens_one_with_the_real_rex(self):
+        self.check_panes(RealRex(self))
+
+    def assert_same(self, fake, real):
+        """The real answer has everything the fake one has. It can have more, which Sonar ignores."""
+        self.assertIs(type(fake), type(real))
+        if isinstance(fake, dict):
+            self.assertLessEqual(set(fake), set(real))
+            for name in fake:
+                self.assert_same(fake[name], real[name])
+        elif isinstance(fake, list):
+            self.assertEqual(len(fake), len(real))
+            for pair in zip(fake, real):
+                self.assert_same(*pair)
+        else:
+            self.assertEqual(fake, real)
+
+    @unittest.skipUnless(shutil.which("rex"), "rex isn't installed")
+    def test_the_fake_rex_answers_like_the_real_one(self):
+        fake, real = FakeRex(self), RealRex(self)
+        def ask(rex, call):
+            return subprocess.run(["rex", *call.split()], env=rex.env, capture_output=True, text=True)
+        sessions = f"{ASK} ls --json"
+        self.assertEqual(ask(fake, sessions).returncode, ask(real, sessions).returncode)  # no server yet
+        panes = [(self.shop + "/main", ""), (self.shop + "/checkout", "blocked")]
+        ids = [real.open(*pane) for pane in panes]
+        fake.session = json.loads(ask(real, sessions).stdout)["sessions"][0]["session_id"]
+        for pane, name in zip(panes, ids):
+            fake.open(*pane, name)
+        missing = [f"{ASK} block call -b block:9 process", f"{ASK} block call -b block:9 program_status", "focus block:9"]
+        for call in [*fake.answers, *missing]:
+            with self.subTest(call=call):
+                ours, theirs = ask(fake, call), ask(real, call)
+                self.assertEqual(ours.returncode, theirs.returncode)
+                if ours.stdout:
+                    self.assert_same(json.loads(ours.stdout), json.loads(theirs.stdout))
+
+    def panes(self, rex):
+        """The pane and status Sonar gives checkout and pricing, after checking it still finds the clash."""
+        self.env = rex.env
+        report = self.sonar(code=1)
+        self.assertEqual(report["verdict"], "Clash")
+        return [(a["pane"], a["status"]) for a in report["agents"][:2]]
+
+    def test_works_without_rex(self):
+        rex = FakeRex(self)
+        with self.subTest("the server isn't running"):
+            self.assertEqual(self.panes(rex), [("", ""), ("", "")])
+        with self.subTest("rex isn't installed"):
+            # Rex can share a folder with programs Sonar needs, so link to everything beside it.
+            path = self.env["PATH"].split(":")
+            for i, folder in enumerate(path):
+                if os.path.lexists(folder + "/rex"):
+                    path[i] = f"{self.root}/without-rex-{i}"
+                    os.mkdir(path[i])
+                    for name in set(os.listdir(folder)) - {"rex"}:
+                        os.symlink(f"{folder}/{name}", f"{path[i]}/{name}")
+            rex.env["PATH"] = ":".join(path)
+            self.assertIsNone(shutil.which("rex", path=rex.env["PATH"]))
+            self.assertEqual(self.panes(rex), [("", ""), ("", "")])
+
+    def test_ignores_an_answer_it_cannot_read(self):
+        rex = FakeRex(self)
+        checkout = rex.open(self.shop + "/checkout", "blocked")
+        pricing = rex.open(self.shop + "/pricing", "working")
+        good, rest = (checkout, "blocked"), (pricing, "working")
+        self.assertEqual(self.panes(rex), [good, rest])
+        for call, expected in (
+            ("ls --json", [("", ""), ("", "")]),
+            ("block ls -s session:1 --json", [("", ""), ("", "")]),
+            (f"block call -b {checkout} process", [("", ""), rest]),
+            (f"block call -b {checkout} program_status", [(checkout, ""), rest]),
+        ):
+            real = rex.answers[f"{ASK} {call}"]
+            wrong = '{"sessions": 5, "blocks": 5, "child": 5, "foreground": 5, "records": 5}'
+            for bad in ("", real[:-1], "[]", wrong):
+                with self.subTest(call=call, bad=bad):
+                    rex.answer(f"{ASK} {call}", bad)
+                    self.assertEqual(self.panes(rex), expected)
+            rex.answer(f"{ASK} {call}", real)
+
+    def test_copes_when_a_pane_vanishes_between_calls(self):
+        rex = FakeRex(self)
+        checkout = rex.open(self.shop + "/checkout", "blocked")
+        pricing = rex.open(self.shop + "/pricing", "working")
+        rex.answer(f"{ASK} block call -b {checkout} program_status", None)
+        self.assertEqual(self.panes(rex), [(checkout, ""), (pricing, "working")])
+        rex.answer(f"{ASK} block call -b {checkout} process", None)
+        self.assertEqual(self.panes(rex), [("", ""), (pricing, "working")])
+
+    def test_prefers_the_pane_with_a_status_when_two_share_a_folder(self):
+        rex = FakeRex(self)
+        rex.open(self.shop + "/checkout")
+        speaks = rex.open(self.shop + "/checkout", "blocked")
+        first = rex.open(self.shop + "/pricing", "working")
+        rex.open(self.shop + "/pricing")
+        rex.open(self.shop + "/pricing", "done")
+        self.assertEqual(self.panes(rex), [(speaks, "blocked"), (first, "working")])
+
+    def test_removes_control_characters_from_a_status(self):
+        rex = FakeRex(self)
+        pane = rex.open(self.shop + "/checkout", "\x1b]0;title\x07\x9b2J\u202eblocked\r\n\x7f")
+        self.assertEqual(self.panes(rex)[0], (pane, "]0;title2Jblocked"))
+
+
+if __name__ == "__main__":
+    unittest.main()
