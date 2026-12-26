@@ -417,6 +417,16 @@ class Shop(unittest.TestCase):
         self.assertIn("couldn't read the branches on origin", self.sonar(code=2))
         self.assertLess(time.time() - start, 25)
 
+    def test_gives_up_on_a_download_that_never_finishes(self):
+        self.second_computer()
+        # Answers which branches there are, then hangs when asked for their commits.
+        slow = pathlib.Path(self.root, "slow.sh")
+        slow.write_text(f'[ -e {self.root}/asked ] && sleep 80.123; touch {self.root}/asked; exec git-upload-pack "$@"\n')
+        self.sh(f"git config sonar.branches 'claude/*'; git config remote.origin.uploadpack 'sh {slow}'")
+        start = time.time()
+        self.assertIn("couldn't download the branches on origin", self.sonar(code=2))
+        self.assertLess(time.time() - start, 50)
+
     def test_reading_pushed_branches_leaves_git_alone(self):
         self.second_computer()
         self.sh("git config sonar.branches 'claude/*'; git fetch -q")
