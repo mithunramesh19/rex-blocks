@@ -69,12 +69,12 @@ impl batatui.Application for Screen {
     }
 }
 
-priv fn show_screen(scratch: str, me: str) needs { std.sys.Process, std.sys.Tty, std.sys.Stdio, std.os.Libc, std.sys.Clock } fails { std.sys.IoError } {
+priv fn show_screen(me: str) needs { std.sys.Process, std.sys.Tty, std.sys.Stdio, std.os.Libc, std.sys.Clock } fails { std.sys.IoError } {
     let options = std.sys.SpawnOptions { stdin: .Pipe, stdout: .Capture, stderr: .Null, own_group: true, reset_sigpipe: true }
     // The shell waits on a pipe that closes when this screen ends for any reason, even if its
-    // pane is closed. Then it stops the checker and any tests, and removes their files.
+    // pane is closed. Then it stops the checker, whose own cleaner stops the tests.
     let command = std.sys.command("sh")
-    command.args = ["-c", "TMPDIR=\"$$1\" \"$$0\" watch & exec >&-; read -r _; rm -rf \"$$1\"; kill 0", "$me", "$scratch"]
+    command.args = ["-c", "\"$$0\" watch & exec >&-; read -r _; kill 0", "$me"]
     let checker = std.sys.spawn_io(command, options)?
     let shell = std.sys.command("sh")
     shell.args = ["-c", "while read -r id; do env -u REX_BLOCK rex focus \"$$id\" >/dev/null 2>&1; done"]
@@ -86,18 +86,24 @@ priv fn show_screen(scratch: str, me: str) needs { std.sys.Process, std.sys.Tty,
     batatui.run_app(mut screen, batatui.Options { tick_ms: 80 })?
 }
 
+/// Starts a shell that waits for Sonar to end, even by Ctrl-C or a crash. Then it stops any
+/// tests still running and deletes the temporary folder.
+priv fn start_cleaner(scratch: str) -> std.sys.IoChild needs { std.sys.Process } fails { std.sys.IoError } {
+    let command = std.sys.command("sh")
+    command.args = ["-c", "read -r _; $STOP_TESTS; chmod -R u+w \"$$1\"; rm -rf \"$$1\"", "sh", "$scratch"]
+    std.sys.spawn_io(command, std.sys.SpawnOptions { stdin: .Pipe, stdout: .Null, stderr: .Null, own_group: true, reset_sigpipe: true })?
+}
+
 /// Runs the chosen mode and gives back the exit code.
 priv fn start(args: Vec<str>, scratch: str) -> u8
     needs { std.sys.Process, std.sys.Fs, std.sys.Tty, std.sys.Stdio, std.os.Libc, std.sys.Clock } fails { Trouble, std.sys.IoError } {
     let repo = open_repo(".", scratch)?
     if args.contains("--fresh") { run("rm", ["-rf", "${repo.git_folder}/sonar"], "/", false)? }
     if args.contains("watch") { watch(".", scratch)?; return 0 }
-    if !args.contains("--json") { show_screen(scratch, std.sys.Process.self_path()?)?; return 0 }
+    if !args.contains("--json") { show_screen(std.sys.Process.self_path()?)?; return 0 }
     let agents = find_agents(repo)?
     add_panes(mut agents)
     let report = check(repo, move agents, false)?
-    let here = run("pwd", ["-P"], "", false)?.output.trim().clone()
-    for agent in report.agents { if is_inside(here, agent.folder) { report.you = agent.name.clone() } }
     std.sys.Stdio.write_out("${std.json.format_pretty(std.json.encode(report)) ?? ""}\n")?
     if report.verdict == .Clear { 0 } else { 1 }
 }
@@ -109,8 +115,9 @@ pub fn main() -> u8 {
             if a == "--help" || a == "-h" { std.sys.Stdio.write_out(USAGE) ?? (); return 0 }
         }
         try {
-            let scratch = run("mktemp", ["-d", "-t", "sonar.XXXXXX"], "", false)?.output.trim().clone()
-            defer { let _ = run("rm", ["-rf", "$scratch"], "/", false) catch { Trouble { .. } => Finished { ok: false, code: 1, output: "" } } }
+            let scratch = must("mktemp", ["-d", "-t", "sonar.XXXXXX"])?
+            let cleaner = start_cleaner(scratch)?
+            defer { cleaner.close_stdin(); let _ = std.sys.IoChild.wait(move cleaner) ?? .Unknown }
             start(args, scratch)?
         } catch {
             Trouble { message } => { std.sys.Stdio.eprintln("sonar: $message"); 2 }

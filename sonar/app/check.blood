@@ -34,6 +34,7 @@ pub fn check(repo: Repo, move agents: Vec<Agent>, live: bool) -> Report
         verdict: .Testing, summary: "Testing everyone's work together."
         main: repo.branch.clone(), test_command: repo.test_command.clone(), agents: move agents
     }
+    for agent in report.agents { if agent.folder == repo.here { report.you = agent.name.clone() } }
     let main = try_group(repo, mut report, [], live)?
     if main.broken {
         report.verdict = .MainBroken
@@ -44,19 +45,26 @@ pub fn check(repo: Repo, move agents: Vec<Agent>, live: bool) -> Report
     }
     let ready: Vec<str> = []
     let failing: Vec<str> = []
+    let conflicting: Vec<str> = []
     for i in 0..report.agents.len() {
         if report.agents[i].alone == .NoChanges { continue }
         let name = report.agents[i].name.clone()
         let alone = try_group(repo, mut report, ["$name"], live)?
-        report.agents[i].alone = if alone.broken { .Fails } else { .Passes }
-        if alone.broken {
-            // Show the first failure, unless a clash replaces it below.
-            if failing.is_empty() {
-                report.evidence = alone.evidence.clone()
-                report.conflict_files = alone.conflict_files.clone()
+        // Show what went wrong alone, unless a clash replaces it below.
+        if !alone.conflict_files.is_empty() {
+            report.agents[i].alone = .Conflicts
+            for file in alone.conflict_files {
+                if !report.conflict_files.contains(file) { report.conflict_files.push(file.clone()) }
             }
+            conflicting.push(name)
+        } else if alone.broken {
+            report.agents[i].alone = .Fails
+            if failing.is_empty() { report.evidence = alone.evidence.clone() }
             failing.push(name)
-        } else { ready.push(name) }
+        } else {
+            report.agents[i].alone = .Passes
+            ready.push(name)
+        }
     }
     if try_group(repo, mut report, ready, live)?.broken {
         let clash = smallest_clash(ready) { group => try_group(repo, mut report, group, live)?.broken }?
@@ -67,8 +75,8 @@ pub fn check(repo: Repo, move agents: Vec<Agent>, live: bool) -> Report
         report.conflict_files = proof.conflict_files.clone()
         report.evidence = proof.evidence.clone()
     } else {
-        report.verdict = if failing.is_empty() { .Clear } else { .NotReady }
-        report.summary = no_clash_sentence(ready, failing)
+        report.verdict = if failing.is_empty() && conflicting.is_empty() { .Clear } else { .NotReady }
+        report.summary = no_clash_sentence(ready, failing, conflicting, report.conflict_files)
     }
     report.testing = []
     report
@@ -83,7 +91,7 @@ pub fn watch(folder: str, scratch: str) needs { std.sys.Process, std.sys.Fs, std
             let repo = open_repo(folder, scratch)?
             let agents = find_agents(repo)?
             add_panes(mut agents)
-            let work = "${repo.main} ${repo.test_command} ${std.text.join([a.snapshot.clone() for a in agents], " ")}"
+            let work = "${repo.main} ${repo.test_command} ${std.text.join(["${a.name} ${a.snapshot}" for a in agents], " ")}"
             if work != checked {
                 let report = check(repo, move agents, true)?
                 checked = work

@@ -40,8 +40,10 @@ test "other programs' text can't control the terminal" {
     assert last_lines("one\n-----\n\ntwo\nthree\n", 2) == ["two", "three"]
 }
 test "sentences fit the number of agents" {
-    assert no_clash_sentence([], []) == "No agent has changed anything yet."
-    assert no_clash_sentence(["a"], []) == "a passes."
-    assert no_clash_sentence(["a", "b", "c"], []) == "a, b and c work together."
-    assert no_clash_sentence(["a", "b"], ["c"]) == "c fails without anyone else's work. a and b work together."
+    assert no_clash_sentence(["a"], ["b"], ["c"], ["x.py"]) ==
+        "Git can't combine c with main because of x.py. b fails without anyone else's work. a passes."
+    assert no_clash_sentence([], [], [], []) == "No agent has changed anything yet."
+    assert no_clash_sentence(["a"], [], [], []) == "a passes."
+    assert no_clash_sentence(["a", "b", "c"], [], [], []) == "a, b and c work together."
+    assert no_clash_sentence(["a", "b"], ["c"], [], []) == "c fails without anyone else's work. a and b work together."
 }

@@ -35,6 +35,7 @@ priv fn alone_look(a: Alone) -> (str, batatui.Color) {
         .NoChanges => ("· no changes", QUIET)
         .Passes => ("✓ passes alone", GOOD)
         .Fails => ("! fails alone", WAIT)
+        .Conflicts => ("! can't merge", WAIT)
     }
 }
 

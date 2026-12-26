@@ -10,7 +10,7 @@ pub enum Verdict {
     Clear
     /// The agents in `clash` each pass alone, and break when combined.
     Clash
-    /// At least one agent fails the tests by itself. The rest work together.
+    /// At least one agent fails the tests or conflicts with main by itself. The rest work together.
     NotReady
     /// main fails the tests before any agent's work is added.
     MainBroken
@@ -19,7 +19,11 @@ pub enum Verdict {
 }
 
 @derive(std.Json, Eq, Copy)
-pub enum Alone { Untested, NoChanges, Passes, Fails }
+pub enum Alone {
+    Untested, NoChanges, Passes, Fails
+    /// Git can't merge the agent's work into main, so the tests didn't run.
+    Conflicts
+}
 
 /// One agent: a Git worktree, plus the Rex pane working in it if there is one.
 @derive(std.Json, Eq)
@@ -50,7 +54,7 @@ pub struct Report {
     pub evidence: Vec<str> = []
     /// Whose work is in the test run happening now.
     pub testing: Vec<str> = []
-    /// The agent whose folder `sonar --json` ran in, or empty.
+    /// The agent whose folder Sonar was started in, or empty.
     pub you: str = ""
     pub main: str = ""
     pub test_command: str = ""
@@ -69,15 +73,21 @@ pub fn clash_sentence(clash: Vec<str>, conflict_files: Vec<str>) -> str {
     else { "Git can't combine ${names(clash)}. They changed the same part of ${names(conflict_files)}." }
 }
 
-pub fn no_clash_sentence(ready: Vec<str>, failing: Vec<str>) -> str {
+pub fn no_clash_sentence(ready: Vec<str>, failing: Vec<str>, conflicting: Vec<str>, conflict_files: Vec<str>) -> str {
     let good = match ready.len() {
         0 => ""
         1 => "${ready[0]} passes."
         _ => "${names(ready)} work together."
     }
-    if failing.is_empty() {
-        return if ready.is_empty() { "No agent has changed anything yet." } else { good }
+    if failing.is_empty() && conflicting.is_empty() && ready.is_empty() { return "No agent has changed anything yet." }
+    let parts: Vec<str> = []
+    if !conflicting.is_empty() {
+        parts.push("Git can't combine ${names(conflicting)} with main because of ${names(conflict_files)}.")
     }
-    let verb = if failing.len() == 1 { "fails" } else { "fail" }
-    "${names(failing)} $verb without anyone else's work. $good".trim()
+    if !failing.is_empty() {
+        let verb = if failing.len() == 1 { "fails" } else { "fail" }
+        parts.push("${names(failing)} $verb without anyone else's work.")
+    }
+    if !good.is_empty() { parts.push(good) }
+    std.text.join(parts, " ")
 }

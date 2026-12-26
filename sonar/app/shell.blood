@@ -18,10 +18,17 @@ pub fn run(program: str, move args: Vec<str>, folder: str, errors: bool) -> Fini
         std.sys.IoError { kind: .TimedOut, .. } => {
             return Finished { ok: false, code: 124, output: "Stopped after 10 minutes." }
         }
-        std.sys.IoError { .. } => fail Trouble { message: "Couldn't run $program." }
+        std.sys.IoError { .. } => fail Trouble { message: "Couldn't run $program in ${printable(folder)}." }
     }
     let code: u8 = match done.status { .Code(c) => c, _ => 255 }
     Finished { ok: code == 0, code, output: done.stdout.clone() }
+}
+
+/// Runs a program that has to succeed, and gives back what it printed.
+pub fn must(program: str, move args: Vec<str>) -> str needs { std.sys.Process } fails { Trouble } {
+    let done = run(program, move args, "/", true)?
+    if !done.ok { fail Trouble { message: "$program failed: ${printable(done.output)}" } }
+    done.output.trim().clone()
 }
 
 /// Other programs' text goes to a terminal, so drop anything that could control it.
@@ -49,3 +56,8 @@ pub fn last_lines(output: str, count: u64) -> Vec<str> {
     let skip = if lines.len() > count { lines.len() - count } else { 0 }
     lines.slice(skip, lines.len())
 }
+
+/// The file in the temporary folder that says which process group the tests are in.
+pub const RUNNING: str = "tests-running"
+/// Shell code that stops the tests noted in folder $1, if any are left.
+pub const STOP_TESTS: str = "if [ -f \"$$1/tests-running\" ]; then kill -s KILL -- \"-$$(cat \"$$1/tests-running\")\" 2>/dev/null; rm -f \"$$1/tests-running\"; fi"

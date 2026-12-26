@@ -11,6 +11,8 @@ pub struct Repo {
     pub main: str
     /// The command that decides whether code works.
     pub test_command: str
+    /// The folder Sonar was started in.
+    pub here: str
     /// Sonar's temporary folder.
     pub scratch: str
 }
@@ -36,15 +38,17 @@ priv fn git_status(folder: str, index: str, args: Vec<str>) -> Finished needs { 
 }
 priv fn git(folder: str, index: str, args: Vec<str>) -> str needs { std.sys.Process } fails { Trouble } {
     let done = git_status(folder, index, args)?
-    if !done.ok { fail Trouble { message: "git ${args[0]} failed in $folder." } }
+    if !done.ok { fail Trouble { message: "git ${args[0]} failed in ${printable(folder)}." } }
     done.output.trim().clone()
 }
+
+priv fn after(line: str, prefix: str) -> str { line[prefix.len()..line.len()].clone() }
 
 /// Finds the repository around `folder`.
 pub fn open_repo(folder: str, scratch: str) -> Repo needs { std.sys.Process } fails { Trouble } {
     let listing = git_status(folder, "", ["worktree", "list", "--porcelain"])?
     if !listing.ok { fail Trouble { message: "Run sonar inside a Git repository." } }
-    let main_folder = listing.output.lines()[0].replace("worktree ", "")
+    let main_folder = after(listing.output.lines()[0], "worktree ")
     let test_command = git_status(folder, "", ["config", "sonar.test"])?.output.trim().clone()
     if test_command.is_empty() {
         fail Trouble { message: "Tell Sonar how to run your tests, for example:\n  git config sonar.test \"npm ci && npm test\"" }
@@ -53,6 +57,7 @@ pub fn open_repo(folder: str, scratch: str) -> Repo needs { std.sys.Process } fa
         git_folder: git(folder, "", ["rev-parse", "--path-format=absolute", "--git-common-dir"])?
         branch: git(main_folder, "", ["rev-parse", "--abbrev-ref", "HEAD"])?
         main: git(main_folder, "", ["rev-parse", "HEAD"])?
+        here: git(folder, "", ["rev-parse", "--show-toplevel"])?
         folder: main_folder, test_command, scratch: scratch.clone()
     }
 }
@@ -60,31 +65,36 @@ pub fn open_repo(folder: str, scratch: str) -> Repo needs { std.sys.Process } fa
 /// Saves one folder's files, finished or not, as a commit that no branch points to.
 priv fn take_snapshot(repo: Repo, folder: str) -> str needs { std.sys.Process } fails { Trouble } {
     let index = "${repo.scratch}/${folder.replace("/", "_")}.index"
-    git(folder, index, ["read-tree", "--reset", "HEAD"])?
+    // Starting from a copy of the agent's staged files keeps any it added despite .gitignore.
+    let own = git(folder, "", ["rev-parse", "--path-format=absolute", "--git-path", "index"])?
+    must("cp", ["$own", "$index"])?
     git(folder, index, ["add", "--all"])?
     let tree = git(folder, index, ["write-tree"])?
     git(folder, "", ["commit-tree", "$tree", "-p", "HEAD", "-m", "sonar snapshot"])?
 }
 
 /// Every worktree except the main one is an agent.
-pub fn find_agents(repo: Repo) -> Vec<Agent> needs { std.sys.Process } fails { Trouble } {
+pub fn find_agents(repo: Repo) -> Vec<Agent> needs { std.sys.Process, std.sys.Fs } fails { Trouble } {
     let agents: Vec<Agent> = []
     let entries = git(repo.folder, "", ["worktree", "list", "--porcelain"])?.split("\n\n")
     for i in 1..entries.len() {
         let folder = ""
         let name = ""
-        let gone = false
         for l in entries[i].lines() {
-            if l.starts_with("worktree ") { folder = l.replace("worktree ", "") }
-            if l.starts_with("branch ") { name = l.replace("branch refs/heads/", "") }
-            if l.starts_with("prunable") { gone = true }
+            if l.starts_with("worktree ") { folder = after(l, "worktree ") }
+            if l.starts_with("branch ") { name = after(l, "branch refs/heads/") }
         }
-        if gone || folder.is_empty() { continue }
-        if name.is_empty() { name = std.path.relative(std.path.parent(folder) ?? "", folder) }
+        // Git still lists a worktree after its folder is deleted.
+        if folder.is_empty() || !(std.sys.Fs.exists(folder) ?? false) { continue }
+        let parent = std.path.parent(folder) ?? ""
+        if name.is_empty() { name = std.path.relative(parent, folder) }
+        name = printable(name)
+        // Without a branch, two agents can have folders with the same name.
+        for a in agents { if a.name == name { name = printable(folder); break } }
         let snapshot = take_snapshot(repo, folder)?
         let changed = git(folder, "", ["diff", "--name-only", "${repo.main}...$snapshot"])?
         agents.push(Agent {
-            name: printable(name), folder, snapshot
+            name, folder, snapshot
             alone: if changed.is_empty() { .NoChanges } else { .Untested }
             changed_files: [printable(l) for l in changed.lines()]
         })
@@ -119,15 +129,17 @@ pub fn remembered(repo: Repo, tree: str) -> Option<Tested> needs { std.sys.Fs } 
 
 /// Writes the files to a new folder, runs the tests there and remembers the result.
 pub fn run_tests(repo: Repo, tree: str) -> Tested needs { std.sys.Process, std.sys.Fs } fails { Trouble } {
-    let folder = "${repo.scratch}/run"
-    let index = "${repo.scratch}/run.index"
-    run("rm", ["-f", "$index"], "/", false)?
-    run("mkdir", ["$folder"], "/", false)?
-    git(folder, index, ["--git-dir", "${repo.git_folder}", "--work-tree", "$folder", "read-tree", "--reset", "-u", "$tree"])?
-    let done = run("sh", ["-c", "${repo.test_command}"], folder, true)?
+    let folder = must("mktemp", ["-d", "${repo.scratch}/run.XXXXXX"])?
+    let index = "$folder.index"
+    // The main folder may hide some files (a sparse checkout). The tests need them all.
+    git(folder, index, ["-c", "core.sparseCheckout=false", "--git-dir", "${repo.git_folder}", "--work-tree", "$folder", "read-tree", "--reset", "-u", "$tree"])?
+    // The shell notes its process group, so that anything the tests leave running can be stopped.
+    let group = "${repo.scratch}/$RUNNING"
+    let done = run("sh", ["-c", "echo $$$$ > \"$$1\"; exec sh -c \"$$2\"", "sh", "$group", "${repo.test_command}"], folder, true)?
+    must("sh", ["-c", STOP_TESTS, "sh", "${repo.scratch}"])?
     let tested = Tested { test_command: repo.test_command.clone(), passed: done.ok, evidence: last_lines(done.output.replace("$folder/", ""), 12) }
-    run("rm", ["-rf", "$folder"], "/", false)?
-    run("mkdir", ["-p", "${repo.git_folder}/sonar"], "/", false)?
+    must("sh", ["-c", "chmod -R u+w \"$$1\"; rm -rf \"$$1\"", "sh", "$folder"])?
+    must("mkdir", ["-p", "${repo.git_folder}/sonar"])?
     // Losing this file only means running the tests again.
     std.sys.write_text(saved_result(repo, tree), std.json.encode(tested)) ?? ()
     tested
