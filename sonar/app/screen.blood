@@ -206,13 +206,13 @@ priv fn draw_agent(report: Report, name: str, selected: str, area: batatui.Rect,
 
 /// Draws the answer, then the problems, worst first. Only the problem that has the selected agent
 /// is open. The rest are one line each.
-priv fn draw_facts(report: Report, selected: str, area: batatui.Rect, mut b: batatui.Buffer) {
+priv fn draw_facts(report: Report, selected: str, seconds: u64, area: batatui.Rect, mut b: batatui.Buffer) {
     let (title, color) = verdict_look(report.verdict)
     let rest = write_text(title, bold(color), area, mut b)
     draw_counts(report, rest, mut b)
     rest = rest.rows_from(1)
     if !report.testing.is_empty() {
-        rest = write_text("◌ Checking ${names(report.testing)}.", batatui.fg(WAIT), rest, mut b)
+        rest = write_text("◌ Checking ${names(report.testing)}. ${seconds}s", batatui.fg(WAIT), rest, mut b)
     }
     if report.problems.is_empty() {
         rest = write_text(report.summary, batatui.fg(PLAIN), rest, mut b)
@@ -261,15 +261,16 @@ priv fn batatui.Rect.rows_from(r: batatui.Rect, n: u64) -> batatui.Rect {
     batatui.rect(r.x, r.y + batatui.min(n, r.h), r.w, batatui.sub(r.h, n))
 }
 
-/// Draws the whole screen. `selected` is an agent's name, and `tick` only turns the sweep.
-pub fn draw(report: Report, selected: str, tick: u64, mut b: batatui.Buffer) {
+/// Draws the whole screen. `selected` is an agent's name, `tick` only turns the sweep, and
+/// `seconds` is how long the current test run has taken.
+pub fn draw(report: Report, selected: str, tick: u64, seconds: u64, mut b: batatui.Buffer) {
     let area = b.area
     b.paint(area, batatui.Style { fg: PLAIN, bg: DEEP })
     let rows = batatui.split(area, .Vertical, [.Length(1), .Fill(1), .Length(1)], 0)
     b.write(rows[0], " SONAR  do your agents' changes work together?", bold(GOOD))
     b.write(rows[2], " ↑/↓ choose   Enter open its pane   q quit   Agents: run sonar --json", batatui.fg(QUIET))
-    if area.w < 84 { draw_facts(report, selected, rows[1].inner(1, 1), mut b); return }
+    if area.w < 84 { draw_facts(report, selected, seconds, rows[1].inner(1, 1), mut b); return }
     let columns = batatui.split(rows[1], .Horizontal, [.Fill(1), .Length(48)], 1)
     draw_sonar(report, selected, tick, columns[0], mut b)
-    draw_facts(report, selected, columns[1].inner(1, 1), mut b)
+    draw_facts(report, selected, seconds, columns[1].inner(1, 1), mut b)
 }

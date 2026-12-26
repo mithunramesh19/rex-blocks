@@ -14,7 +14,7 @@ priv fn sample() -> Report {
 }
 priv fn shown(report: Report, selected: str, wide: u64, high: u64) -> str {
     let frame = batatui.Terminal {}.frame(batatui.rect(0, 0, wide, high))
-    draw(report, selected, 0, mut frame.buffer)
+    draw(report, selected, 0, 0, mut frame.buffer)
     frame.buffer.plain()
 }
 priv fn asked_by(you: str, problems: Vec<Problem>) -> Report {
@@ -73,6 +73,12 @@ test "an agent's exit code and advice are only about its own work" {
 test "couldn't check never becomes all clear" {
     assert asked_by("", [Problem { kind: .CouldNotCheck, agents: ["a"], reason: "" }]).verdict == .CouldNotCheck
     assert asked_by("", []).verdict == .Clear
+}
+test "tries again only for what can change by itself, less and less often" {
+    assert worth_retrying(asked_by("", [Problem { kind: .CouldNotCheck, agents: ["a"], reason: "" }]))
+    assert worth_retrying(asked_by("", [Problem { kind: .Fails, reason: "" }]))
+    assert !worth_retrying(asked_by("", [Problem { kind: .Clash, agents: ["a", "b"], reason: "" }]))
+    assert longer(30) == 60 && longer(480) == 600 && longer(600) == 600
 }
 test "only a real answer from the tests counts" {
     for code in [124u8, 125, 126, 127, 137, 143] { assert !no_answer(code, 600).is_empty() }

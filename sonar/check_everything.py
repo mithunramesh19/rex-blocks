@@ -489,9 +489,28 @@ class Shop(unittest.TestCase):
             self.assertEqual((first["verdict"], first["you"]), ("Testing", "pricing"))
             self.assertEqual(next(v for v in verdicts if v != "Testing"), "Clash")
             self.fix_the_clash()
-            self.assertEqual(next(v for v in verdicts if v not in ("Testing", "Clash")), "Clear")
+            # The clash stays on show while the fix is being tested.
+            again = json.loads(watch.stdout.readline())
+            self.assertEqual((again["verdict"], again["testing"]), ("Clash", ["main"]))
+            self.assertEqual(next(v for v in verdicts if v != "Clash"), "Clear")
             pathlib.Path(self.shop, "main/new.py").write_text("")
             self.assertIn("Not checked: 1 uncommitted file", next(r for r in reports if not r["testing"])["summary"])
+        finally:
+            watch.terminate()
+            watch.wait()
+            watch.stdout.close()
+
+    def test_watch_tries_again_until_the_computer_recovers(self):
+        self.fix_the_clash()
+        self.set_tests(f"test -e {self.root}/docker-is-up || exit 125")
+        watch = subprocess.Popen([SONAR, "watch"], cwd=self.shop + "/main", env=self.env, stdout=subprocess.PIPE, text=True)
+        try:
+            answers = (r["verdict"] for r in iter(lambda: json.loads(watch.stdout.readline()), None) if not r["testing"])
+            self.assertEqual(next(answers), "CouldNotCheck")
+            # Still down 30 seconds later. The same answer has to come again, or it would seem to be checking forever.
+            self.assertEqual(next(answers), "CouldNotCheck")
+            pathlib.Path(self.root, "docker-is-up").touch()  # no file in the repo changes
+            self.assertEqual(next(answers), "Clear")  # takes another 60 seconds
         finally:
             watch.terminate()
             watch.wait()

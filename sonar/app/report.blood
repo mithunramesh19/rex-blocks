@@ -77,7 +77,7 @@ pub struct Report {
     pub fit: Vec<str> = []
     /// Work in the main folder that isn't committed, so wasn't checked. Empty if there's none.
     pub unchecked: str = ""
-    /// Whose work is in the test run happening now.
+    /// Whose work is in the test run happening now. Until it ends, the rest is the last answer.
     pub testing: Vec<str> = []
     pub main: str = ""
     pub test_command: str = ""
