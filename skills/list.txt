@@ -1,0 +1,55 @@
+# The skills our Claude Code sessions use. skills/install.sh reads this file.
+#
+# Each line: name | repository | commit | folder in that repository
+# The commit is the version we read. To update a skill, read what changed, then change its commit.
+
+# Decide what to build
+grilling | mattpocock/skills | 688f28b1fffc493a91d0d92f4a41ec1a8a853194 | skills/productivity/grilling
+grill-me | mattpocock/skills | 688f28b1fffc493a91d0d92f4a41ec1a8a853194 | skills/productivity/grill-me
+prompt-master | nishkarsh-shah/prompt-master | 45e454c2fbe2eb4913cf44321230f08de61ba09d | claude/plugin/skills/prompt-master
+
+# Design
+hallmark | nutlope/hallmark | 04977e15f3dfd6ee4b74c887dac3eb52665d6c92 | skills/hallmark
+
+# Write code
+ponytail | DietrichGebert/ponytail | c01848810e995f356b91dfcf5d1d24fa8c5dda67 | skills/ponytail
+ponytail-review | DietrichGebert/ponytail | c01848810e995f356b91dfcf5d1d24fa8c5dda67 | skills/ponytail-review
+ponytail-audit | DietrichGebert/ponytail | c01848810e995f356b91dfcf5d1d24fa8c5dda67 | skills/ponytail-audit
+ponytail-debt | DietrichGebert/ponytail | c01848810e995f356b91dfcf5d1d24fa8c5dda67 | skills/ponytail-debt
+ponytail-gain | DietrichGebert/ponytail | c01848810e995f356b91dfcf5d1d24fa8c5dda67 | skills/ponytail-gain
+ponytail-help | DietrichGebert/ponytail | c01848810e995f356b91dfcf5d1d24fa8c5dda67 | skills/ponytail-help
+ponytail-task-to-pr | DietrichGebert/ponytail | c01848810e995f356b91dfcf5d1d24fa8c5dda67 | skills/ponytail-task-to-pr
+test-driven-development | obra/superpowers | 522986dabe61efd8bee711a6ffe30df679cf6195 | skills/test-driven-development
+systematic-debugging | obra/superpowers | 522986dabe61efd8bee711a6ffe30df679cf6195 | skills/systematic-debugging
+verification-before-completion | obra/superpowers | 522986dabe61efd8bee711a6ffe30df679cf6195 | skills/verification-before-completion
+
+# Docker
+docker-project-foundations | docker/skills | 80c327c9d2303393b0604aa04a61bfe84bb0e739 | skills/docker-project-foundations
+docker-build-strategies | docker/skills | 80c327c9d2303393b0604aa04a61bfe84bb0e739 | skills/docker-build-strategies
+docker-compose-patterns | docker/skills | 80c327c9d2303393b0604aa04a61bfe84bb0e739 | skills/docker-compose-patterns
+docker-destructive-guardrails | docker/skills | 80c327c9d2303393b0604aa04a61bfe84bb0e739 | skills/docker-destructive-guardrails
+docker-docs | docker/skills | 80c327c9d2303393b0604aa04a61bfe84bb0e739 | skills/docker-docs
+docker-sandboxes-lifecycle | docker/skills | 80c327c9d2303393b0604aa04a61bfe84bb0e739 | skills/docker-sandboxes-lifecycle
+docker-sandboxes-network-credentials | docker/skills | 80c327c9d2303393b0604aa04a61bfe84bb0e739 | skills/docker-sandboxes-network-credentials
+docker-sandboxes-kits | docker/skills | 80c327c9d2303393b0604aa04a61bfe84bb0e739 | skills/docker-sandboxes-kits
+docker-agent-config | docker/skills | 80c327c9d2303393b0604aa04a61bfe84bb0e739 | skills/docker-agent-config
+docker-agent-run | docker/skills | 80c327c9d2303393b0604aa04a61bfe84bb0e739 | skills/docker-agent-run
+docker-agent-deploy | docker/skills | 80c327c9d2303393b0604aa04a61bfe84bb0e739 | skills/docker-agent-deploy
+
+# HumanLayer: planning, visuals and agent loops
+show-me | humanlayer/skills | 4d69d20f6e9b57b4fcf0d501ccfb1be961f0f329 | plugins/show-me/skills/show-me
+visual-pr | humanlayer/skills | 4d69d20f6e9b57b4fcf0d501ccfb1be961f0f329 | plugins/visual-pr/skills/visual-pr
+rpi | humanlayer/skills | 4d69d20f6e9b57b4fcf0d501ccfb1be961f0f329 | plugins/rpi/skills/rpi
+improve-claude-md | humanlayer/skills | 4d69d20f6e9b57b4fcf0d501ccfb1be961f0f329 | plugins/improve-claude-md/skills/improve-claude-md
+design-control-loop | humanlayer/skills | 4d69d20f6e9b57b4fcf0d501ccfb1be961f0f329 | plugins/design-control-loop/skills/design-control-loop
+build-iterated-agentic-loop | humanlayer/skills | 4d69d20f6e9b57b4fcf0d501ccfb1be961f0f329 | plugins/build-iterated-agentic-loop/skills/build-iterated-agentic-loop
+narrow-react-prop-types | humanlayer/skills | 4d69d20f6e9b57b4fcf0d501ccfb1be961f0f329 | plugins/narrow-react-prop-types/skills/narrow-react-prop-types
+
+# Write pull requests
+# The author has since renamed writing-pr-descriptions and tied it to their own tools, so this is the
+# last version under the old name.
+writing-pr-descriptions | ooloth/dotfiles | 30b76e48322d5c6367108efcb1b85a0709e21237 | tools/claude/config/skills/writing-pr-descriptions
+create-pr | fcakyon/claude-codex-settings | d151cfaeb91d6d40060e155a2fa653397d931c39 | plugins/github-dev/skills/create-pr
+# The Claude Code version of codex-review-pr-description, from the same repository.
+review-pr-description | tbhb/vale-ai-tells | 51f646e366ba7c9dcb078ebeae345b7ff353eb3b | .claude/skills/review-pr-description
+humanizer | blader/humanizer | 772ddef05eaca885ea74a24eb3ff56c96a200a3b | skills/humanizer

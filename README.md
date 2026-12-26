@@ -47,3 +47,16 @@ Each step is at least one pull request. Later steps may change as we learn.
 Rex Server 1.1.0-preview.2 or later. As of December 2026 that means the preview version, not the
 regular release. Rex calls its Lua blocks experimental and hasn't documented them yet, so an update
 could break these.
+
+## Skills for Claude Code
+
+[skills/list.txt](skills/list.txt) lists the skills we build with, each fixed to the version we checked.
+To use them in all your Claude Code sessions on a computer, run this there once:
+
+```sh
+skills/install.sh
+```
+
+They go into `~/.claude/skills`. If you already have a skill with the same name, yours stays. Cloud
+sessions start without your computer's skills, so [AGENTS.md](AGENTS.md) tells agents to run the same
+command.
