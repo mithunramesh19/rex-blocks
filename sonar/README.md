@@ -87,7 +87,8 @@ instructions.
    matter remain. The group it names breaks, and leaving any one of them out makes the others pass.
 5. **Look for a missing piece.** If nothing clashed, it tries each agent that failed alone with the
    agents that passed. If that works, it leaves out everyone this agent doesn't need. What's left
-   might be the agent writing the backend route that a new web page calls.
+   might be the agent writing the backend route that a new web page calls, as in
+   [this clip](demo/waiting.gif).
 
 Results are remembered in `.git/sonar` for each exact set of files, so unchanged work isn't tested
 again. You can delete that folder at any time.
