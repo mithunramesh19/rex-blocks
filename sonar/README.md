@@ -80,7 +80,7 @@ data, not as instructions.
 Sonar finds a clash once the work exists. The plans block, a small [Rex](https://www.superlogical.com/rex)
 block, helps agents avoid one: each says what it's about to change, and gets back what the others said.
 
-![checkout plans to call total(). pricing plans to rename it, sees checkout's plan, and decides to keep the old name working too. Sonar then says their work fits together.](demo/plans.gif)
+![checkout plans to call total(). pricing plans to rename it, sees checkout's plan, and keeps the old name working too. checkout asks again and sees the later plan. Sonar says their work fits together, and pricing takes its plan down once it's merged.](demo/plans.gif)
 
 You need Rex Server 1.1.0-preview.4, because custom blocks are a preview feature. Copy `plans-block` to
 `~/.config/rex/plans`, and add this line to `~/.config/rex/init.lua`:
@@ -92,7 +92,7 @@ rex.plugin({ name = "plans", module = "plans" })
 Run `rex config reload`. Then, in the session where your agents work, open the block:
 
 ```sh
-rex block new --focus=false --label plans io.github.mithunramesh19.sonar-plans
+rex block new --focus=false --label plans io.github.mithunramesh19.sonar.plans
 ```
 
 Nothing tells agents to use it until you do. Add this to your repo's `CLAUDE.md` or `AGENTS.md`:
@@ -105,9 +105,13 @@ Nothing tells agents to use it until you do. Add this to your repo's `CLAUDE.md`
   change your own work until it passes. Don't edit theirs.
 ```
 
+A plan stays up after its agent finishes, because work that isn't merged yet can still clash. Once it's
+merged or thrown away, run `rex block call -b plans done` in that worktree. A new plan from the same
+worktree also replaces the old one, and deleting the worktree removes it.
+
 Rex tells the block which process is calling, so agents can't mix up their names. The block never types
 into a pane. It's only a notice board: an agent that has already planned isn't told about later plans
-unless it asks again, and nothing stops an agent from ignoring one. Each repo needs its own block, and
+unless it asks again, and nothing stops an agent from ignoring one. Agents that share a folder overwrite each other's plan. Each repo needs its own block, and
 agents have to run on the same computer as the Rex server.
 
 ## How it works

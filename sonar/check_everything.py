@@ -500,15 +500,15 @@ class Plans(InShop):
         self.env["XDG_CONFIG_HOME"] = self.root + "/.config"
         self.rex = RealRex(self)
         self.rex.open(self.shop + "/main")
-        self.rex.rex("block", "new", "-s", "shop", "--label", "plans", "io.github.mithunramesh19.sonar-plans")
+        self.rex.rex("block", "new", "-s", "shop", "--label", "plans", "io.github.mithunramesh19.sonar.plans")
 
-    def start(self, agent, text):
-        command = ["rex", "block", "call", "-s", "shop", "-b", "plans", "plan", json.dumps({"text": text})]
+    def start(self, agent, text, method="plan"):
+        command = ["rex", "block", "call", "-s", "shop", "-b", "plans", method, json.dumps({"text": text} if text else {})]
         return subprocess.Popen(command, cwd=self.shop + "/" + agent, env=self.env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
 
-    def plan(self, agent, text):
+    def plan(self, agent, text, method="plan"):
         """Gives the answer, or the complaint if Rex refused."""
-        out, problem = self.start(agent, text).communicate()
+        out, problem = self.start(agent, text, method).communicate()
         return json.loads(out) if out else problem
 
     def test_knows_who_is_calling_and_shows_them_the_other_plans(self):
@@ -524,6 +524,20 @@ class Plans(InShop):
         calls = [self.start(agent, "x") for agent in ("checkout", "pricing", "search")]
         seen = sorted(len(json.loads(call.communicate()[0])["others"]) for call in calls)
         self.assertEqual(seen, [0, 1, 2])
+
+    def test_the_first_agent_sees_a_later_plan_when_it_asks_again(self):
+        self.assertEqual(self.plan("checkout", "Call total()")["others"], [])
+        self.plan("pricing", "Rename total()")
+        self.assertEqual([o["plan"] for o in self.plan("checkout", "Call total()")["others"]], ["Rename total()"])
+
+    def test_done_takes_down_only_the_callers_plan(self):
+        for agent in ("checkout", "pricing", "search"):
+            self.plan(agent, "Old plan of " + agent)
+        self.assertEqual(self.plan("pricing", None, "done")["you"], "pricing")
+        self.assertEqual([o["agent"] for o in self.plan("search", "x")["others"]], ["checkout"])
+        # The next task in the reused folder starts clean.
+        self.plan("pricing", "New plan")
+        self.assertIn("New plan", [o["plan"] for o in self.plan("search", "x")["others"]])
 
     def test_forgets_the_plan_of_a_deleted_worktree(self):
         self.plan("search", "Ignore capitals")
