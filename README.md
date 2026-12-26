@@ -1,50 +1,53 @@
-# rex-blocks
+# Sonar for Rex
 
-This is a plan for two [Rex](https://www.superlogical.com/rex) tools that a person and their agents
-can use together. Neither is written yet. A third tool, [Sonar](sonar/README.md), works today: it shows
-whether your agents' unfinished work fits together.
+**Catch the bug that only exists when two agents’ changes meet.**
 
-- **Agent map:** see which agents are communicating, and open their panes.
-- **Spark block:** see the progress of each stage of a local query, so you can find the slow ones and
-  compare runs. An agent can do the same.
+Your pricing agent renames `total()` to `total_cents()`. Your checkout agent adds a receipt that
+still calls `total()`. Both agents pass their tests. Git merges the files cleanly. The first
+customer who asks for a receipt gets an error.
 
-Rex is a terminal app whose panes are called blocks. In the Rex Server 1.1 preview, a block can also be
-a small custom tool, but it can only draw text-style screens. That's why the map will be a local web
-page beside Rex, with a small block that shows which agents need you.
+Sonar runs your tests against the combined work **while the agents are still editing**. In
+[Rex](https://www.superlogical.com/rex), you can see which agents clash, read the failing test,
+and press Enter to jump to the selected agent’s pane.
 
-## Plan
+![Sonar connects pricing and checkout with a red line. Search stays clear. After the fix, all three pass.](sonar/demo/sonar.gif)
 
-Each step is at least one pull request. Later steps may change as we learn.
+[Try the three-agent shop demo](sonar/README.md#try-it) ·
+[Set up your repo](sonar/README.md#use-it-on-your-own-repo) ·
+[Give an agent its own report](sonar/README.md#for-agents)
 
-1. This plan and the review rules.
-2. A tiny block, as the introduction to Lua and Rex. It's done when the block opens in Rex, an agent
-   sends it `ping` and gets back `pong`, and a test covers that exchange. This step also adds the
-   automatic checks, and a rule on `main` that requires them to pass.
+## One check, two views
 
-**Agent map**
+- **For you** — Keep Sonar open in a Rex pane. The last result stays visible during a rerun.
+  The tab flags a clash, a failing main branch, or a check that couldn’t run for anyone.
+- **For your agents** — Run `sonar --json` from a worktree to see what to do next and whose
+  changes still need testing together. Use `sonar watch` for a stream of updates.
 
-1. Record which Claude Code agent messaged which, and check it with two real agents.
-2. Show a live map of the agents on this computer. Clicking one opens its pane.
-3. List conversations, and trace one from start to finish.
-4. Add the small Rex block that shows who needs you.
-5. Add a second machine, then Codex and agents outside Rex.
+Sonar is written in [Blood](https://github.com/anomalyco/blood) and draws its terminal screen
+with [Batatui](https://github.com/orhun/batatui). It snapshots each Git worktree, including
+uncommitted changes, and tests temporary combinations until it narrows a failure down to
+the agents involved. Your branches and staging areas stay untouched.
 
-**Spark block**
+Give each agent a separate worktree. Only run Sonar on code you trust. The tests run with
+your permissions and can only catch problems they cover. [Read the limits](sonar/README.md#what-it-doesnt-do).
 
-1. Show the stages of one local query.
-2. Let an agent ask which stage is slowest.
-3. Let an agent run a changed query, and compare it with the last run.
+## How the Sonar PRs fit together
 
-## What we still have to prove
+Follow the arrows in review order. The live screen builds on the first five PRs.
 
-- That we can record messages between real agents. We have only tried it with simulated Claude Code
-  events.
-- That a block can read Spark's data. A running Spark application serves it as JSON, by default on port
-  4040, or 4041 and up if that's taken. The first thing to try is running
-  `curl http://localhost:4040/api/v1/applications` from the block.
+| Stack | What it adds |
+| --- | --- |
+| [#28](https://github.com/mithunramesh19/rex-blocks/pull/28) → [#29](https://github.com/mithunramesh19/rex-blocks/pull/29) → [#30](https://github.com/mithunramesh19/rex-blocks/pull/30) | Find a clash, report it as JSON, then watch for edits |
+| [#31](https://github.com/mithunramesh19/rex-blocks/pull/31) → [#32](https://github.com/mithunramesh19/rex-blocks/pull/32) → [#26](https://github.com/mithunramesh19/rex-blocks/pull/26) | Match agents to Rex panes, check Sonar in Docker, then draw the live screen |
+| [#51](https://github.com/mithunramesh19/rex-blocks/pull/51) → [#52](https://github.com/mithunramesh19/rex-blocks/pull/52) → [#53](https://github.com/mithunramesh19/rex-blocks/pull/53) | Show where a test stalled, distinguish missing results from failures, and retry failures |
+| [#54](https://github.com/mithunramesh19/rex-blocks/pull/54) → [#55](https://github.com/mithunramesh19/rex-blocks/pull/55) → [#56](https://github.com/mithunramesh19/rex-blocks/pull/56) | List problems, keep checking readable worktrees, and give each agent a next step |
+| [#57](https://github.com/mithunramesh19/rex-blocks/pull/57) → [#58](https://github.com/mithunramesh19/rex-blocks/pull/58) → [#59](https://github.com/mithunramesh19/rex-blocks/pull/59) | Keep results visible, fit 50 agents on screen, and flag the Rex tab |
 
-## What you'll need
+These separate proposals also build on [#26](https://github.com/mithunramesh19/rex-blocks/pull/26). They’re outside the demo above.
 
-Rex Server 1.1.0-preview.2 or later. As of December 2026 that means the preview version, not the
-regular release. Rex calls its Lua blocks experimental and hasn't documented them yet, so an update
-could break these.
+- [#33](https://github.com/mithunramesh19/rex-blocks/pull/33) reduces test runs, [#34](https://github.com/mithunramesh19/rex-blocks/pull/34) coordinates simultaneous checks,
+  [#36](https://github.com/mithunramesh19/rex-blocks/pull/36) finds work that needs another agent’s changes, and [#45](https://github.com/mithunramesh19/rex-blocks/pull/45)
+  identifies breakage caused by changes to main.
+- [#46](https://github.com/mithunramesh19/rex-blocks/pull/46) → [#47](https://github.com/mithunramesh19/rex-blocks/pull/47) → [#48](https://github.com/mithunramesh19/rex-blocks/pull/48) → [#49](https://github.com/mithunramesh19/rex-blocks/pull/49)
+  covers pushed branches, shared folders, recovering lost work, and detecting force-pushes.
+- [#50](https://github.com/mithunramesh19/rex-blocks/pull/50) lets agents share plans through a Rex block.
