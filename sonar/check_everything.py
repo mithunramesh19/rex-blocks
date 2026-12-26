@@ -215,6 +215,11 @@ class Shop(unittest.TestCase):
         self.set_tests("echo $(pwd -P)/shop.py; false")
         self.assertEqual(self.sonar(code=1)["evidence"], ["shop.py"])
 
+    def test_does_not_guess_how_agents_conflict(self):
+        self.sh("git rm -q search.py", "checkout")
+        self.set_tests("true")
+        self.assertEqual(self.sonar(code=1)["summary"], "Git can't combine checkout and search because of search.py.")
+
     def test_watch_reports_a_fix(self):
         watch = subprocess.Popen([SONAR, "watch"], cwd=self.shop + "/pricing", env=self.env, stdout=subprocess.PIPE, text=True)
         try:

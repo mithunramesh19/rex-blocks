@@ -70,7 +70,7 @@ pub fn names(list: Vec<str>) -> str {
 
 pub fn clash_sentence(clash: Vec<str>, conflict_files: Vec<str>) -> str {
     if conflict_files.is_empty() { "${names(clash)} each pass alone, but break together." }
-    else { "Git can't combine ${names(clash)}. They changed the same part of ${names(conflict_files)}." }
+    else { "Git can't combine ${names(clash)} because of ${names(conflict_files)}." }
 }
 
 pub fn no_clash_sentence(ready: Vec<str>, failing: Vec<str>, conflicting: Vec<str>, conflict_files: Vec<str>) -> str {
