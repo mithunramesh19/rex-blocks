@@ -38,16 +38,19 @@ priv fn git_status(folder: str, index: str, args: Vec<str>) -> Finished needs { 
 }
 priv fn git(folder: str, index: str, args: Vec<str>) -> str needs { std.sys.Process } fails { Trouble } {
     let done = git_status(folder, index, args)?
-    if !done.ok { fail Trouble { message: "git ${args[0]} failed in ${printable(folder)}." } }
+    if !done.ok { fail Trouble { message: "git ${args[0]} failed in ${printable(folder)}. ${reason(done)}" } }
     done.output.trim().clone()
 }
+
+/// Git's own explanation. The end of it says the most.
+priv fn reason(done: Finished) -> str { std.text.join(last_lines(done.errors, 3), " ") }
 
 priv fn after(line: str, prefix: str) -> str { line[prefix.len()..line.len()].clone() }
 
 /// Finds the repository around `folder`.
 pub fn open_repo(folder: str, scratch: str) -> Repo needs { std.sys.Process } fails { Trouble } {
     let listing = git_status(folder, "", ["worktree", "list", "--porcelain"])?
-    if !listing.ok { fail Trouble { message: "Run sonar inside a Git repository." } }
+    if !listing.ok { fail Trouble { message: "Run sonar inside a Git repository. ${reason(listing)}" } }
     let main_folder = after(listing.output.lines()[0], "worktree ")
     let test_command = git_status(folder, "", ["config", "sonar.test"])?.output.trim().clone()
     if test_command.is_empty() {

@@ -194,6 +194,10 @@ class Shop(unittest.TestCase):
         self.sh(f"git worktree add -q -b long {folder}")
         self.assertIn("long", [a["name"] for a in self.sonar()["agents"]])
 
+    def test_says_why_git_failed(self):
+        self.sh("git init -q inner", "search")
+        self.assertIn("'inner/' does not have a commit checked out", self.sonar(code=2))
+
     def test_watch_reports_a_fix(self):
         watch = subprocess.Popen([SONAR, "watch"], cwd=self.shop + "/pricing", env=self.env, stdout=subprocess.PIPE, text=True)
         try:

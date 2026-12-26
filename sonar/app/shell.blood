@@ -4,15 +4,15 @@ namespace sonar
 /// Something stopped Sonar from checking, such as a Git error. The message is for the reader.
 pub struct Trouble { pub message: str }
 
-pub struct Finished { pub ok: bool, pub code: u8, pub output: str }
+pub struct Finished { pub ok: bool, pub code: u8, pub output: str, pub errors: str = "" }
 
-/// Runs a program to the end. Its error output is mixed into `output` if `errors` is true.
+/// Runs a program to the end. If `errors` is true, its error output is mixed into `output`.
 pub fn run(program: str, move args: Vec<str>, folder: str, errors: bool) -> Finished
     needs { std.sys.Process } fails { Trouble } {
     let command = std.sys.command(program)
     command.args = move args
     command.cwd = folder.clone()
-    command.stderr = if errors { .MergeStdout } else { .Null }
+    command.stderr = if errors { .MergeStdout } else { .Capture }
     command.timeout_ns = 600000000000
     let done = std.sys.Process.run_status(command) catch {
         std.sys.IoError { kind: .TimedOut, .. } => {
@@ -21,7 +21,7 @@ pub fn run(program: str, move args: Vec<str>, folder: str, errors: bool) -> Fini
         std.sys.IoError { .. } => fail Trouble { message: "Couldn't run $program in ${printable(folder)}." }
     }
     let code: u8 = match done.status { .Code(c) => c, _ => 255 }
-    Finished { ok: code == 0, code, output: done.stdout.clone() }
+    Finished { ok: code == 0, code, output: done.stdout.clone(), errors: done.stderr.clone() }
 }
 
 /// Runs a program that has to succeed, and gives back what it printed.
