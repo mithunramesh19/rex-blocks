@@ -78,10 +78,10 @@ priv fn write_at(canvas: batatui.Canvas, p: batatui.Point, below: u64, words: st
     let _ = b.write(batatui.rect(area.x + left, area.y + dot.1 / 4 + below, wide, 1).intersection(area), words, style)
 }
 
-/// The end of a long name is what tells it apart. The JSON has the whole name.
+/// Keeps both ends of a long name, which usually tell it apart. The JSON has the whole name.
 priv fn short_name(name: str) -> str {
     if batatui.width(name) <= 14 { return name.clone() }
-    "…${name[std.text.floor_char_boundary(name, batatui.sub(name.len(), 13))..name.len()]}"
+    "${name[0..std.text.floor_char_boundary(name, 4)]}…${name[std.text.floor_char_boundary(name, batatui.sub(name.len(), 9))..name.len()]}"
 }
 
 /// Each agent's spot on a crowded sonar. The ones with a problem are spaced evenly, in the list's

@@ -279,7 +279,7 @@ class Shop(unittest.TestCase):
 
     def test_blames_nobody_when_the_tests_give_no_answer(self):
         self.sh("git config sonar.timeout 1")
-        for command, words in (("pytset", "couldn't start"), ("exit 125", "couldn't run"), ("kill -9 $$", "stopped the tests"), ("echo waiting; sleep 46.123", "limit is 1 seconds")):
+        for command, words in (("pytset", "couldn't start"), ("exit 125", "couldn't run"), ("kill -9 $$", "stopped the tests"), ("kill -HUP $$", "interrupted"), ("kill -INT $$", "interrupted"), ("echo waiting; sleep 46.123", "limit is 1 seconds")):
             with self.subTest(command=command):
                 self.set_tests(command)
                 report = self.sonar(code=2)
@@ -382,6 +382,11 @@ class Shop(unittest.TestCase):
         self.set_tests('head -c 150000000 /dev/zero | tr "\\0" a; sleep 1; echo; echo still here; test $(wc -c < "$(pwd -P).log") -lt 100000000 && echo cut; exit 1')
         self.assertEqual(self.sonar(code=1)["problems"][0]["evidence"][-2:], ["still here", "cut"])
 
+    def test_keeps_the_last_words_of_a_test_that_prints_a_lot_and_then_hangs(self):
+        self.sh("git config sonar.timeout 3")
+        self.set_tests('head -c 150000000 /dev/zero | tr "\\0" a; echo; echo last step; sleep 46.123')
+        self.assertIn('"last step"', json.dumps(self.sonar(code=2)))
+
     def test_refuses_a_timeout_it_cannot_use(self):
         for value in ("2m", "0", "-5", "99999999999"):
             with self.subTest(value=value):
@@ -434,13 +439,19 @@ class Shop(unittest.TestCase):
         self.assertIn("git config sonar.test", report["summary"])
         self.assertIn("Don't change code", report["next"])
 
-    def test_skips_a_worktree_that_is_half_made_or_half_deleted(self):
+    def test_reports_a_half_made_worktree_and_skips_a_half_deleted_one(self):
         self.fix_the_clash()
         # Git makes a new worktree's list of files last, so this is what one looks like while it's being made.
         self.sh("git worktree add -q --no-checkout -b new ../new")
         # Inside main's folder, Git would take what's left of a deleted worktree for main itself.
         self.sh("git worktree add -q -b old old; rm old/.git; echo not an agent > mine.txt")
-        self.assertEqual([a["name"] for a in self.sonar()["agents"]], ["checkout", "pricing", "search"])
+        report = self.sonar(code=2)
+        self.assertEqual([a["name"] for a in report["agents"]], ["checkout", "new", "pricing", "search"])
+        self.assertEqual(self.kinds(report), [("CouldNotCheck", ["new"])])
+        self.assertEqual(report["fit"], ["checkout", "pricing", "search"])
+        # Once Git has finished, it's an agent like any other.
+        self.sh("git reset -q --hard", "new")
+        self.sonar()
 
     def test_keeps_the_tests_git_commands_out_of_the_repo(self):
         self.fix_the_clash()
