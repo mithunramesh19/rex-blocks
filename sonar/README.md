@@ -49,6 +49,14 @@ include any install step:
 git config sonar.test "npm ci && npm test"
 ```
 
+If your tests run in Docker, give the container a fixed name and remove any old one first. A container
+keeps running when Sonar is stopped mid-test. If it still holds a port the next run needs, Sonar would
+say main is broken, and keep saying so until you run `sonar --fresh`.
+
+```sh
+git config sonar.test 'docker rm -f shop-test; docker run --rm --name shop-test -p 5433:5432 my-tests'
+```
+
 Then run `sonar` in the repo. When an agent saves a file, it checks again as soon as the current
 check ends.
 
