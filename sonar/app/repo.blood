@@ -46,7 +46,7 @@ priv fn git_within(seconds: u64, folder: str, index: str, args: Vec<str>) -> Fin
     for a in args { all.push(a.clone()) }
     run_within(seconds, "env", move all, folder, false)?
 }
-priv fn git(folder: str, index: str, args: Vec<str>) -> str needs { std.sys.Process } fails { Trouble } {
+pub fn git(folder: str, index: str, args: Vec<str>) -> str needs { std.sys.Process } fails { Trouble } {
     let done = git_status(folder, index, args)?
     if !done.ok { fail Trouble { message: "git ${args[0]} failed in ${printable(folder)}. ${reason(done)}" } }
     done.output.trim().clone()
@@ -81,7 +81,7 @@ pub fn open_repo(folder: str, scratch: str) -> Repo needs { std.sys.Process } fa
 }
 
 /// Saves one folder's files, finished or not, as a commit that no branch points to.
-priv fn take_snapshot(repo: Repo, folder: str) -> Option<str> needs { std.sys.Process, std.sys.Fs } fails { Trouble } {
+pub fn take_snapshot(repo: Repo, folder: str) -> Option<str> needs { std.sys.Process, std.sys.Fs } fails { Trouble } {
     let index = "${repo.scratch}/agent.index"
     // Starting from a copy of the agent's staged files keeps any it added despite .gitignore.
     let own = git(folder, "", ["rev-parse", "--path-format=absolute", "--git-path", "index"])?

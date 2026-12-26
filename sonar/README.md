@@ -68,6 +68,14 @@ While the screen is open, Sonar asks `origin` again every few seconds. Three thi
 - **Work that isn't pushed yet can't be seen,** so ask cloud agents to push early.
 - **If `origin` can't be reached, Sonar says it can't check.** Without that work, "all clear" could be wrong.
 
+### Get erased work back
+
+If one agent runs `git checkout .` or `git stash` in another's folder, the unfinished edits there vanish.
+While Sonar's screen is open it notices, and shows the command that brings them back. It doesn't run it.
+
+Sonar looks once a second, but not while tests are running, so it can miss an edit that came and went in
+between. It ignores new files that were never committed, because agents delete their own all the time. Git keeps the saved copy for about two weeks.
+
 ## For agents
 
 Run `sonar --json` in your worktree before you say you're done. It prints the facts the person sees.
@@ -111,6 +119,7 @@ again. You can delete that folder at any time.
 | [repo.blood](app/repo.blood) | Saves, merges and tests work with Git (steps 1 to 3) |
 | [check.blood](app/check.blood) | Runs the four steps in order, and repeats them when files change |
 | [panes.blood](app/panes.blood) | Asks Rex which pane each agent is in, and whether it needs you |
+| [lost.blood](app/lost.blood) | Notices when unfinished work disappears |
 | [report.blood](app/report.blood) | The facts, as JSON |
 | [screen.blood](app/screen.blood) | Draws the facts |
 | [main.blood](app/main.blood) | Starts one of the three modes |

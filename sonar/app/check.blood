@@ -94,6 +94,7 @@ pub fn watch(folder: str, scratch: str) needs { std.sys.Process, std.sys.Fs, std
     let shown = Report { verdict: .Testing, summary: "" }
     let pushed: Vec<Pushed> = []
     let offline = ""
+    let unfinished: Vec<Unfinished> = []
     let looks: u64 = 0
     while true {
         let next = try {
@@ -109,6 +110,12 @@ pub fn watch(folder: str, scratch: str) needs { std.sys.Process, std.sys.Fs, std
             let sharing = add_panes(repo, mut agents)
             let notes = warnings(repo.branches, pushed.len())
             for s in sharing { notes.push(s.clone()) }
+            let folders = agents.clone()
+            // main's own edits aren't tested, but agents that share its folder can still erase them.
+            if take_snapshot(repo, repo.folder)? is .Some(s) {
+                folders.push(Agent { name: "the main folder", folder: repo.folder.clone(), snapshot: s.clone() })
+            }
+            for l in notice_losses(repo, mut unfinished, folders)? { notes.push(l.clone()) }
             let work = "${repo.main} ${repo.uncommitted} ${repo.test_command} ${std.text.join(["${a.name} ${a.snapshot}" for a in agents], " ")}"
             if work != checked {
                 let report = check(repo, move agents, move notes, true)?

@@ -2,7 +2,7 @@
 
     blood build sonar.main -o ./sonar && python3 check_everything.py
 """
-import json, os, pathlib, pty, shutil, signal, subprocess, tempfile, time, unittest
+import contextlib, json, os, pathlib, pty, select, shutil, signal, subprocess, tempfile, time, unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SONAR = HERE + "/sonar"
@@ -476,6 +476,72 @@ class Shop(unittest.TestCase):
     @unittest.skipUnless(shutil.which("rex"), "rex isn't installed")
     def test_reads_panes_and_opens_one_with_the_real_rex(self):
         self.check_panes(RealRex(self))
+
+    @contextlib.contextmanager
+    def watching(self):
+        """Runs sonar watch, and gives a function that reads on until a finished report passes a test."""
+        watch = subprocess.Popen([SONAR, "watch"], cwd=f"{self.shop}/main", env=self.env, stdout=subprocess.PIPE, bufsize=0)
+        def until(wanted):
+            while True:
+                self.assertTrue(select.select([watch.stdout], [], [], 15)[0], "Sonar never reported it")
+                report = json.loads(watch.stdout.readline())
+                if report["verdict"] != "Testing" and wanted(report):
+                    return report
+        try:
+            yield until
+        finally:
+            watch.terminate()
+            watch.wait()
+            watch.stdout.close()
+
+    def test_watch_says_how_to_get_erased_work_back(self):
+        file = pathlib.Path(self.shop, "search/search.py")
+        work = file.read_text()
+        with self.watching() as until:
+            until(lambda r: True)
+            for erase in ("git checkout -q .", "git stash -q", "git reset -q --hard"):
+                with self.subTest(erase=erase):
+                    self.sh(erase, "search")
+                    [warning] = until(lambda r: r["warnings"])["warnings"]
+                    self.assertIn("Unfinished changes to search.py in search are gone.", warning)
+                    self.sh(warning.split("To get them back: ")[1])
+                    self.assertEqual(file.read_text(), work)
+                    until(lambda r: not r["warnings"])
+
+    def test_watch_notices_work_erased_in_the_main_folder(self):
+        self.edit("main", "prices.py", '"mug": 9', '"mug": 10')
+        with self.watching() as until:
+            until(lambda r: True)
+            self.sh("git checkout -q .")
+            [warning] = until(lambda r: r["warnings"])["warnings"]
+            self.assertIn("Unfinished changes to prices.py in the main folder are gone.", warning)
+            self.sh(warning.split("To get them back: ")[1])
+            self.assertIn('"mug": 10', pathlib.Path(self.shop, "main/prices.py").read_text())
+
+    def test_the_command_that_brings_work_back_copes_with_odd_names(self):
+        odd = "it's; touch oops $(touch oops).py"
+        pathlib.Path(self.shop, "search", odd).write_text("1")
+        self.sh("git add .; git commit -qm odd", "search")
+        pathlib.Path(self.shop, "search", odd).write_text("2")
+        with self.watching() as until:
+            until(lambda r: True)
+            self.sh("git checkout -q .", "search")
+            self.sh(until(lambda r: r["warnings"])["warnings"][0].split("To get them back: ")[1])
+        self.assertEqual(pathlib.Path(self.shop, "search", odd).read_text(), "2")
+        self.assertFalse(pathlib.Path(self.shop, "main/oops").exists())
+
+    def test_watch_only_mentions_work_that_is_really_gone(self):
+        with self.watching() as until:
+            until(lambda r: True)
+            def changed(files):
+                """Waits until Sonar has seen search change exactly these files, and gives back its warnings."""
+                return until(lambda r: next(a for a in r["agents"] if a["name"] == "search")["changed_files"] == files)["warnings"]
+            self.sh("echo x > scratch.txt", "search")
+            self.assertEqual(changed(["scratch.txt", "search.py"]), [])
+            self.sh("rm scratch.txt", "search")  # agents make and delete their own files all the time
+            self.assertEqual(changed(["search.py"]), [])
+            self.sh("git commit -qam 'Ignore capitals'; echo y > other.txt", "search")
+            self.assertEqual(changed(["other.txt", "search.py"]), [])
 
     def check_shared_folders(self, rex):
         self.env = rex.env
