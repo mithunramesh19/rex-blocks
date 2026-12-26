@@ -278,7 +278,7 @@ class Shop(unittest.TestCase):
 
     def test_blames_nobody_when_the_tests_give_no_answer(self):
         self.sh("git config sonar.timeout 1")
-        for command, words in (("pytset", "couldn't start"), ("exit 125", "couldn't run"), ("kill -9 $$", "stopped the tests"), ("echo waiting; sleep 46.123", "limit is 1 seconds")):
+        for command, words in (("pytset", "couldn't start"), ("exit 125", "couldn't run"), ("kill -9 $$", "stopped the tests"), ("kill -HUP $$", "interrupted"), ("kill -INT $$", "interrupted"), ("echo waiting; sleep 46.123", "limit is 1 seconds")):
             with self.subTest(command=command):
                 self.set_tests(command)
                 report = self.sonar(code=2)
@@ -379,6 +379,11 @@ class Shop(unittest.TestCase):
         # The folder's own name plus .log is where Sonar keeps the output.
         self.set_tests('head -c 150000000 /dev/zero | tr "\\0" a; sleep 1; echo; echo still here; test $(wc -c < "$(pwd -P).log") -lt 100000000 && echo cut; exit 1')
         self.assertEqual(self.sonar(code=1)["problems"][0]["evidence"][-2:], ["still here", "cut"])
+
+    def test_keeps_the_last_words_of_a_test_that_prints_a_lot_and_then_hangs(self):
+        self.sh("git config sonar.timeout 3")
+        self.set_tests('head -c 150000000 /dev/zero | tr "\\0" a; echo; echo last step; sleep 46.123')
+        self.assertIn('"last step"', json.dumps(self.sonar(code=2)))
 
     def test_refuses_a_timeout_it_cannot_use(self):
         for value in ("2m", "0", "-5", "99999999999"):
