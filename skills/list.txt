@@ -10,8 +10,8 @@ prompt-master | nishkarsh-shah/prompt-master | 45e454c2fbe2eb4913cf44321230f08de
 
 # Check before you trust. We wrote these two, in this repository. After editing one, push it, then put
 # that commit here.
-env-doctor | mithunramesh19/rex-blocks | d763f0b1be104b05748b456a82bba72995cfa3b5 | skills/env-doctor
-truth-first | mithunramesh19/rex-blocks | d763f0b1be104b05748b456a82bba72995cfa3b5 | skills/truth-first
+env-doctor | mithunramesh19/rex-blocks | 2921fb69ed92ab5b27764df6522f69b20b2b66c5 | skills/env-doctor
+truth-first | mithunramesh19/rex-blocks | 2921fb69ed92ab5b27764df6522f69b20b2b66c5 | skills/truth-first
 
 # Design
 hallmark | nutlope/hallmark | 04977e15f3dfd6ee4b74c887dac3eb52665d6c92 | skills/hallmark
