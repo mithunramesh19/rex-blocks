@@ -179,6 +179,15 @@ class Shop(unittest.TestCase):
         self.sh("git worktree add -q -b old old; rm old/.git; echo not an agent > mine.txt")
         self.assertEqual([a["name"] for a in self.sonar()["agents"]], ["checkout", "pricing", "search"])
 
+    def test_keeps_the_tests_git_commands_out_of_the_repo(self):
+        self.fix_the_clash()
+        self.set_tests("git init -q x && cd x && git add . && git -c user.name=t -c user.email=t@localhost commit -q --allow-empty -m 'made by the tests'")
+        # In a hook, Git's settings point every git command at this repo.
+        self.sh(f"mkdir ../hooks; printf '#!/bin/sh\n{SONAR} --json > ../report\n' > ../hooks/pre-commit; chmod +x ../hooks/pre-commit; git config core.hooksPath $PWD/../hooks")
+        self.sh("git commit -qam 'by the agent'", "search")
+        self.assertIn('"Clear"', pathlib.Path(self.shop, "report").read_text())
+        self.assertNotIn("made by the tests", self.sh("git log --all --format=%s"))
+
     def test_watch_reports_a_fix(self):
         watch = subprocess.Popen([SONAR, "watch"], cwd=self.shop + "/pricing", env=self.env, stdout=subprocess.PIPE, text=True)
         try:

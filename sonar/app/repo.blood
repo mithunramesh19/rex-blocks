@@ -138,7 +138,9 @@ pub fn run_tests(repo: Repo, tree: str) -> Tested needs { std.sys.Process, std.s
     git(folder, index, ["-c", "core.sparseCheckout=false", "--git-dir", "${repo.git_folder}", "--work-tree", "$folder", "read-tree", "--reset", "-u", "$tree"])?
     // The shell notes its process group, so that anything the tests leave running can be stopped.
     let group = "${repo.scratch}/$RUNNING"
-    let done = run("sh", ["-c", "echo $$$$ > \"$$1\"; exec sh -c \"$$2\"", "sh", "$group", "${repo.test_command}"], folder, true)?
+    // In a Git hook, these settings would point the tests' own git commands at the agent's repo.
+    let done = run("env", ["-u", "GIT_DIR", "-u", "GIT_WORK_TREE", "-u", "GIT_INDEX_FILE",
+        "sh", "-c", "echo $$$$ > \"$$1\"; exec sh -c \"$$2\"", "sh", "$group", "${repo.test_command}"], folder, true)?
     must("sh", ["-c", STOP_TESTS, "sh", "${repo.scratch}"])?
     let tested = Tested { test_command: repo.test_command.clone(), passed: done.ok, evidence: last_lines(done.output.replace("$folder/", ""), 12) }
     must("sh", ["-c", "chmod -R u+w \"$$1\"; rm -rf \"$$1\"", "sh", "$folder"])?
