@@ -69,6 +69,8 @@ pub struct Report {
     pub summary: str
     /// The agent whose folder Sonar was started in, or empty.
     pub you: str = ""
+    /// What `you` should do about it.
+    pub next: str = ""
     /// Everything that's wrong, worst first.
     pub problems: Vec<Problem> = []
     /// The agents whose work passes the tests when it's all combined.
@@ -96,7 +98,7 @@ pub fn involved(problems: Vec<Problem>, kind: Kind) -> Vec<str> {
     result
 }
 
-/// Fills in the verdict and the summary from the problems.
+/// Fills in the verdict, the summary and the advice from the problems.
 pub fn conclude(mut r: Report) {
     let parts: Vec<str> = []
     let everyone = ""
@@ -120,6 +122,7 @@ pub fn conclude(mut r: Report) {
     if !everyone.is_empty() { parts = [everyone] }
     r.summary = if parts.is_empty() { "No agent has changed anything yet." } else { std.text.join(parts, " ") }
     if !r.unchecked.is_empty() { r.summary.push(" ${r.unchecked}") }
+    r.next = advice(r)
 }
 
 priv fn has(problems: Vec<Problem>, kind: Kind) -> bool {
@@ -127,8 +130,42 @@ priv fn has(problems: Vec<Problem>, kind: Kind) -> bool {
     false
 }
 
-/// 0 all clear, 1 something breaks, 2 couldn't check.
-pub fn exit_code(r: Report) -> u8 { match r.verdict { .Clear => 0, .CouldNotCheck => 2, _ => 1 } }
+/// The worst problem that involves the agent asking. One about everyone comes first.
+priv fn yours(r: Report) -> Option<Problem> {
+    for p in r.problems { if p.agents.is_empty() { return .Some(p.clone()) } }
+    for p in r.problems { if p.agents.contains(r.you) { return .Some(p.clone()) } }
+    .None
+}
+
+/// The advice when Sonar couldn't check.
+pub const LEAVE_IT: str = "This doesn't show that your work is wrong or right. Don't change code because of it. Tell the person you work for."
+
+/// What the agent asking should do. Without this, an agent told only "the tests failed" may start
+/// fixing code that isn't broken.
+priv fn advice(r: Report) -> str {
+    if r.you.is_empty() { return "" }
+    let .Some(p) = yours(r) else { return "Nothing here is about your work." }
+    if p.agents.is_empty() || p.kind == .CouldNotCheck {
+        return LEAVE_IT
+    }
+    match p.kind {
+        .Clash => {
+            let others = [a.clone() for a in p.agents if a != r.you]
+            "Read what ${names(others)} changed, fix your side in your own folder, then run sonar --json again."
+        }
+        .Conflicts => "Bring the latest ${r.main} into your branch, then run sonar --json again."
+        .Fails => "Your work fails the tests by itself. Fix it in your own folder, then run sonar --json again."
+        _ => "Your tests failed once and then passed on the same files. Sonar counted that as passing."
+    }
+}
+
+/// 0 all clear, 1 something breaks, 2 couldn't check. For an agent, it's only about its own work.
+pub fn exit_code(r: Report) -> u8 {
+    if r.you.is_empty() { return match r.verdict { .Clear => 0, .CouldNotCheck => 2, _ => 1 } }
+    let .Some(p) = yours(r) else { return 0 }
+    if p.agents.is_empty() { return 2 }
+    match p.kind { .Clash | .Conflicts | .Fails => 1, .CouldNotCheck => 2, .Flaky => 0 }
+}
 
 /// Warns about work in the main folder. Without this, agents that share it would seem all clear.
 pub fn unchecked_sentence(files: u64) -> str {

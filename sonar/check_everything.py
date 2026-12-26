@@ -160,6 +160,7 @@ class Shop(unittest.TestCase):
         self.assertEqual((report["verdict"], report["you"]), ("Clash", "pricing"))
         [clash] = report["problems"]
         self.assertEqual((clash["kind"], clash["agents"], clash["conflict_files"]), ("Clash", ["checkout", "pricing"], []))
+        self.assertIn("what checkout changed", report["next"])
         self.assertEqual({a["alone"] for a in report["agents"]}, {"Passes"})
         self.assertIn("cannot import name 'total'", "\n".join(clash["evidence"]))
 
@@ -314,6 +315,7 @@ class Shop(unittest.TestCase):
         self.assertEqual(self.kinds(report), [("CouldNotCheck", [])])
         self.assertIn("something on this computer changed", report["summary"])
         self.assertEqual({a["alone"] for a in report["agents"]}, {"Untested"})
+        self.assertIn("Don't change code", report["next"])
         self.set_tests("true")
         self.assertEqual(self.sonar()["verdict"], "Clear")
 
@@ -399,9 +401,18 @@ class Shop(unittest.TestCase):
         self.assertEqual(self.kinds(report), [("Clash", ["checkout", "pricing"]), ("CouldNotCheck", ["search"])])
         self.assertIn("index file", report["problems"][1]["reason"])
 
+    def test_the_exit_code_is_about_the_agent_asking(self):
+        self.edit("search", "search.py", "in name", "not in name")
+        self.fix_the_clash()
+        self.assertEqual(self.sonar("search", code=1)["next"][:9], "Your work")
+        self.assertEqual(self.sonar("pricing", code=0)["next"], "Nothing here is about your work.")
+        self.sonar("main", code=1)
+
     def test_asks_for_a_test_command(self):
         self.sh("git config --unset sonar.test")
-        self.assertIn("git config sonar.test", self.sonar(code=2)["summary"])
+        report = self.sonar("pricing", code=2)
+        self.assertIn("git config sonar.test", report["summary"])
+        self.assertIn("Don't change code", report["next"])
 
     def test_skips_a_worktree_that_is_half_made_or_half_deleted(self):
         self.fix_the_clash()

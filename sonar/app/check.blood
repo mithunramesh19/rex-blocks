@@ -18,6 +18,8 @@ pub fn send(report: Report) needs { std.sys.Stdio } fails { std.sys.IoError } {
 pub fn cannot_check(message: str, evidence: Vec<str>) -> Report {
     let report = Report { verdict: .CouldNotCheck, summary: "", problems: [Problem { kind: .CouldNotCheck, reason: message.clone(), evidence: evidence.clone() }] }
     conclude(mut report)
+    // Sonar may not know yet who's asking, but the advice is the same for everyone.
+    report.next = LEAVE_IT.clone()
     report
 }
 

@@ -74,14 +74,15 @@ The list shows the worst problem first. Choose an agent with ↑ and ↓ to open
 
 ## For agents
 
-Run `sonar --json` in your worktree before you say you're done. It prints the facts the person sees.
-The exit code is 0 for `Clear`, 2 for `CouldNotCheck` and 1 for anything else. 2 doesn't mean that anyone's
-code is wrong.
+Run `sonar --json` in your worktree before you say you're done. In your worktree, the exit code is only
+about your work: 0 if it fits, 1 if it breaks something, and 2 if Sonar couldn't check it. **2 doesn't mean your
+code is wrong. Don't change code because of it.**
 
 | Field | Meaning |
 | --- | --- |
 | `you` | Your name in this report, from the folder you're in. Empty in the main folder |
-| `verdict` | `Clear`, `Clash`, `NotReady`, `MainBroken` or `CouldNotCheck` |
+| `next` | What to do about your work |
+| `verdict` | For everyone: `Clear`, `Clash`, `NotReady`, `MainBroken` or `CouldNotCheck` |
 | `summary` | Everything in a sentence or two |
 | `problems` | Each has a `kind`, the `agents` it's about, a `reason`, and `evidence` (the end of the test output) or `conflict_files`. The kinds are `Clash`, `Conflicts` (with main), `Fails` (alone), `CouldNotCheck` and `Flaky`. No `agents` means it's about main or the computer. If main is flaky, `agents` has main's name |
 | `fit` | The agents whose work passes when it's all combined |
