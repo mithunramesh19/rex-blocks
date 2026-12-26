@@ -73,8 +73,9 @@ pub fn names(list: Vec<str>) -> str {
 }
 
 pub fn clash_sentence(clash: Vec<str>, conflict_files: Vec<str>) -> str {
-    if conflict_files.is_empty() { "${names(clash)} each pass alone, but break together." }
-    else { "Git can't combine ${names(clash)} because of ${names(conflict_files)}." }
+    if !conflict_files.is_empty() { return "Git can't combine ${names(clash)} because of ${names(conflict_files)}." }
+    if clash.len() < 3 { return "${names(clash)} each pass alone, but break together." }
+    "${names(clash)} break when all ${clash.len()} are combined. Leave any one out and the others pass."
 }
 
 pub fn no_clash_sentence(ready: Vec<str>, failing: Vec<str>, conflicting: Vec<str>, conflict_files: Vec<str>) -> str {
