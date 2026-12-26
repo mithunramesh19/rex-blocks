@@ -1,0 +1,6 @@
+# Things built on your computer. The container has to build its own.
+.blood/
+sonar
+__pycache__/
+# Git's link to the rest of the repo, which isn't copied.
+batatui/.git

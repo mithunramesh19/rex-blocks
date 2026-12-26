@@ -28,5 +28,5 @@ jobs:
       - run: blood check
       - run: blood test sonar
       - run: blood build sonar.main -o ./sonar
-      # The Rex test is skipped here because Rex isn't installed.
+      # The fake Rex runs here. The two tests that need the real one are skipped.
       - run: python3 check_everything.py -v
