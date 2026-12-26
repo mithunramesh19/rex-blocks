@@ -477,6 +477,23 @@ class Shop(unittest.TestCase):
         outer = rex.open(self.shop + "/checkout", "done")
         self.assertEqual(panes(), {**expected, "checkout": (outer, "done")})
 
+    def test_does_not_wait_for_a_rex_that_is_stuck(self):
+        rex = FakeRex(self)
+        checkout = rex.open(self.shop + "/checkout", "blocked")
+        for call, expected in ((f"block call -b {checkout} program_status", (checkout, "")), ("ls --json", ("", ""))):
+            with self.subTest(call=call):
+                rex.answer(f"{ASK} {call}", "stuck")
+                start = time.time()
+                self.assertEqual(self.panes(rex)[0], expected)
+                self.assertLess(time.time() - start, 20)
+
+    def test_uses_the_folder_of_the_program_in_front(self):
+        # The shell that opened the pane can be in another folder than the agent it started.
+        rex = FakeRex(self)
+        pane = rex.open(self.shop + "/checkout", "working")
+        rex.answer(f"{ASK} block call -b {pane} process", {"child": {"cwd": self.shop + "/pricing"}, "foreground": {"cwd": self.shop + "/checkout"}})
+        self.assertEqual(self.panes(rex), [(pane, "working"), ("", "")])
+
     def test_prefers_the_pane_with_a_status_when_two_share_a_folder(self):
         rex = FakeRex(self)
         rex.open(self.shop + "/checkout")
