@@ -15,7 +15,8 @@ It runs in a [Rex](https://www.superlogical.com/rex) pane and is drawn with
 
 ## Try it
 
-You need Git 2.38 or later, Clang 16 or later, Python 3 for the demo, and Blood 0.0.19:
+You need Git 2.38 or later, Clang 18 or later (16 and 17 can't build it), Python 3 for the demo, and
+Blood 0.0.19:
 
 ```sh
 curl -fsSLO https://raw.githubusercontent.com/anomalyco/blood/v0.0.19/tools/install/install.sh
@@ -41,13 +42,15 @@ where that agent is working.
 ## Use it on your own repo
 
 Give each agent its own [Git worktree](https://git-scm.com/docs/git-worktree), then tell Sonar how to
-run your tests. They run in a clean copy, so include any install step:
+run your tests. They run in a clean copy without a `.git` folder or ignored files such as `.env`, so
+include any install step:
 
 ```sh
 git config sonar.test "npm ci && npm test"
 ```
 
-Then run `sonar` in the repo. It checks again whenever an agent saves a file.
+Then run `sonar` in the repo. When an agent saves a file, it checks again as soon as the current
+check ends.
 
 ## For agents
 
@@ -57,7 +60,7 @@ Run `sonar --json` in your worktree before you say you're done. It prints the fa
 | --- | --- |
 | `verdict` | `Clear`, `Clash`, `NotReady` (an agent fails alone or conflicts with main) or `MainBroken` |
 | `summary` | The verdict as a sentence |
-| `you` | Your name in this report, from the folder you're in |
+| `you` | Your name in this report, from the folder you're in. Empty in the main folder |
 | `clash` | The agents that break when combined. If `you` is in it, your work is involved |
 | `evidence` | The end of the failing test output |
 | `conflict_files` | Files Git couldn't merge. Empty if the merge was fine and the tests failed |
@@ -107,11 +110,23 @@ python3 check_everything.py   # real Git repositories, and a real Rex server if 
 
 - **It never changes an agent's work.** It doesn't type into panes, merge into a branch or edit files.
 - **It doesn't isolate your tests.** They run agents' unfinished code with your permissions, as they
-  would in the worktree.
+  would in the worktree. Two runs at once, such as yours and an agent's, can break each other if the
+  tests need a fixed port or a shared database.
 - **It's only as good as your tests.** It also assumes they give the same answer every time. After a
-  flaky failure, use `--fresh`.
+  flaky failure, or a change outside the repo such as a new compiler, run it with `--fresh`. If the
+  screen is open, quit it first.
+- **It gives up on a test run** after 10 minutes, and that counts as a failure. Over 128 MB of output
+  stops the check.
 - **It names one clash at a time.** Fix that one and the next appears.
-- **It misses agents that share a folder,** and worktrees on other computers.
-- **Every check starts from a clean copy,** so slow installs make slow checks. Submodules are left empty.
-- **Saved work stays in the repo's Git storage** until Git cleans it up, usually after two weeks. That
+- **It only sees this repo's worktrees.** Agents that share a folder count as one, and separate clones
+  are missed.
+- **Main is whatever branch the main folder is on.** Changes there are left out until they're
+  committed.
+- **It has to write to the repo's `.git`.** An agent in a sandbox that forbids this can't run it.
+- **If Git can't save one agent's files, the whole check stops** and says why.
+- **The screen doesn't scroll.** If your agents don't fit, use `--json`.
+- **Every check starts from a clean copy,** so slow installs make slow checks. In our trials, three
+  agents took 5 test runs when all was clear and 8 when two clashed. Eight agents took 10 and 28.
+- **Submodules are left empty,** and so are repos inside the repo.
+- **Saved work stays in the repo's Git storage** until `git gc` removes it, once it's two weeks old. That
   includes new files Git isn't ignoring. It's on no branch, so an ordinary push doesn't send it.

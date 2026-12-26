@@ -82,7 +82,8 @@ pub fn check(repo: Repo, move agents: Vec<Agent>, live: bool) -> Report
     report
 }
 
-/// Repeats the check whenever an agent saves a file or main moves, until the reader goes away.
+/// Looks every second, and repeats the check if an agent's files or main changed. Ends when it
+/// has something to say and nobody is reading.
 pub fn watch(folder: str, scratch: str) needs { std.sys.Process, std.sys.Fs, std.sys.Stdio, std.sys.Clock } fails { std.sys.IoError } {
     let checked = ""
     let shown = Report { verdict: .Testing, summary: "" }

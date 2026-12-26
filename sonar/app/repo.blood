@@ -141,7 +141,8 @@ pub fn run_tests(repo: Repo, tree: str) -> Tested needs { std.sys.Process, std.s
     let index = "$folder.index"
     // The main folder may hide some files (a sparse checkout). The tests need them all.
     git(folder, index, ["-c", "core.sparseCheckout=false", "--git-dir", "${repo.git_folder}", "--work-tree", "$folder", "read-tree", "--reset", "-u", "$tree"])?
-    // The shell notes its process group, so that anything the tests leave running can be stopped.
+    // The shell notes its process group, so that programs the tests leave running can be
+    // stopped. One that starts a session of its own, with setsid, is missed.
     let group = "${repo.scratch}/$RUNNING"
     // In a Git hook, these settings would point the tests' own git commands at the agent's repo.
     let done = run("env", ["-u", "GIT_DIR", "-u", "GIT_WORK_TREE", "-u", "GIT_INDEX_FILE",
