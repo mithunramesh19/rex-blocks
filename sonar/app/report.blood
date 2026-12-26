@@ -45,6 +45,10 @@ pub struct Agent {
     pub committed: str = ""
 }
 
+/// A rewritten tip kept only some of a file's edits. Either version may be intentional.
+@derive(std.Json, Eq)
+pub struct Rewrite { pub branch: str, pub before: str, pub after: str, pub file: str }
+
 @derive(std.Json, Eq)
 pub struct Report {
     pub verdict: Verdict
@@ -52,6 +56,7 @@ pub struct Report {
     pub summary: str
     /// Things the verdict doesn't cover and the reader should know, one sentence each.
     pub warnings: Vec<str> = []
+    pub rewrites: Vec<Rewrite> = []
     /// The agents that break when combined. Without any one of them, the rest pass.
     pub clash: Vec<str> = []
     /// Files Git couldn't merge. Empty when the merge was clean but the tests failed.

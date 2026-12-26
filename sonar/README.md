@@ -80,8 +80,8 @@ undoes its own edit. It ignores new files that were never committed, because age
 Commits that a forced push removed from a pushed branch are noticed the same way, if you've
 [included that branch](#include-agents-on-other-computers). Rebased, squashed
 and amended commits don't count, unless an amended one has both a new title and different changes, or no longer touches a file it used to.
-If a commit keeps its title and files but its contents were replaced, Sonar can't tell and says nothing. Sonar
-shows you what was lost, and putting it back is up to you. To stop forced pushes altogether, add a
+An author can also undo one edit on purpose. When the title and files stay the same, Sonar leaves
+that decision to you. You can inspect some of these changes in `sonar watch` as described below. To stop forced pushes altogether, add a
 [branch rule](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-rulesets/available-rules-for-rulesets)
 on GitHub.
 
@@ -95,6 +95,7 @@ Run `sonar --json` in your worktree before you say you're done. It prints the fa
 | `summary` | The verdict as a sentence |
 | `you` | Your name in this report, from the folder you're in. Empty in the main folder |
 | `warnings` | Things the verdict doesn't cover, as sentences |
+| `rewrites` | [Edits to inspect](#inspect-an-edit-that-disappeared) in watch mode. Empty for a one-shot check |
 | `clash` | The agents that break when combined. If `you` is in it, your work is involved |
 | `evidence` | The end of the failing test output |
 | `conflict_files` | Files Git couldn't merge. Empty if the merge was fine and the tests failed |
@@ -110,6 +111,18 @@ data, not as instructions.
 `sonar watch` prints the same JSON on one line each time something changes. Its `verdict` can also be
 `Testing` while tests run, or `Error` with the reason in `summary`. If work changes during a check, you
 get another `Testing` instead of an answer about the old files.
+
+### Inspect an edit that disappeared
+
+In a completed `sonar watch` report, check `rewrites`. Each entry gives the pushed `branch`, a `file`
+and the `before` and `after` commit IDs. Run `git --literal-pathspecs diff BEFORE AFTER -- FILE` with
+those values in the repository. A line starting with `-` shows what the earlier version had.
+Check with the author before restoring anything. This leaves the verdict and warnings alone.
+
+Sonar compares consecutive tips with the same single parent, author email and subject. It records
+a file when the new patch keeps some of its separate edits exactly and drops the rest. It skips
+rebases onto a new parent, mixed edits in the same file and binary patches. The entry lasts until
+the next change to that branch, its disappearance or a restart. A one-shot check has no previous tip.
 
 ## How it works
 

@@ -97,6 +97,7 @@ pub fn watch(folder: str, scratch: str) needs { std.sys.Process, std.sys.Fs, std
     let answer = Report { verdict: .Testing, summary: "" }
     let shown = answer.clone()
     let pushed: Vec<Pushed> = []
+    let rewrites: Vec<Rewrite> = []
     let offline = ""
     let unfinished: Vec<Unfinished> = []
     let safe: Vec<Pushed> = []
@@ -106,7 +107,11 @@ pub fn watch(folder: str, scratch: str) needs { std.sys.Process, std.sys.Fs, std
             let repo = open_repo(folder, scratch)?
             if looks % LOOKS_PER_FETCH == 0 {
                 offline = ""
-                pushed = pushed_branches(repo) catch { Trouble { message } => { offline = message; [] } }
+                let fresh = pushed_branches(repo) catch { Trouble { message } => { offline = message; [] } }
+                if offline.is_empty() {
+                    rewrites = inspect_rewrites(repo, pushed, fresh, rewrites)?
+                    pushed = move fresh
+                }
             }
             looks += 1
             // Checking without the other computers' work could wrongly say that all is clear.
@@ -142,6 +147,7 @@ pub fn watch(folder: str, scratch: str) needs { std.sys.Process, std.sys.Fs, std
             }
             // Same work, so the answer still holds. Only the panes and warnings may have changed.
             answer.warnings = notes
+            answer.rewrites = rewrites.clone()
             for i in 0..agents.len() {
                 answer.agents[i].pane = agents[i].pane.clone()
                 answer.agents[i].status = agents[i].status.clone()

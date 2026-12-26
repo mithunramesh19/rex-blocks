@@ -724,6 +724,53 @@ class Shop(unittest.TestCase):
             self.assertNotIn('"Add checkout"', " ".join(until(lambda r: r["agents"][-1]["snapshot"] == new)["warnings"]))
         self.assertNotEqual(old, new)
 
+    def amend_checkout(self):
+        self.sh("git commit -qa --amend --no-edit; git push -qf origin claude/checkout", "cloud")
+        return self.sh("git rev-parse HEAD", "cloud").strip()
+
+    def checkout_with_two_edits(self):
+        self.second_computer()
+        self.fix_the_clash()
+        self.sh("git config sonar.branches 'claude/*'")
+        self.edit("cloud", "test_shop.py", "import unittest", "import unittest  # shop tests")
+        self.edit("cloud", "test_shop.py", "def test_search(", "def test_search_by_name(")
+        return self.amend_checkout()
+
+    def test_watch_keeps_a_dropped_hunk_available_for_inspection(self):
+        before = self.checkout_with_two_edits()
+        with self.watching() as until:
+            until(lambda r: r["agents"][-1]["snapshot"] == before)
+            self.edit("cloud", "test_shop.py", "def test_search_by_name(", "def test_search(")
+            after = self.amend_checkout()
+            report = until(lambda r: r["agents"][-1]["snapshot"] == after)
+            self.assertEqual((report["verdict"], report["warnings"]), ("Clear", []))
+            [change] = report["rewrites"]
+            self.assertEqual(change, {"branch": "origin/claude/checkout", "before": before, "after": after, "file": "test_shop.py"})
+            diff = self.sh(f"git diff {before} {after} -- test_shop.py")
+            self.assertIn("-    def test_search_by_name(", diff)
+            # Another report for the same pushed tip must still offer the comparison.
+            pathlib.Path(self.shop, "main/local.txt").touch()
+            again = until(lambda r: "Not checked: 1 uncommitted file" in r["summary"])
+            self.assertEqual((again["warnings"], again["rewrites"]), ([], [change]))
+
+    def test_watch_ignores_an_ordinary_edit_and_rebase(self):
+        before = self.checkout_with_two_edits()
+        with self.watching() as until:
+            until(lambda r: r["agents"][-1]["snapshot"] == before)
+            # The hunk count also falls here, but the remaining edit is different.
+            self.edit("cloud", "test_shop.py", "def test_search_by_name(", "def test_search(")
+            self.edit("cloud", "test_shop.py", "# shop tests", "# tests for the shop")
+            amended = self.amend_checkout()
+            report = until(lambda r: r["agents"][-1]["snapshot"] == amended)
+            self.assertEqual((report["warnings"], report["rewrites"]), ([], []))
+
+            self.sh("touch news.txt; git add news.txt; git commit -qm News; git push -q origin main")
+            self.sh("git fetch -q; git rebase -q origin/main; git push -qf origin claude/checkout", "cloud")
+            rebased = self.sh("git rev-parse HEAD", "cloud").strip()
+            self.assertNotEqual(amended, rebased)
+            report = until(lambda r: r["agents"][-1]["snapshot"] == rebased)
+            self.assertEqual((report["warnings"], report["rewrites"]), ([], []))
+
     def test_watch_notices_a_rewrite_that_drops_a_file_but_keeps_the_title(self):
         self.second_computer()
         self.fix_the_clash()

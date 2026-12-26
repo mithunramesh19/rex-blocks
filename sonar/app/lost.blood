@@ -167,3 +167,63 @@ priv fn adds_nothing(repo: Repo, target: str, work: str) -> bool needs { std.sys
 
 /// Text as one word of a shell command, whatever is in it.
 priv fn shell_quoted(raw: str) -> str { "'${raw.replace("'", "'\\''")}'" }
+
+/// Keep inspection details through repeated fetches of the same tip. Unlike a loss warning,
+/// these describe only the last rewrite, so compare consecutive fetches, never older losses.
+pub fn inspect_rewrites(repo: Repo, previous: Vec<Pushed>, fresh: Vec<Pushed>, saved: Vec<Rewrite>) -> Vec<Rewrite>
+    needs { std.sys.Process } fails { Trouble } {
+    let found: Vec<Rewrite> = []
+    for now in fresh {
+        for old in previous {
+            if old.name != now.name { continue }
+            if old.commit == now.commit {
+                for r in saved { if r.branch == now.name { found.push(r.clone()) } }
+                continue
+            }
+            // A new parent changes the starting lines, so skip rebases and ordinary pushes.
+            let info = git(repo.folder, "", ["log", "--no-walk", "--no-show-signature",
+                "--format=%P%x00%ae%x00%s", old.commit.clone(), now.commit.clone(), "--"])?
+            let tips = info.lines()
+            if tips.len() != 2 || tips[0] != tips[1] { continue }
+            let parent = tips[0].split("\0")[0]
+            if parent.is_empty() || parent.contains(" ") { continue }
+            for file in edited_files(repo, old.commit, now.commit)? {
+                let before = hunks(repo, parent, old.commit, file)?
+                if before.len() < 2 { continue }
+                let after = hunks(repo, parent, now.commit, file)?
+                if after.is_empty() || after.len() >= before.len() { continue }
+                // Both lists are in parent line order.
+                let kept: u64 = 0
+                for h in before {
+                    if h == after[kept] { kept += 1 }
+                    if kept == after.len() { break }
+                }
+                if kept == after.len() {
+                    found.push(Rewrite { branch: now.name.clone(), before: old.commit.clone(), after: now.commit.clone(), file: file.clone() })
+                }
+            }
+        }
+    }
+    found
+}
+
+/// Compare each edit by its position in the common parent and the exact lines changed.
+/// The new line number can shift when an earlier edit disappears.
+priv fn hunks(repo: Repo, parent: str, tip: str, file: str) -> Vec<str> needs { std.sys.Process } fails { Trouble } {
+    let diff = git_status(repo.folder, "", ["--literal-pathspecs", "diff", "--no-ext-diff", "--no-textconv",
+        "--no-color", "--no-renames", "--diff-filter=M", "-U0", "--inter-hunk-context=0", "$parent", "$tip", "--", "$file"])?
+    if !diff.ok { fail Trouble { message: "Could not compare edits to ${printable(file)}. ${diff.errors}" } }
+    let patch = diff.output
+    // The separator consumes the newline after each hunk except the last.
+    let end = if patch.ends_with("\n") { patch.len() - 1 } else { patch.len() }
+    let trimmed = patch[0..end].clone()
+    let parts = trimmed.split("\n@@ -")
+    let edits: Vec<str> = []
+    for i in 1..parts.len() {
+        let h = parts[i]
+        let range_end = h.find(" ") ?? 0
+        let body = h.find("\n") ?? h.len()
+        edits.push("${h[0..range_end]}${h[body..h.len()]}")
+    }
+    edits
+}
