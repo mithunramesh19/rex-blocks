@@ -103,6 +103,15 @@ blood build sonar.main -o ./sonar
 python3 check_everything.py   # real Git repositories, and a real Rex server if you have Rex
 ```
 
+Or let Docker do all of it on a clean Ubuntu, as an ordinary user and with the real Rex:
+
+```sh
+docker build -t sonar-check . && docker run --rm sonar-check
+```
+
+We've only run this on Linux with an x86-64 processor. Rex and Blood also offer Linux builds for ARM,
+which Docker uses on Apple silicon Macs, but nobody has tried them here.
+
 ## What it doesn't do
 
 - **It never changes an agent's work.** It doesn't type into panes, merge into a branch or edit files.
