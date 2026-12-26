@@ -24,8 +24,18 @@ priv struct Screen {
     /// A small shell loop that asks Rex to show each pane whose ID it's given.
     opener: std.sys.IoChild
     unread: std.bytes.Bytes = std.bytes.Bytes.new()
-    selected: u64 = 0
+    /// The chosen agent's name, or empty before there are any. If that agent goes away, nothing is
+    /// chosen, so Enter can't open a pane you didn't pick.
+    selected: str = ""
     tick: u64 = 0
+}
+
+/// Chooses the agent `steps` further down the list, or the first one if nothing is chosen.
+priv fn Screen.move_by(mut s: Screen, steps: u64) {
+    let agents = s.report.agents
+    let next: u64 = 0
+    for i in 0..agents.len() { if agents[i].name == s.selected { next = (i + steps) % agents.len() } }
+    s.selected = agents[next].name.clone()
 }
 
 /// Takes in whatever the checker has printed, and shows the newest complete line.
@@ -47,7 +57,7 @@ priv fn Screen.catch_up(mut s: Screen) {
     s.report = std.json.decode<Report>(lines[lines.len() - 2]) catch { std.json.Bad { .. } => { return } }
     s.unread.clear()
     s.unread.push_str(lines[lines.len() - 1])
-    if s.selected >= s.report.agents.len() { s.selected = 0 }
+    if s.selected.is_empty() && !s.report.agents.is_empty() { s.selected = s.report.agents[0].name.clone() }
 }
 
 impl batatui.Application for Screen {
@@ -57,11 +67,12 @@ impl batatui.Application for Screen {
         match event {
             .Tick => { s.tick += 1; s.catch_up() }
             .Key("q") => { return .Quit }
-            .Key("j" | "\x1b[B") if count > 0 => s.selected = (s.selected + 1) % count
-            .Key("k" | "\x1b[A") if count > 0 => s.selected = (s.selected + count - 1) % count
+            .Key("j" | "\x1b[B") if count > 0 => s.move_by(1)
+            .Key("k" | "\x1b[A") if count > 0 => s.move_by(count - 1)
             .Key("\r" | "\n") if count > 0 => {
-                let pane = s.report.agents[s.selected].pane
-                if !pane.is_empty() { s.opener.write_all(std.bytes.of_str("$pane\n")) ?? () }
+                for a in s.report.agents {
+                    if a.name == s.selected && !a.pane.is_empty() { s.opener.write_all(std.bytes.of_str("${a.pane}\n")) ?? () }
+                }
             }
             _ => {}
         }
