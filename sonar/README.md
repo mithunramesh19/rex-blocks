@@ -107,7 +107,8 @@ Nothing tells agents to use it until you do. Add this to your repo's `CLAUDE.md`
 
 A plan stays up after its agent finishes, because work that isn't merged yet can still clash. Once it's
 merged or thrown away, run `rex block call -b plans done` in that worktree. A new plan from the same
-worktree also replaces the old one, and deleting the worktree removes it.
+worktree also replaces the old one, and deleting the worktree removes it. If you recreate a worktree at
+the same path, the old plan can stay up until the next agent there shares its own.
 
 Rex tells the block which process is calling, so agents can't mix up their names. The block never types
 into a pane. It's only a notice board: an agent that has already planned isn't told about later plans

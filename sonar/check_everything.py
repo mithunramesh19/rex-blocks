@@ -522,8 +522,10 @@ class Plans(InShop):
 
     def test_agents_planning_at_once_never_miss_each_other(self):
         calls = [self.start(agent, "x") for agent in ("checkout", "pricing", "search")]
-        seen = sorted(len(json.loads(call.communicate()[0])["others"]) for call in calls)
-        self.assertEqual(seen, [0, 1, 2])
+        answers = sorted((json.loads(call.communicate()[0]) for call in calls), key=lambda answer: len(answer["others"]))
+        # Whoever is answered first sees nobody, and each one after that sees everyone before it.
+        for i, answer in enumerate(answers):
+            self.assertCountEqual([o["agent"] for o in answer["others"]], [earlier["you"] for earlier in answers[:i]])
 
     def test_the_first_agent_sees_a_later_plan_when_it_asks_again(self):
         self.assertEqual(self.plan("checkout", "Call total()")["others"], [])
