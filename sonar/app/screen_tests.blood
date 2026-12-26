@@ -25,6 +25,15 @@ test "a narrow pane keeps the facts and drops the sonar" {
     assert screen.contains("✕ CLASH") && screen.contains("ImportError")
     assert !screen.contains("✕ pricing")
 }
+test "an agent waiting for someone else's work doesn't look broken" {
+    let report = sample(.NotReady)
+    report.agents[1].alone = .Fails
+    assert shown(report, 60, 20).contains("! fails alone")
+    report.agents[1].needs = ["checkout"]
+    assert shown(report, 60, 20).contains("! needs others")
+    assert needs_sentence(report.agents[1]) == " pricing fails alone but passes with checkout. Merge checkout first."
+    assert needs_sentence(report.agents[0]) == ""
+}
 test "no pane size makes drawing fail" {
     for wide in 1..130u64 { for high in [1u64, 2, 3, 5, 10, 40] {
         assert shown(sample(.Clash), wide, high).lines().len() == high

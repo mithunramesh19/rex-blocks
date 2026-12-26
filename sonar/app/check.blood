@@ -26,8 +26,26 @@ priv fn try_group(repo: Repo, mut report: Report, group: Vec<str>, live: bool) -
     Outcome { broken: !tested.passed, evidence: tested.evidence.clone() }
 }
 
+/// The agents in `together` whose unfinished work makes `name` pass, such as the one writing the
+/// backend route that a new web page calls. Empty if `name` fails with all of them added.
+priv fn needed_by(repo: Repo, mut report: Report, name: str, together: Vec<str>, live: bool) -> Vec<str>
+    needs { std.sys.Process, std.sys.Fs, std.sys.Stdio } fails { Trouble, std.sys.IoError } {
+    let everyone = together.clone()
+    everyone.push(name.clone())
+    // shortcut: someone in the group who clashes with this agent hides what it needs. Try smaller
+    // groups if that turns out to be common.
+    if try_group(repo, mut report, everyone, live)?.broken { return [] }
+    // The search that shrinks a clash also leaves out everyone this agent passes without.
+    smallest_clash(together) { others =>
+        let group = others.clone()
+        group.push(name.clone())
+        !try_group(repo, mut report, group, live)?.broken
+    }?
+}
+
 /// Checks main, then each agent alone, then everyone who passed alone together. If that
-/// last step breaks, finds the agents responsible.
+/// last step breaks, finds the agents responsible. If not, sees whether the agents that fail
+/// alone were only waiting for someone else's work.
 pub fn check(repo: Repo, move agents: Vec<Agent>, live: bool) -> Report
     needs { std.sys.Process, std.sys.Fs, std.sys.Stdio } fails { Trouble, std.sys.IoError } {
     let report = Report {
@@ -51,7 +69,6 @@ pub fn check(repo: Repo, move agents: Vec<Agent>, live: bool) -> Report
         if report.agents[i].alone == .NoChanges { continue }
         let name = report.agents[i].name.clone()
         let alone = try_group(repo, mut report, ["$name"], live)?
-        // Show what went wrong alone, unless a clash replaces it below.
         if !alone.conflict_files.is_empty() {
             report.agents[i].alone = .Conflicts
             for file in alone.conflict_files {
@@ -60,7 +77,6 @@ pub fn check(repo: Repo, move agents: Vec<Agent>, live: bool) -> Report
             conflicting.push(name)
         } else if alone.broken {
             report.agents[i].alone = .Fails
-            if failing.is_empty() { report.evidence = alone.evidence.clone() }
             failing.push(name)
         } else {
             report.agents[i].alone = .Passes
@@ -76,8 +92,30 @@ pub fn check(repo: Repo, move agents: Vec<Agent>, live: bool) -> Report
         report.conflict_files = proof.conflict_files.clone()
         report.evidence = proof.evidence.clone()
     } else {
+        let together = ready.clone()
+        let i: u64 = 0
+        while i < report.agents.len() {
+            let name = report.agents[i].name.clone()
+            if report.agents[i].alone == .Fails && !together.contains(name) {
+                report.agents[i].needs = needed_by(repo, mut report, name, together, live)?
+                if !report.agents[i].needs.is_empty() {
+                    // An agent already set aside may need this one, so look at them all again.
+                    together.push(name)
+                    i = 0
+                    continue
+                }
+            }
+            i += 1
+        }
+        let broken = [n.clone() for n in failing if !together.contains(n)]
+        if !failing.is_empty() {
+            // Show the failure of an agent nobody else's work can help, if there is one.
+            let shown = if broken.is_empty() { failing[0].clone() } else { broken[0].clone() }
+            report.evidence = try_group(repo, mut report, [shown], live)?.evidence.clone()
+        }
         report.verdict = if failing.is_empty() && conflicting.is_empty() { .Clear } else { .NotReady }
-        report.summary = no_clash_sentence(ready, failing, conflicting, report.conflict_files)
+        report.summary = no_clash_sentence(ready, broken, conflicting, report.conflict_files)
+        for agent in report.agents { report.summary.push(needs_sentence(agent)) }
     }
     report.testing = []
     report.summary.push(unchecked_sentence(repo.uncommitted))

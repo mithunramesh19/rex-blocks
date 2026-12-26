@@ -33,6 +33,8 @@ pub struct Agent {
     pub changed_files: Vec<str> = []
     /// How main plus only this agent's work does.
     pub alone: Alone = .Untested
+    /// If it fails alone, the agents whose unfinished work makes it pass.
+    pub needs: Vec<str> = []
     /// The Rex pane's ID, or empty.
     pub pane: str = ""
     /// What the program in that pane told Rex: working, blocked, done, idle or error.
@@ -90,6 +92,12 @@ pub fn no_clash_sentence(ready: Vec<str>, failing: Vec<str>, conflicting: Vec<st
     }
     if !good.is_empty() { parts.push(good) }
     std.text.join(parts, " ")
+}
+
+/// Tells an agent waiting for someone else's work apart from one that's broken.
+pub fn needs_sentence(agent: Agent) -> str {
+    if agent.needs.is_empty() { return "" }
+    " ${agent.name} fails alone but passes with ${names(agent.needs)}. Merge ${names(agent.needs)} first."
 }
 
 /// Warns about work in the main folder. Without this, agents that share it would seem all clear.

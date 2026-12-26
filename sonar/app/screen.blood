@@ -146,7 +146,7 @@ priv fn draw_facts(report: Report, selected: u64, area: batatui.Rect, mut b: bat
     for i in 0..report.agents.len() {
         let agent = report.agents[i]
         let row = batatui.Rect { h: batatui.min(1, rest.h), ..rest }
-        let (words, shade) = alone_look(agent.alone)
+        let (words, shade) = if agent.needs.is_empty() { alone_look(agent.alone) } else { ("! needs others", WAIT) }
         let pointer = if i == selected { "›" } else { " " }
         b.write(row, "$pointer ${agent.name}", bold(if report.clash.contains(agent.name) { BAD } else { PLAIN }))
         b.write(row.column_from(16), words, batatui.fg(shade))

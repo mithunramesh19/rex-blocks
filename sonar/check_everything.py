@@ -200,6 +200,48 @@ class Shop(unittest.TestCase):
         self.assertEqual((report["verdict"], report["clash"]), ("NotReady", []))
         self.assertEqual({a["name"]: a["alone"] for a in report["agents"]}, {"pricing": "Fails", "checkout": "Passes", "search": "Passes"})
 
+    def use_the_new_name(self):
+        """search calls the function that so far exists only in pricing's folder."""
+        self.fix_the_clash()
+        self.edit("search", "test_shop.py", "import total", "import total_cents")
+        self.edit("search", "test_shop.py", 'total(["tea", "mug"]), 13', 'total_cents(["tea", "mug"]), 1300')
+
+    def test_names_whose_work_an_agent_is_waiting_for(self):
+        self.use_the_new_name()
+        report = self.sonar("search", code=1)
+        self.assertEqual({a["name"]: (a["alone"], a["needs"]) for a in report["agents"]},
+            {"search": ("Fails", ["pricing"]), "checkout": ("Passes", []), "pricing": ("Passes", [])})
+        self.assertEqual(report["verdict"], "NotReady")
+        self.assertIn("search fails alone but passes with pricing. Merge pricing first.", report["summary"])
+        self.assertNotIn("without anyone else's work", report["summary"])
+
+    def test_follows_a_chain_of_waiting_agents(self):
+        self.use_the_new_name()
+        # "a" needs search's new function, which needs pricing's. Sonar looks at "a" before search.
+        with open(self.shop + "/search/search.py", "a") as f:
+            f.write("\n\ndef cost(word):\n    from prices import total_cents\n    return total_cents(search(word))\n")
+        self.sh("git worktree add -q -b a ../a")
+        pathlib.Path(self.shop, "a/test_cost.py").write_text(
+            "import unittest\nfrom search import cost\n\n\nclass Cost(unittest.TestCase):\n    def test_cost(self):\n        self.assertEqual(cost('mug'), 900)\n")
+        report = self.sonar(code=1)
+        self.assertEqual({a["name"]: a["needs"] for a in report["agents"]}, {"a": ["pricing", "search"], "checkout": [], "pricing": [], "search": ["pricing"]})
+        self.assertIn("Merge pricing and search first.", report["summary"])
+
+    def test_does_not_blame_waiting_when_an_agent_is_broken(self):
+        self.use_the_new_name()
+        self.sh("git worktree add -q -b wrong ../wrong")
+        self.edit("wrong", "test_shop.py", "13", "14")
+        report = self.sonar(code=1)
+        self.assertEqual({a["name"]: a["needs"] for a in report["agents"]}, {"checkout": [], "pricing": [], "search": ["pricing"], "wrong": []})
+        self.assertIn("wrong fails without anyone else's work.", report["summary"])
+        self.assertIn("13 != 14", "\n".join(report["evidence"]))  # not search's missing name
+
+    def test_reports_a_clash_before_anyone_waiting(self):
+        self.edit("search", "test_shop.py", "from prices import total", "from checkout import receipt\nfrom prices import total")
+        report = self.sonar(code=1)
+        self.assertEqual((report["verdict"], report["clash"]), ("Clash", ["checkout", "pricing"]))
+        self.assertEqual({a["name"]: (a["alone"], a["needs"]) for a in report["agents"]}["search"], ("Fails", []))
+
     def test_says_when_an_agent_conflicts_with_main(self):
         self.edit("main", "search.py", "if word in name", "if word in name.lower()")
         self.sh("git commit -qam 'Search in lower case'")
