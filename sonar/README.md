@@ -79,7 +79,8 @@ undoes its own edit. It ignores new files that were never committed, because age
 
 Commits that a forced push removed from a pushed branch are noticed the same way, if you've
 [included that branch](#include-agents-on-other-computers). Rebased, squashed
-and amended commits don't count, unless an amended one has both a new title and different changes. Sonar
+and amended commits don't count, unless an amended one has both a new title and different changes, or no longer touches a file it used to.
+If a commit keeps its title and files but its contents were replaced, Sonar can't tell and says nothing. Sonar
 shows you what was lost, and putting it back is up to you. To stop forced pushes altogether, add a
 [branch rule](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-rulesets/available-rules-for-rulesets)
 on GitHub.

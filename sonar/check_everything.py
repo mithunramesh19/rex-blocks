@@ -637,6 +637,17 @@ class Shop(unittest.TestCase):
             self.assertNotIn('"Add checkout"', " ".join(until(lambda r: r["agents"][-1]["snapshot"] == new)["warnings"]))
         self.assertNotEqual(old, new)
 
+    def test_watch_notices_a_rewrite_that_drops_a_file_but_keeps_the_title(self):
+        self.second_computer()
+        self.fix_the_clash()
+        self.sh("git config sonar.branches 'claude/*'")
+        with self.watching() as until:
+            until(lambda r: True)
+            self.sh("git rm -q test_checkout.py; git commit -q --amend --no-edit; git push -qf origin claude/checkout", "cloud")
+            [warning] = until(lambda r: r["agents"][-1]["changed_files"] == ["checkout.py"])["warnings"]
+            self.assertIn('A forced push removed "Add checkout"', warning)
+            self.assertIn("test_checkout.py", self.sh(warning.split("To see what it had: ")[1]))
+
     def test_watch_accepts_a_branch_that_was_reset_after_its_work_was_merged(self):
         self.second_computer()
         self.fix_the_clash()

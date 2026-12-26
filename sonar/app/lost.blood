@@ -114,7 +114,7 @@ pub fn notice_forced_pushes(repo: Repo, mut seen: Vec<Pushed>, pushed: Vec<Pushe
 /// The titles of commits that were in `old` and are in neither `now` nor main.
 ///
 /// Rebasing, amending and squashing replace commits without losing work. So a commit isn't lost if
-/// one by the same author with the same title took its place, or if its changes are there anyway.
+/// one by the same author with the same title changes the same files, or if its changes are there anyway.
 priv fn lost_titles(repo: Repo, old: str, now: str) -> Vec<str> needs { std.sys.Process } fails { Trouble } {
     let left = titles(repo, ["$old", "--not", "$now", "${repo.main}"])?
     if left.is_empty() { return left }
@@ -122,17 +122,38 @@ priv fn lost_titles(repo: Repo, old: str, now: str) -> Vec<str> needs { std.sys.
     let lost: Vec<str> = []
     for l in left {
         let match_at = new.len()
-        for i in 0..new.len() { if new[i] == l { match_at = i; break } }
+        for i in 0..new.len() {
+            if title(new[i]) == title(l) && replaces(repo, commit_id(new[i]), commit_id(l))? { match_at = i; break }
+        }
         if match_at < new.len() { new = without(new, match_at) }
-        else { lost.push(l[l.find(" ") ?? 0..l.len()].trim().clone()) }
+        else {
+            let whole = title(l)
+            lost.push(whole[whole.find(" ") ?? 0..whole.len()].trim().clone())
+        }
     }
     if !lost.is_empty() && (adds_nothing(repo, now, old)? || adds_nothing(repo, repo.main, old)?) { return [] }
     lost
 }
 
-/// The author and title of each commit that `git log` finds.
+/// Whether `new` changes at least the files that `old` changed.
+priv fn replaces(repo: Repo, new: str, old: str) -> bool needs { std.sys.Process } fails { Trouble } {
+    let has = changed_in(repo, new)?
+    for f in changed_in(repo, old)? { if !has.contains(f) { return false } }
+    true
+}
+
+priv fn changed_in(repo: Repo, commit: str) -> Vec<str> needs { std.sys.Process } fails { Trouble } {
+    let list = git(repo.folder, "", ["diff-tree", "--root", "--no-commit-id", "--name-only", "--no-renames", "-r", "-z", "$commit"])?
+    [f.clone() for f in list.split("\0") if !f.is_empty()]
+}
+
+/// The first word of a line from `titles`, and the rest of it.
+priv fn commit_id(line: str) -> str { line[0..line.find(" ") ?? 0].clone() }
+priv fn title(line: str) -> str { line[(line.find(" ") ?? 0) + 1..line.len()].clone() }
+
+/// The commit, author and title of each commit that `git log` finds.
 priv fn titles(repo: Repo, range: Vec<str>) -> Vec<str> needs { std.sys.Process } fails { Trouble } {
-    let args: Vec<str> = ["log", "--no-merges", "--no-show-signature", "--format=%ae %s"]
+    let args: Vec<str> = ["log", "--no-merges", "--no-show-signature", "--format=%H %ae %s"]
     for r in range { args.push(r.clone()) }
     args.push("--")
     [l.clone() for l in git(repo.folder, "", args)?.lines() if !l.is_empty()]
