@@ -11,9 +11,10 @@ pub const LONGEST_RUN: u64 = 600
 
 /// Runs a program to the end. If `errors` is true, its error output is mixed into `output`.
 pub fn run(program: str, move args: Vec<str>, folder: str, errors: bool) -> Finished
-    needs { std.sys.Process } fails { Trouble } { run_within(LONGEST_RUN, program, move args, folder, errors)? }
+    needs { std.sys.Process } fails { Trouble } { run_for(LONGEST_RUN, program, move args, folder, errors)? }
 
-pub fn run_within(seconds: u64, program: str, move args: Vec<str>, folder: str, errors: bool) -> Finished
+/// The same, but stops the program after some seconds.
+pub fn run_for(seconds: u64, program: str, move args: Vec<str>, folder: str, errors: bool) -> Finished
     needs { std.sys.Process } fails { Trouble } {
     let command = std.sys.command(program)
     command.args = move args
