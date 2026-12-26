@@ -46,3 +46,12 @@ test "a clash that needs all 64 agents costs at most twice the agents" {
     assert clash == everyone
     assert runs <= 128
 }
+
+/// a breaks with b, and c, d and e break as a trio.
+priv fn has_clash(group: Vec<str>) -> bool {
+    (group.contains("a") && group.contains("b")) || (group.contains("c") && group.contains("d") && group.contains("e"))
+}
+test "with two separate clashes, it names one, and the order decides which" {
+    assert smallest_clash(["a", "b", "c", "d", "e"]) { group => has_clash(group) } == ["c", "d", "e"]
+    assert smallest_clash(["c", "d", "e", "a", "b"]) { group => has_clash(group) } == ["a", "b"]
+}

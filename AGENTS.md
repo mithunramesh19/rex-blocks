@@ -17,7 +17,7 @@ Read [CONTRIBUTING.md](CONTRIBUTING.md) for the review process and the safety ru
 that folder:
 
 ```sh
-blood check && blood test sonar
+blood check && blood test sonar --release
 blood build sonar.main -o ./sonar && python3 check_everything.py
 ```
 

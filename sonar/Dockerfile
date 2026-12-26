@@ -26,5 +26,7 @@ ENV PATH="/home/ubuntu/.blood/bin:$PATH"
 
 COPY --chown=ubuntu:ubuntu . sonar/
 WORKDIR sonar
+# --release because Blood 0.0.19's default test build can fail to link on a clean Ubuntu.
 # These run with the container, not in the build, so Docker can't answer with an old result.
-CMD ["sh", "-exc", "blood check; blood test sonar; blood build sonar.main -o ./sonar; python3 check_everything.py -v"]
+# Printing the versions also stops everything if Rex is missing, as its tests would only be skipped.
+CMD ["sh", "-exc", "rex version; blood --version; git --version; blood check; blood test sonar --release; blood build sonar.main -o ./sonar; python3 check_everything.py -v"]
