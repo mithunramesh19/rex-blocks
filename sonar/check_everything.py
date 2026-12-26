@@ -2,7 +2,7 @@
 
     blood build sonar.main -o ./sonar && python3 check_everything.py
 """
-import contextlib, json, os, pathlib, pty, select, shutil, signal, subprocess, tempfile, time, unittest
+import contextlib, json, os, pathlib, pty, select, shutil, signal, subprocess, tempfile, threading, time, unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SONAR = HERE + "/sonar"
@@ -71,6 +71,10 @@ class FakeRex:
         self.answer(f"{ASK} block call -b {pane} program_status", {"records": [{"state": status}] if status else []})
         self.answer(f"focus {pane}", "")
         return pane
+
+    def close(self, pane):
+        self.panes.remove(pane)
+        self.answer(f"{ASK} block ls -s {self.session} --json", {"blocks": [{"block_id": p, "ui": ["terminal"]} for p in self.panes]})
 
     def focused(self):
         path = pathlib.Path(self.test.root, "focused")
@@ -394,6 +398,14 @@ class Shop(unittest.TestCase):
         self.sh("git fetch -q; git switch -q search; echo more > cloud.txt; git add .; git commit -qm more; git push -q origin search", "cloud")
         self.assertEqual(names(), [*everyone, "origin/search"])  # the other computer has gone further
 
+    def test_blames_only_one_of_two_pushed_names_for_the_same_commit(self):
+        self.second_computer()
+        self.sh("git config sonar.branches '*'")
+        self.sh("git push -q origin claude/checkout:claude/copy", "cloud")
+        report = self.sonar(code=1)
+        self.assertEqual([a["name"] for a in report["agents"]], ["pricing", "search", "origin/claude/checkout", "origin/claude/copy"])
+        self.assertEqual((report["clash"][0], len(report["clash"])), ("pricing", 2))
+
     def test_says_so_when_a_pattern_matches_no_branch(self):
         self.second_computer()
         self.sh("git config sonar.branches 'Claude/*'; git config --add sonar.branches nobody")
@@ -446,6 +458,8 @@ class Shop(unittest.TestCase):
         self.second_computer()
         self.sh("git config sonar.branches 'claude/*'")
         watch = subprocess.Popen([SONAR, "watch"], cwd=self.shop + "/main", env=self.env, stdout=subprocess.PIPE, text=True)
+        deadline = threading.Timer(60, watch.kill)  # so that a missing report fails the test instead of hanging it
+        deadline.start()
         try:
             verdicts = iter(lambda: json.loads(watch.stdout.readline())["verdict"], None)
             self.assertEqual(next(v for v in verdicts if v != "Testing"), "Clash")
@@ -457,6 +471,7 @@ class Shop(unittest.TestCase):
             os.rename(self.server + ".gone", self.server)
             self.assertEqual(next(v for v in verdicts if v not in ("Testing", "Error")), "NotReady")
         finally:
+            deadline.cancel()
             watch.terminate()
             watch.wait()
             watch.stdout.close()
@@ -647,11 +662,12 @@ class Shop(unittest.TestCase):
     def test_a_pane_belongs_to_the_innermost_worktree(self):
         self.fix_the_clash()
         # search is listed before inner, and contains it. search-2 only starts with the same letters.
-        self.sh("git worktree add -q -b inner ../search/inner; git worktree add -q -b search-2 ../search-2; mkdir ../search/inner/deep; echo /inner/ >> .git/info/exclude")
+        self.sh("git worktree add -q -b inner ../search/inner; git worktree add -q -b search-2 ../search-2; mkdir ../search/inner/deep ../search-notes; echo /inner/ >> .git/info/exclude")
         rex = FakeRex(self)
         rex.open(self.shop + "/search", "working")
         rex.open(self.shop + "/search/inner/deep", "blocked")
         rex.open(self.shop + "/search-2", "done")
+        rex.open(self.shop + "/search-notes", "working")  # not a worktree, so nobody's
         self.env = rex.env
         report = self.sonar()
         self.assertEqual(report["warnings"], [])
@@ -662,12 +678,17 @@ class Shop(unittest.TestCase):
         rex = FakeRex(self)
         rex.open(self.shop + "/main", "working")
         watch = subprocess.Popen([SONAR, "watch"], cwd=self.shop + "/main", env=rex.env, stdout=subprocess.PIPE, text=True)
+        deadline = threading.Timer(60, watch.kill)
+        deadline.start()
         try:
             reports = iter(lambda: json.loads(watch.stdout.readline()), None)
             self.assertEqual(next(r for r in reports if r["verdict"] == "Clash")["warnings"], [])
-            rex.open(self.shop + "/main", "working")
+            second = rex.open(self.shop + "/main", "working")
             self.assertIn("share the main folder", next(reports)["warnings"][0])
+            rex.close(second)
+            self.assertEqual(next(reports)["warnings"], [])
         finally:
+            deadline.cancel()
             watch.terminate()
             watch.wait()
             watch.stdout.close()
