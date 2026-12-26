@@ -294,6 +294,16 @@ class Shop(unittest.TestCase):
         self.assertEqual({a["name"]: a["alone"] for a in report["agents"]}, {"pricing": "Passes", "checkout": "Passes", "search": "CouldNotCheck"})
         self.assertIn("limit is 5 seconds", report["evidence"][-1])
 
+    def test_blames_nobody_when_only_the_combined_tests_hang(self):
+        self.fix_the_clash()
+        self.sh("git config sonar.timeout 3")
+        for agent in ("pricing", "search"):
+            pathlib.Path(self.shop, agent, "uses-" + agent).touch()
+        self.set_tests("test ! -e uses-pricing || test ! -e uses-search || sleep 46.126")
+        report = self.sonar(code=2)
+        self.assertEqual(report["verdict"], "CouldNotCheck")
+        self.assertNotIn("Fails", [a["alone"] for a in report["agents"]])
+
     def test_a_missing_answer_is_not_remembered(self):
         self.fix_the_clash()
         self.set_tests(f"test -e {self.root}/docker-is-up || exit 125")
