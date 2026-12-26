@@ -44,7 +44,7 @@ priv fn git_within(seconds: u64, folder: str, index: str, args: Vec<str>) -> Fin
         all.push(a.clone())
     }
     for a in args { all.push(a.clone()) }
-    run_within(seconds, "env", move all, folder, false)?
+    run_for(seconds, "env", move all, folder, false)?
 }
 pub fn git(folder: str, index: str, args: Vec<str>) -> str needs { std.sys.Process } fails { Trouble } {
     let done = git_status(folder, index, args)?
