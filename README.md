@@ -57,6 +57,7 @@ To use them in all your Claude Code sessions on a computer, run this there once:
 skills/install.sh
 ```
 
-They go into `~/.claude/skills`. If you already have a skill with the same name, yours stays. Cloud
+They go into `~/.claude/skills`. If you already have a skill with the same name, yours stays. If you
+edit one of ours, the next version replaces your edits. Cloud
 sessions start without your computer's skills, so [AGENTS.md](AGENTS.md) tells agents to run the same
 command.

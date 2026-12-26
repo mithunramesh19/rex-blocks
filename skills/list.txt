@@ -2,6 +2,9 @@
 #
 # Each line: name | repository | commit | folder in that repository
 # The commit is the version we read. To update a skill, read what changed, then change its commit.
+#
+# Left out: env-doctor and truth-first. Their site (agensi.io) needs an account and doesn't show their
+# text or license, so we couldn't read them first.
 
 # Decide what to build
 grilling | mattpocock/skills | 688f28b1fffc493a91d0d92f4a41ec1a8a853194 | skills/productivity/grilling

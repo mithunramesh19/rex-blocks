@@ -4,15 +4,32 @@
 #   skills/install.sh            installs into ~/.claude/skills
 #   skills/install.sh FOLDER     installs into FOLDER instead
 #
-# It never replaces a skill it didn't install. Works with the old Bash 3.2 that comes with macOS.
+# It never replaces a skill it didn't install. When a skill's version in list.txt changes, its folder is
+# replaced, including any edits you made there. Works with the old Bash 3.2 that comes with macOS.
 set -euo pipefail
 export GIT_TERMINAL_PROMPT=0 # If a repository disappears, fail instead of asking for a password.
+# A Git hook sets these. Left alone, they would make the downloads land in that hook's repository.
+unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE
 
 list="$(cd "$(dirname "$0")" && pwd)/list.txt"
 target="${1:-$HOME/.claude/skills}"
 downloads="$(mktemp -d)"
 trap 'rm -rf "$downloads"' EXIT
 mkdir -p "$target"
+
+# Several agents may run this at once, so take turns. Only one mkdir of the same folder can succeed.
+lock="$target/.installing"
+tries=0
+until mkdir "$lock" 2> /dev/null; do
+  tries=$((tries + 1))
+  if [ "$tries" -gt "${LOCK_SECONDS:-120}" ]; then
+    echo "Another install seems stuck. If none is running, delete $lock and try again."
+    exit 1
+  fi
+  sleep 1
+done
+trap 'rm -rf "$downloads" "$lock"' EXIT
+
 problems=0
 
 while IFS='|' read -r name repo commit folder; do
@@ -25,7 +42,7 @@ while IFS='|' read -r name repo commit folder; do
   marker="$skill/.installed-from"
   source="https://github.com/$repo/tree/$commit/$folder"
 
-  if [ -f "$marker" ] && [ "$(cat "$marker")" = "$source" ]; then
+  if [ -f "$skill/SKILL.md" ] && [ -f "$marker" ] && [ "$(cat "$marker")" = "$source" ]; then
     echo "current    $name"
     continue
   fi

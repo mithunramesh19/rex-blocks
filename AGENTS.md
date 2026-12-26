@@ -10,15 +10,20 @@ they're already there. Then use them at these points:
 | When | Skill |
 | --- | --- |
 | Deciding what to build | `grilling`. Interview mit first, and settle every assumption. |
-| Splitting work between agents, or writing a prompt for one | `prompt-master` |
+| Writing a prompt for another agent | `prompt-master` |
 | Designing a web page | `hallmark` |
 | Writing or changing code | `ponytail` and `test-driven-development` |
 | Fixing a bug | `systematic-debugging`. After three failed fixes, stop and rethink. |
-| Checking in Docker, including edge cases and whether mocks match the real thing | the `docker-` skills |
+| Setting up or changing anything that runs in Docker | the `docker-` skills |
 | Before saying that something works | `verification-before-completion` |
-| Describing a pull request | `writing-pr-descriptions` and `create-pr`, with a picture in the style of `show-me`. Then edit with `humanizer`, and check with `review-pr-description`. |
+| Describing a pull request | `writing-pr-descriptions`, and the body outline and reviewer check in `create-pr`. Add a small diagram in the style of `show-me`. |
+| Checking that description | Edit it with `humanizer`. Then save it as `PR_AGENTDESC.md` with a `base: main` line at the top, run `review-pr-description`, and delete the file. |
 
+- Run the checks in Docker, so they don't depend on one computer. Cover the edge cases, and check that
+  each mock behaves like the real thing.
+- Look at the real state of files, tools and containers. Don't assume it from their settings.
 - If a claim wasn't tested, test it, say that it's untested, or remove it.
+- Never run an agent with its permission checks off, even where a skill's template does.
 - This repository's rules win where a skill disagrees with them.
 - Claude Code won't start `show-me` by itself. Read `~/.claude/skills/show-me/SKILL.md` instead.
 
