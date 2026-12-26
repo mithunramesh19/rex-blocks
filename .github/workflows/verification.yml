@@ -1,0 +1,51 @@
+name: Test verification
+on:
+  pull_request:
+  pull_request_review:
+    types: [submitted, edited, dismissed]
+  pull_request_review_comment:
+    types: [created, edited, deleted]
+
+concurrency:
+  group: test-verification-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+  pull-requests: read
+
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check unresolved inline reviews
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          gh api graphql --paginate -f owner="${GITHUB_REPOSITORY%/*}" -f name="${GITHUB_REPOSITORY#*/}" -F number="$NUMBER" -F query=@- > "$RUNNER_TEMP/pages.json" <<'GRAPHQL'
+            query($owner:String!, $name:String!, $number:Int!, $endCursor:String) {
+              repository(owner:$owner, name:$name) {
+                pullRequest(number:$number) {
+                  reviewThreads(first:100, after:$endCursor) {
+                    pageInfo { hasNextPage endCursor }
+                    nodes { isResolved comments(first:1) { nodes { body url } } }
+                  }
+                }
+              }
+            }
+          GRAPHQL
+          jq -s . "$RUNNER_TEMP/pages.json" > "$RUNNER_TEMP/threads.json"
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Check the marker scanner and new source comments
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          python3 .github/test_audit.py
+          python3 .github/audit.py "$BASE" "$HEAD_SHA"
+      - name: Scan open findings
+        run: python3 .github/audit.py "$RUNNER_TEMP/threads.json"
