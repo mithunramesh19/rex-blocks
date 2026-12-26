@@ -20,10 +20,10 @@ Read only the files that exist: the README's setup steps, version files (`.nvmrc
 
 | Need | Check |
 | --- | --- |
-| Tools and versions | Run `<tool> --version` from the project folder. Use `command -v <tool>` to see which copy runs. |
-| Dependencies | They're installed, and match the lockfile. Use the package manager's own check, such as `npm ls` or `pip check`. |
+| Tools and versions | Run `<tool> --version` from the project folder. Use `command -v <tool>` to see which copy runs. Version managers may download a tool when you run it, so turn that off first: for Go, `GOTOOLCHAIN=local go version`. |
+| Dependencies | They're installed: `npm ls`, `pip check`. These don't compare versions with the lockfile, so do that too, or list it under "Not checked". |
 | Settings | Every name in `.env.example` is set in `.env` or the environment, and not empty. If one is missing, search the code to see whether anything reads it. |
-| Ports | Free, or held by the program you expect: `lsof -nP -iTCP:<port> -sTCP:LISTEN`, or `ss -ltnp` on Linux. |
+| Ports | Free, or held by the program you expect: `lsof -nP -iTCP:<port> -sTCP:LISTEN`, or `ss -ltnp` on Linux. No output doesn't prove that a port is free, because other users' programs are hidden. Confirm with `nc -z 127.0.0.1 <port>`, which succeeds if something is listening. |
 | Docker | `docker info` answers, and `docker compose ps -a` shows the expected services running. |
 | Space | `df -h .` shows room for the build. |
 
