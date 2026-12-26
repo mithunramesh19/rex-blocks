@@ -220,6 +220,22 @@ class Shop(unittest.TestCase):
         self.set_tests("true")
         self.assertEqual(self.sonar(code=1)["summary"], "Git can't combine checkout and search because of search.py.")
 
+    def test_sees_an_edit_made_just_after_git_looked(self):
+        self.fix_the_clash()
+        file = pathlib.Path(self.shop, "search/test_shop.py")
+        index = self.shop + "/main/.git/worktrees/search/index"
+        # An edit of the same length in the same second as a git command. Git can only notice it from
+        # the index file's own time.
+        moment = (time.time() - 60,) * 2
+        self.sh("git config core.trustctime false")
+        os.utime(file, moment)
+        self.sh("git add test_shop.py", "search")
+        self.edit("search", "test_shop.py", "13", "14")
+        os.utime(file, moment)
+        os.utime(index, moment)
+        search = next(a for a in self.sonar(code=1)["agents"] if a["name"] == "search")
+        self.assertEqual((search["alone"], search["changed_files"]), ("Fails", ["search.py", "test_shop.py"]))
+
     def test_watch_reports_a_fix(self):
         watch = subprocess.Popen([SONAR, "watch"], cwd=self.shop + "/pricing", env=self.env, stdout=subprocess.PIPE, text=True)
         try:
