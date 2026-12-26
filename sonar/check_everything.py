@@ -272,16 +272,50 @@ class Shop(unittest.TestCase):
         self.sh("git commit -qam oops")
         self.assertEqual(self.sonar(code=1)["verdict"], "MainBroken")
 
-    def test_shows_where_the_tests_got_stuck(self):
+    def test_blames_nobody_when_the_tests_give_no_answer(self):
         self.sh("git config sonar.timeout 1")
-        self.set_tests("echo waiting; sleep 46.123")
-        self.assertEqual(self.sonar(code=1)["evidence"], ["waiting", "The tests didn't finish in time. Sonar's limit is 1 seconds."])
+        for command, words in (("pytset", "couldn't start"), ("exit 125", "couldn't run"), ("kill -9 $$", "stopped the tests"), ("echo waiting; sleep 46.123", "limit is 1 seconds")):
+            with self.subTest(command=command):
+                self.set_tests(command)
+                report = self.sonar(code=2)
+                self.assertEqual(report["verdict"], "CouldNotCheck")
+                self.assertIn(words, report["summary"])
+        self.assertEqual(report["evidence"], ["waiting"])
         self.assertEqual(self.running("^sleep 46.123"), [])
-        # With enough time, the same files pass, so the first result mustn't be reused.
-        self.set_tests("sleep 1.5")
-        self.sonar(code=1)
-        self.sh("git config sonar.timeout 60")
+
+    def test_a_stuck_agent_hides_nobody_else(self):
+        self.sh("git config sonar.timeout 5")
+        pathlib.Path(self.shop, "search/stuck").touch()
+        self.set_tests("test ! -e stuck || sleep 46.124; python3 -m unittest")
+        report = self.sonar(code=1)
+        self.assertEqual((report["verdict"], report["clash"]), ("Clash", ["checkout", "pricing"]))
+        self.fix_the_clash()
+        report = self.sonar(code=2)
+        self.assertEqual({a["name"]: a["alone"] for a in report["agents"]}, {"pricing": "Passes", "checkout": "Passes", "search": "CouldNotCheck"})
+        self.assertIn("limit is 5 seconds", report["evidence"][-1])
+
+    def test_a_missing_answer_is_not_remembered(self):
+        self.fix_the_clash()
+        self.set_tests(f"test -e {self.root}/docker-is-up || exit 125")
+        self.assertEqual(self.sonar(code=2)["verdict"], "CouldNotCheck")
+        pathlib.Path(self.root, "docker-is-up").touch()
         self.assertEqual(self.sonar()["verdict"], "Clear")
+
+    def exit_runs(self, codes):
+        """These test runs, counting from 1, give these exit codes. Other runs do the real tests."""
+        count = self.root + "/count"
+        cases = " ".join(f"{run}) exit {code};;" for run, code in codes.items())
+        self.set_tests(f"echo run >> {count}; case $(wc -l < {count} | tr -d ' ') in {cases} esac; python3 -m unittest")
+        return count
+
+    def test_blames_nobody_when_the_search_is_cut_short(self):
+        # Runs 1 to 5 are main, three agents, then everyone. The rest are the search.
+        for run in (6, 7):
+            with self.subTest(run=run):
+                pathlib.Path(self.exit_runs({run: 137})).unlink(missing_ok=True)
+                report = self.sonar(code=2, extra=["--fresh"])
+                self.assertEqual((report["verdict"], report["clash"]), ("CouldNotCheck", []))
+                self.assertIn("cut short", report["summary"])
 
     def test_endless_output_does_not_fill_the_disk(self):
         # The folder's own name plus .log is where Sonar keeps the output.
@@ -292,11 +326,11 @@ class Shop(unittest.TestCase):
         for value in ("2m", "0", "-5", "99999999999"):
             with self.subTest(value=value):
                 self.sh(f"git config sonar.timeout -- {value}")
-                self.assertIn("number of seconds", self.sonar(code=2))
+                self.assertIn("number of seconds", self.sonar(code=2)["summary"])
 
     def test_asks_for_a_test_command(self):
         self.sh("git config --unset sonar.test")
-        self.assertIn("git config sonar.test", self.sonar(code=2))
+        self.assertIn("git config sonar.test", self.sonar(code=2)["summary"])
 
     def test_skips_a_worktree_that_is_half_made_or_half_deleted(self):
         self.fix_the_clash()
@@ -323,7 +357,7 @@ class Shop(unittest.TestCase):
 
     def test_says_why_git_failed(self):
         self.sh("git init -q inner", "search")
-        self.assertIn("'inner/' does not have a commit checked out", self.sonar(code=2))
+        self.assertIn("'inner/' does not have a commit checked out", self.sonar(code=2)["summary"])
 
     def test_copes_with_strict_line_endings(self):
         self.fix_the_clash()

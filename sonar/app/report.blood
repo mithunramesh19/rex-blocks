@@ -14,8 +14,8 @@ pub enum Verdict {
     NotReady
     /// main fails the tests before any agent's work is added.
     MainBroken
-    /// Sonar itself couldn't finish. `summary` says why.
-    Error
+    /// Nothing is known to be broken, but Sonar couldn't check everything. `summary` says why.
+    CouldNotCheck
 }
 
 @derive(std.Json, Eq, Copy)
@@ -23,6 +23,8 @@ pub enum Alone {
     Untested, NoChanges, Passes, Fails
     /// Git can't merge the agent's work into main, so the tests didn't run.
     Conflicts
+    /// The tests gave no answer.
+    CouldNotCheck
 }
 
 /// One agent: a Git worktree, plus the Rex pane working in it if there is one.
@@ -73,13 +75,13 @@ pub fn clash_sentence(clash: Vec<str>, conflict_files: Vec<str>) -> str {
     else { "Git can't combine ${names(clash)} because of ${names(conflict_files)}." }
 }
 
-pub fn no_clash_sentence(ready: Vec<str>, failing: Vec<str>, conflicting: Vec<str>, conflict_files: Vec<str>) -> str {
+pub fn no_clash_sentence(ready: Vec<str>, failing: Vec<str>, conflicting: Vec<str>, conflict_files: Vec<str>, unknown: Vec<str>) -> str {
     let good = match ready.len() {
         0 => ""
         1 => "${ready[0]} passes."
         _ => "${names(ready)} work together."
     }
-    if failing.is_empty() && conflicting.is_empty() && ready.is_empty() { return "No agent has changed anything yet." }
+    if failing.is_empty() && conflicting.is_empty() && unknown.is_empty() && ready.is_empty() { return "No agent has changed anything yet." }
     let parts: Vec<str> = []
     if !conflicting.is_empty() {
         parts.push("Git can't combine ${names(conflicting)} with main because of ${names(conflict_files)}.")
@@ -88,9 +90,13 @@ pub fn no_clash_sentence(ready: Vec<str>, failing: Vec<str>, conflicting: Vec<st
         let verb = if failing.len() == 1 { "fails" } else { "fail" }
         parts.push("${names(failing)} $verb without anyone else's work.")
     }
+    if !unknown.is_empty() { parts.push("Sonar couldn't check ${names(unknown)}.") }
     if !good.is_empty() { parts.push(good) }
     std.text.join(parts, " ")
 }
+
+/// 0 all clear, 1 something breaks, 2 couldn't check.
+pub fn exit_code(r: Report) -> u8 { match r.verdict { .Clear => 0, .CouldNotCheck => 2, _ => 1 } }
 
 /// Warns about work in the main folder. Without this, agents that share it would seem all clear.
 pub fn unchecked_sentence(files: u64) -> str {

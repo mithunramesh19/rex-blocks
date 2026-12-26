@@ -9,6 +9,8 @@ priv const PLAIN: batatui.Color = .Rgb(228, 238, 234)
 priv const GOOD: batatui.Color = .Rgb(72, 220, 156)
 priv const WAIT: batatui.Color = .Rgb(255, 196, 92)
 priv const BAD: batatui.Color = .Rgb(255, 88, 96)
+/// For "no answer", so that it never looks like a pass or a failure.
+priv const UNSURE: batatui.Color = .Rgb(196, 160, 255)
 
 priv fn bold(color: batatui.Color) -> batatui.Style { batatui.Style { fg: color, add: batatui.BOLD } }
 
@@ -25,7 +27,7 @@ priv fn verdict_look(v: Verdict) -> (str, batatui.Color) {
         .Clash => ("✕ CLASH", BAD)
         .NotReady => ("! NOT READY", WAIT)
         .MainBroken => ("✕ MAIN IS BROKEN", BAD)
-        .Error => ("✕ CAN'T CHECK", BAD)
+        .CouldNotCheck => ("? COULDN'T CHECK EVERYTHING", UNSURE)
     }
 }
 
@@ -36,6 +38,7 @@ priv fn alone_look(a: Alone) -> (str, batatui.Color) {
         .Passes => ("✓ passes alone", GOOD)
         .Fails => ("! fails alone", WAIT)
         .Conflicts => ("! can't merge", WAIT)
+        .CouldNotCheck => ("? unchecked", UNSURE)
     }
 }
 
