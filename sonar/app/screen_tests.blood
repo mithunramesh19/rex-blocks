@@ -75,11 +75,15 @@ test "long output leaves room for the agent it's about" {
     report.problems[0].evidence = [std.text.repeat("x", 300) for _ in 0..6]
     assert shown(report, "pricing", 120, 40).contains("› pricing")
 }
-test "a long name keeps the end that tells it apart" {
+test "a long name keeps both ends, which tell it apart" {
     let report = sample()
     report.agents.push(Agent { name: "worktree-agent-a1234567890abcdef", folder: "/c", alone: .Passes })
     let screen = shown(report, "checkout", 60, 30)
-    assert screen.contains("…4567890abcdef") || screen.contains("…34567890abcdef")
+    assert screen.contains("work…890abcdef") || screen.contains("work…7890abcdef")
+    report.agents.push(Agent { name: "feature-payments-page", folder: "/d", alone: .Passes })
+    report.agents.push(Agent { name: "refactor-payments-page", folder: "/e", alone: .Passes })
+    let two = shown(report, "checkout", 60, 40)
+    assert two.contains("feat…") && two.contains("refa…")
     assert screen.lines()[0].contains("SONAR") && screen.contains("cdef ✓ passes alone")
     // On the sonar, a whole name would cover its neighbours.
     assert !shown(report, "checkout", 120, 34).contains("worktree-agent")
