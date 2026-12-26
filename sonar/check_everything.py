@@ -2,7 +2,7 @@
 
     blood build sonar.main -o ./sonar && python3 check_everything.py
 """
-import json, os, pathlib, pty, shutil, signal, subprocess, tempfile, time, unittest
+import json, os, pathlib, pty, shutil, signal, subprocess, tempfile, threading, time, unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SONAR = HERE + "/sonar"
@@ -394,6 +394,14 @@ class Shop(unittest.TestCase):
         self.sh("git fetch -q; git switch -q search; echo more > cloud.txt; git add .; git commit -qm more; git push -q origin search", "cloud")
         self.assertEqual(names(), [*everyone, "origin/search"])  # the other computer has gone further
 
+    def test_blames_only_one_of_two_pushed_names_for_the_same_commit(self):
+        self.second_computer()
+        self.sh("git config sonar.branches '*'")
+        self.sh("git push -q origin claude/checkout:claude/copy", "cloud")
+        report = self.sonar(code=1)
+        self.assertEqual([a["name"] for a in report["agents"]], ["pricing", "search", "origin/claude/checkout", "origin/claude/copy"])
+        self.assertEqual((report["clash"][0], len(report["clash"])), ("pricing", 2))
+
     def test_says_so_when_a_pattern_matches_no_branch(self):
         self.second_computer()
         self.sh("git config sonar.branches 'Claude/*'; git config --add sonar.branches nobody")
@@ -446,6 +454,8 @@ class Shop(unittest.TestCase):
         self.second_computer()
         self.sh("git config sonar.branches 'claude/*'")
         watch = subprocess.Popen([SONAR, "watch"], cwd=self.shop + "/main", env=self.env, stdout=subprocess.PIPE, text=True)
+        deadline = threading.Timer(60, watch.kill)  # so that a missing report fails the test instead of hanging it
+        deadline.start()
         try:
             verdicts = iter(lambda: json.loads(watch.stdout.readline())["verdict"], None)
             self.assertEqual(next(v for v in verdicts if v != "Testing"), "Clash")
@@ -457,6 +467,7 @@ class Shop(unittest.TestCase):
             os.rename(self.server + ".gone", self.server)
             self.assertEqual(next(v for v in verdicts if v not in ("Testing", "Error")), "NotReady")
         finally:
+            deadline.cancel()
             watch.terminate()
             watch.wait()
             watch.stdout.close()
