@@ -23,7 +23,7 @@ pub enum Alone {
     Untested, NoChanges, Passes, Fails
     /// Git can't merge the agent's work into main, so the tests didn't run.
     Conflicts
-    /// The tests gave no answer.
+    /// The tests gave no answer, or Sonar couldn't read the folder.
     CouldNotCheck
 }
 
@@ -35,6 +35,8 @@ pub struct Agent {
     pub changed_files: Vec<str> = []
     /// How main plus only this agent's work does.
     pub alone: Alone = .Untested
+    /// Why Sonar couldn't read this folder, or empty.
+    pub trouble: str = ""
     /// The Rex pane's ID, or empty.
     pub pane: str = ""
     /// What the program in that pane told Rex: working, blocked, done, idle or error.

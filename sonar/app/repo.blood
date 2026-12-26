@@ -17,6 +17,9 @@ pub struct Repo {
     pub seconds: u64
     /// The folder Sonar was started in.
     pub here: str
+    /// Whether `here` is an agent's worktree and not the main one. Comparing folders isn't enough:
+    /// in a submodule, Git lists the main one under .git/modules.
+    pub in_worktree: bool
     /// Sonar's temporary folder.
     pub scratch: str
 }
@@ -67,7 +70,7 @@ priv fn git_status(folder: str, index: str, args: Vec<str>) -> Finished needs { 
 }
 priv fn git(folder: str, index: str, args: Vec<str>) -> str needs { std.sys.Process } fails { Trouble } {
     let done = git_status(folder, index, args)?
-    if !done.ok { fail Trouble { message: "git ${args[0]} failed in ${printable(folder)}. ${reason(done)}" } }
+    if !done.ok { fail Trouble { message: "Git had a problem in ${printable(folder)}. ${reason(done)}" } }
     done.output.trim().clone()
 }
 
@@ -93,9 +96,11 @@ pub fn open_repo(folder: str, scratch: str) -> Repo needs { std.sys.Process } fa
     // Agents' worktrees can be inside the main folder. Git lists each as one name ending in "/".
     let changed = git(main_folder, "", ["status", "--porcelain", "--untracked-files=all"])?
     let uncommitted = [l.clone() for l in changed.lines() if !l.is_empty() && !l.ends_with("/")].len()
+    let git_folder = git(folder, "", ["rev-parse", "--path-format=absolute", "--git-common-dir"])?
     Repo {
         seconds, uncommitted
-        git_folder: git(folder, "", ["rev-parse", "--path-format=absolute", "--git-common-dir"])?
+        git_folder: git_folder.clone()
+        in_worktree: git(folder, "", ["rev-parse", "--path-format=absolute", "--git-dir"])? != git_folder
         branch: git(main_folder, "", ["rev-parse", "--abbrev-ref", "HEAD"])?
         main: git(main_folder, "", ["rev-parse", "HEAD"])?
         here: git(folder, "", ["rev-parse", "--show-toplevel"])?
@@ -117,6 +122,13 @@ priv fn take_snapshot(repo: Repo, folder: str) -> Option<str> needs { std.sys.Pr
     .Some(git(folder, "", ["commit-tree", "$tree", "-p", "HEAD", "-m", "sonar snapshot"])?)
 }
 
+/// One folder's snapshot, and the names of the files it changes. Empty if Git is still making it.
+priv fn read_work(repo: Repo, folder: str) -> Option<(str, str)> needs { std.sys.Process, std.sys.Fs } fails { Trouble } {
+    let .Some(snapshot) = take_snapshot(repo, folder)? else { return .None }
+    let changed = git(folder, "", ["diff", "--name-only", "${repo.main}...$snapshot"])?
+    .Some((snapshot, changed))
+}
+
 /// Every worktree except the main one is an agent.
 pub fn find_agents(repo: Repo) -> Vec<Agent> needs { std.sys.Process, std.sys.Fs } fails { Trouble } {
     let agents: Vec<Agent> = []
@@ -136,8 +148,12 @@ pub fn find_agents(repo: Repo) -> Vec<Agent> needs { std.sys.Process, std.sys.Fs
         name = printable(name)
         // Without a branch, two agents can have folders with the same name.
         for a in agents { if a.name == name { name = printable(folder); break } }
-        let .Some(snapshot) = take_snapshot(repo, folder)? else { continue }
-        let changed = git(folder, "", ["diff", "--name-only", "${repo.main}...$snapshot"])?
+        // One agent's damaged folder mustn't hide what's true about everyone else.
+        let work = read_work(repo, folder) catch { Trouble { message, .. } => {
+            agents.push(Agent { name, folder, alone: .CouldNotCheck, trouble: message })
+            continue
+        } }
+        let .Some((snapshot, changed)) = work else { continue }
         agents.push(Agent {
             name, folder, snapshot
             alone: if changed.is_empty() { .NoChanges } else { .Untested }
