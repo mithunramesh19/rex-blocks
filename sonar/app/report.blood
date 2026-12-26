@@ -34,7 +34,8 @@ pub struct Agent {
     /// How main plus only this agent's work does.
     pub alone: Alone = .Untested
     /// The range of commits in main that broke this agent's work, as Git writes it: "abc..def".
-    /// Following first parents, one commit there means Sonar is sure. Empty if it can't tell: the work also fails where the agent started, or it has already merged that change.
+    /// Following first parents, one commit there means Sonar is sure. Empty if it can't tell:
+    /// the work also fails where the agent started, or it has already merged that change.
     pub broken_by: str = ""
     /// The Rex pane's ID, or empty.
     pub pane: str = ""
