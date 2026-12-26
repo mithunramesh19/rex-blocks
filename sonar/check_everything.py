@@ -2,7 +2,7 @@
 
     blood build sonar.main -o ./sonar && python3 check_everything.py
 """
-import json, os, pathlib, shutil, signal, subprocess, tempfile, time, unittest
+import contextlib, json, os, pathlib, shutil, signal, subprocess, tempfile, time, unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SONAR = HERE + "/sonar"
@@ -195,6 +195,11 @@ class Shop(unittest.TestCase):
         self.set_tests("test ! -e cache && mkdir cache && touch cache/left && chmod -w cache")
         self.assertEqual(self.sonar()["verdict"], "Clear")
 
+    def test_each_run_cleans_up_after_itself(self):
+        # Only this run's own list of files may be there, or a long `sonar watch` would fill the disk.
+        self.set_tests("test $(ls .. | grep -c '^run.*index$') = 1")
+        self.assertEqual(self.sonar()["verdict"], "Clear")
+
     def test_reuses_results_until_told_not_to(self):
         count = pathlib.Path(self.root, "count")
         self.set_tests(f"echo run >> {count}")
@@ -293,6 +298,47 @@ class Shop(unittest.TestCase):
         os.utime(index, moment)
         search = next(a for a in self.sonar(code=1)["agents"] if a["name"] == "search")
         self.assertEqual((search["alone"], search["changed_files"]), ("Fails", ["search.py", "test_shop.py"]))
+
+    @contextlib.contextmanager
+    def watch(self):
+        """Runs `sonar watch`. Calling what it gives waits for the next report."""
+        watch = subprocess.Popen([SONAR, "watch"], cwd=self.shop + "/main", env=self.env, stdout=subprocess.PIPE, text=True)
+        try:
+            yield lambda: json.loads(watch.stdout.readline())
+        finally:
+            watch.terminate()
+            watch.wait()
+            watch.stdout.close()
+
+    def test_watch_never_gives_an_answer_about_old_files(self):
+        self.fix_the_clash()
+        self.set_tests("sleep 1; test ! -e broken")
+        with self.watch() as report:
+            while report()["testing"] != ["checkout", "pricing", "search"]:
+                pass
+            # Two saves during the last test run. Only the newest files may get an answer.
+            for file in ("notes", "broken"):
+                pathlib.Path(self.shop, "search", file).write_text("")
+            seen = [report()]
+            while seen[-1]["verdict"] == "Testing":
+                seen.append(report())
+        self.assertIn("Before the change: checkout, pricing and search work together.", seen[0]["summary"])
+        self.assertEqual(seen[-1]["verdict"], "NotReady")
+        self.assertIn("search fails", seen[-1]["summary"])
+
+    def test_watch_notices_a_moved_folder_without_testing_again(self):
+        count = pathlib.Path(self.root, "count")
+        self.set_tests(f"echo run >> {count}")
+        with self.watch() as report:
+            while report()["verdict"] != "Clear":
+                pass
+            self.sh("git worktree move ../search ../moved")
+            moved = report()
+            self.assertEqual(moved["verdict"], "Clear")
+            self.assertIn(self.shop + "/moved", [a["folder"] for a in moved["agents"]])
+            self.sh("git branch -m trunk")
+            self.assertEqual(report()["main"], "trunk")
+        self.assertEqual(len(count.read_text().split()), 5)
 
     def test_watch_reports_a_fix(self):
         watch = subprocess.Popen([SONAR, "watch"], cwd=self.shop + "/pricing", env=self.env, stdout=subprocess.PIPE, text=True)
