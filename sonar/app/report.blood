@@ -74,9 +74,11 @@ pub struct Report {
     /// Agents whose changes haven't passed together with `you`'s. Empty if there are none, or if
     /// `you` has a problem to fix first.
     pub not_tested_with: Vec<str> = []
-    /// Everything that's wrong, worst first.
+    /// What Sonar found, worst first. An agent is in one clash at most, so there may be another
+    /// one behind it.
     pub problems: Vec<Problem> = []
-    /// The agents whose work passes the tests when it's all combined.
+    /// The agents whose work passes the tests when it's all combined. It wasn't tested with anyone
+    /// who isn't in this list.
     pub fit: Vec<str> = []
     /// Work in the main folder that isn't committed, so wasn't checked. Empty if there's none.
     pub unchecked: str = ""
