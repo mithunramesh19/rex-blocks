@@ -255,16 +255,30 @@ class Shop(unittest.TestCase):
 
     def test_fresh_ignores_a_run_that_was_already_going(self):
         self.fix_the_clash()
-        compiler, port = pathlib.Path(self.root, "compiler"), self.root + "/port"
+        compiler, port, ready = pathlib.Path(self.root, "compiler"), self.root + "/port", self.root + "/ready"
         compiler.write_text("broken\n")
         # Reads the compiler first, so that a slow run keeps its old answer. As above, runs can't overlap.
-        self.set_tests(f"mkdir {port} || exit 1; read -r c < {compiler}; sleep 1; rmdir {port}; test $c = ok")
+        self.set_tests(f"mkdir {port} || exit 1; read -r c < {compiler}; touch {ready}; sleep 1; rmdir {port}; test $c = ok")
         old = subprocess.Popen([SONAR, "--json"], cwd=self.shop + "/main", env=self.env, stdout=subprocess.DEVNULL)
-        self.wait_until(lambda: os.path.exists(port), "the tests never started")
-        time.sleep(0.2)
+        self.wait_until(lambda: os.path.exists(ready), "the tests never started")
         compiler.write_text("ok\n")
         self.assertEqual(self.sonar(extra=["--fresh"])["verdict"], "Clear")
         self.assertEqual(old.wait(), 1)
+
+    def test_the_next_agent_waits_until_an_interrupted_run_has_stopped(self):
+        self.fix_the_clash()
+        started = self.root + "/started"
+        # The first run hangs until it's interrupted. Any other run fails if that one is still going.
+        self.set_tests(f"test -e {started} || {{ touch {started}; sleep 49.123; }}; ! pgrep -f '^sleep 49.123'")
+        first = subprocess.Popen([SONAR, "--json"], cwd=self.shop + "/search", env=self.env, stdout=subprocess.DEVNULL)
+        self.wait_until(lambda: self.running("^sleep 49.123"), "the tests never started")
+        with concurrent.futures.ThreadPoolExecutor(1) as pool:
+            second = pool.submit(self.sonar, "checkout")
+            time.sleep(0.5)  # long enough to reach the lock
+            self.assertFalse(second.done())
+            first.send_signal(signal.SIGINT)
+            self.assertEqual(second.result()["verdict"], "Clear")
+        first.wait()
 
     def test_watch_says_when_it_cannot_lock(self):
         os.mkdir(self.shop + "/main/.git/sonar.lock")
@@ -273,6 +287,10 @@ class Shop(unittest.TestCase):
             reports = [json.loads(watch.stdout.readline()) for _ in range(2)]
             self.assertEqual([r["verdict"] for r in reports], ["Testing", "Error"])
             self.assertIn("sonar.lock", reports[1]["summary"])
+            os.rmdir(self.shop + "/main/.git/sonar.lock")
+            while reports[-1]["verdict"] in ("Error", "Testing"):
+                reports.append(json.loads(watch.stdout.readline()))
+            self.assertEqual(reports[-1]["verdict"], "Clash")
         finally:
             watch.terminate()
             watch.wait()
