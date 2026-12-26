@@ -48,6 +48,7 @@ pub fn no_answer(code: u8, seconds: u64) -> str {
         126 | 127 => "The test command couldn't start (exit code $code)."
         // Killed, or asked to stop. Crashes in the code itself have other codes.
         137 | 143 => "Something stopped the tests before they finished. Often that's too little memory."
+        129 | 130 => "The tests were interrupted before they finished."
         _ => ""
     }
 }
@@ -176,7 +177,9 @@ pub fn remembered(repo: Repo, tree: str) -> Option<Tested> needs { std.sys.Fs } 
 priv const KEEP_OUTPUT: str = """
 echo $$$$ > "$$1"
 while sleep 0.2; do
-  if [ "$$(wc -c < "$$3")" -gt 64000000 ]; then : > "$$3"; fi
+  if [ "$$(wc -c < "$$3")" -gt 64000000 ]; then
+    tail -c 65536 "$$3" > "$$3.end"; cat "$$3.end" > "$$3"; rm "$$3.end"
+  fi
 done > /dev/null 2>&1 &
 exec sh -c "$$2" >> "$$3" 2>&1
 """
@@ -190,8 +193,8 @@ pub fn run_tests(repo: Repo, tree: str) -> Tested needs { std.sys.Process, std.s
     // The shell notes its process group, so that programs the tests leave running can be
     // stopped. One that starts a session of its own, with setsid, is missed.
     let group = "${repo.scratch}/$RUNNING"
-    // Output goes to a file, so that what a stuck test printed isn't lost. A loop empties the file
-    // when it gets over 64 MB, so that a test that never stops printing can't fill the disk.
+    // Output goes to a file, so that what a stuck test printed isn't lost. A loop cuts it down to
+    // its end when it gets over 64 MB, so that a test that never stops printing can't fill the disk.
     let log = "$folder.log"
     // In a Git hook, these settings would point the tests' own git commands at the agent's repo.
     let done = run_for(repo.seconds, "env", ["-u", "GIT_DIR", "-u", "GIT_WORK_TREE", "-u", "GIT_INDEX_FILE",
