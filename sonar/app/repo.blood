@@ -9,6 +9,8 @@ pub struct Repo {
     pub git_folder: str
     pub branch: str
     pub main: str
+    /// How many files in the main folder have work that isn't committed, so isn't checked.
+    pub uncommitted: u64
     /// The command that decides whether code works.
     pub test_command: str
     /// The folder Sonar was started in.
@@ -57,7 +59,11 @@ pub fn open_repo(folder: str, scratch: str) -> Repo needs { std.sys.Process } fa
     if test_command.is_empty() {
         fail Trouble { message: "Tell Sonar how to run your tests, for example:\n  git config sonar.test \"npm ci && npm test\"" }
     }
+    // Agents' worktrees can be inside the main folder. Git lists each as one name ending in "/".
+    let changed = git(main_folder, "", ["status", "--porcelain", "--untracked-files=all"])?
+    let uncommitted = [l.clone() for l in changed.lines() if !l.is_empty() && !l.ends_with("/")].len()
     Repo {
+        uncommitted
         git_folder: git(folder, "", ["rev-parse", "--path-format=absolute", "--git-common-dir"])?
         branch: git(main_folder, "", ["rev-parse", "--abbrev-ref", "HEAD"])?
         main: git(main_folder, "", ["rev-parse", "HEAD"])?

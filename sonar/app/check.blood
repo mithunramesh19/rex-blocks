@@ -31,6 +31,7 @@ pub fn check(repo: Repo, move agents: Vec<Agent>) -> Report
         report.verdict = .MainBroken
         report.summary = "${repo.branch} fails the tests before any agent's work is added."
         report.evidence = main.evidence.clone()
+        report.summary.push(unchecked_sentence(repo.uncommitted))
         return report
     }
     let ready: Vec<str> = []
@@ -68,5 +69,6 @@ pub fn check(repo: Repo, move agents: Vec<Agent>) -> Report
         report.verdict = if failing.is_empty() && conflicting.is_empty() { .Clear } else { .NotReady }
         report.summary = no_clash_sentence(ready, failing, conflicting, report.conflict_files)
     }
+    report.summary.push(unchecked_sentence(repo.uncommitted))
     report
 }

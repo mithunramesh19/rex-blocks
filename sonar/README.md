@@ -108,7 +108,7 @@ python3 check_everything.py   # real Git repositories
 - **It only sees this repo's worktrees.** Agents that share a folder count as one, and separate clones
   are missed.
 - **Main is whatever branch the main folder is on.** Changes there are left out until they're
-  committed.
+  committed, and `summary` says so. Agents working there need a worktree to be checked.
 - **It has to write to the repo's `.git`.** An agent in a sandbox that forbids this can't run it.
 - **If Git can't save one agent's files, the whole check stops** and says why.
 - **Every check starts from a clean copy,** so slow installs make slow checks. In our trials, three
