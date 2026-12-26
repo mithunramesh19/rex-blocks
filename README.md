@@ -24,9 +24,10 @@ and press Enter to jump to the selected agent’s pane.
   changes still need testing together. Use `sonar watch` for a stream of updates.
 
 Sonar is written in [Blood](https://github.com/anomalyco/blood) and draws its terminal screen
-with [Batatui](https://github.com/orhun/batatui). It snapshots each Git worktree, including
-uncommitted changes, and tests temporary combinations until it narrows a failure down to
-the agents involved. Your branches and staging areas stay untouched.
+with [Batatui](https://github.com/orhun/batatui). It snapshots each agent’s worktree, including
+uncommitted changes, and tests combinations against the latest commit in the main folder.
+If a combination fails, Sonar narrows it down to the agents involved.
+Your branches and staging areas stay untouched.
 
 Give each agent a separate worktree. Only run Sonar on code you trust. The tests run with
 your permissions and can only catch problems they cover. [Read the limits](sonar/README.md#what-it-doesnt-do).
