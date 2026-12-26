@@ -78,7 +78,7 @@ test "0 for an agent means it was tested with everyone who changed something" {
     report.agents = [someone("a", .Passes), someone("b", .Passes), someone("c", .NoChanges), someone("d", .Conflicts)]
     report.fit = ["a", "b"]
     conclude(mut report)
-    assert exit_code(report) == 2 && report.not_tested_with == ["d"] && report.next.contains("d. You don't have to fix")
+    assert exit_code(report) == 2 && report.not_tested_with == ["d"] && report.next.contains("tested with d,")
     report.agents[3].alone = .NoChanges
     report.not_tested_with = []
     conclude(mut report)

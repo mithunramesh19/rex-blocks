@@ -153,7 +153,7 @@ priv fn advice(r: Report) -> str {
     if r.you.is_empty() { return "" }
     // An agent in a clash is set aside, so nobody knows yet whether this work fits with it.
     if !r.not_tested_with.is_empty() {
-        return "Your work passes, but not everyone's could be tested with it: ${names(r.not_tested_with)}. You don't have to fix anything. Run sonar --json again when their problems are fixed."
+        return "Your work passes, but it hasn't been tested with ${names(r.not_tested_with)}, because of a problem on their side. You don't have to fix anything. Run sonar --json again when that's fixed."
     }
     let .Some(p) = yours(r) else { return if r.fit.contains(r.you) { "Your work fits with everyone's." } else { "You haven't changed anything yet." } }
     if p.agents.is_empty() || p.kind == .CouldNotCheck {
