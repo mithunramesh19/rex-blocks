@@ -103,10 +103,9 @@ priv fn start(args: Vec<str>, scratch: str) -> u8
     if !args.contains("--json") { show_screen(std.sys.Process.self_path()?)?; return 0 }
     let pushed = pushed_branches(repo)?
     let agents = find_agents(repo, pushed)?
-    let sharing = add_panes(repo, mut agents)
-    let report = check(repo, move agents, false)?
-    report.warnings = warnings(repo.branches, pushed.len())
-    for s in sharing { report.warnings.push(s.clone()) }
+    let notes = warnings(repo.branches, pushed.len())
+    for s in add_panes(repo, mut agents) { notes.push(s.clone()) }
+    let report = check(repo, move agents, move notes, false)?
     std.sys.Stdio.write_out("${std.json.format_pretty(std.json.encode(report)) ?? ""}\n")?
     if report.verdict == .Clear { 0 } else { 1 }
 }
