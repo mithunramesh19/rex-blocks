@@ -101,7 +101,7 @@ again. You can delete that folder at any time.
 ## Check it yourself
 
 ```sh
-blood test sonar              # includes every way four agents' work can break together
+blood test sonar --release    # includes every way four agents' work can break together
 blood build sonar.main -o ./sonar
 python3 check_everything.py   # real Git repositories, a fake Rex, and the real one if you have it
 ```

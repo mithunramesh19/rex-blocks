@@ -26,7 +26,8 @@ jobs:
           sh install.sh --version 0.0.19
           echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
       - run: blood check
-      - run: blood test sonar
+      # Without --release, Blood 0.0.19 can fail to link the tests on a clean Ubuntu.
+      - run: blood test sonar --release
       - run: blood build sonar.main -o ./sonar
       # The fake Rex runs here. The two tests that need the real one are skipped.
       - run: python3 check_everything.py -v
