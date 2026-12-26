@@ -30,11 +30,21 @@ priv struct Screen {
     unread: std.bytes.Bytes = std.bytes.Bytes.new()
     /// The chosen agent's name. A name, because the order changes with the problems.
     selected: str = ""
-    /// Whether a person chose it. Until then, the worst problem stays open.
+    /// Whether a person chose it. Until then, the worst problem stays open. If the agent they chose
+    /// goes away, nothing is selected, so Enter can't open a pane they didn't pick.
     chosen: bool = false
     tick: u64 = 0
     /// When the current test run started, or 0 until it's first drawn.
     since: std.time.Timestamp = std.time.Timestamp { ns: 0 }
+}
+
+/// Chooses the agent `steps` further down the list, or the first one if nothing is chosen.
+priv fn Screen.move_by(mut s: Screen, steps: u64) {
+    let order = in_order(s.report)
+    let next: u64 = 0
+    for i in 0..order.len() { if order[i] == s.selected { next = (i + steps) % order.len() } }
+    s.selected = order[next].clone()
+    s.chosen = true
 }
 
 /// Takes in whatever the checker has printed, and shows the newest complete line.
@@ -58,7 +68,7 @@ priv fn Screen.catch_up(mut s: Screen) {
     s.unread.clear()
     s.unread.push_str(lines[lines.len() - 1])
     let order = in_order(s.report)
-    if !s.chosen || !order.contains(s.selected) { s.selected = if order.is_empty() { "" } else { order[0].clone() } }
+    if !s.chosen { s.selected = if order.is_empty() { "" } else { order[0].clone() } }
 }
 
 impl batatui.Application for Screen {
@@ -74,8 +84,8 @@ impl batatui.Application for Screen {
         match event {
             .Tick => { s.tick += 1; s.catch_up() }
             .Key("q") => { return .Quit }
-            .Key("j" | "\x1b[B") if count > 0 => { s.selected = order[(at + 1) % count].clone(); s.chosen = true }
-            .Key("k" | "\x1b[A") if count > 0 => { s.selected = order[(at + count - 1) % count].clone(); s.chosen = true }
+            .Key("j" | "\x1b[B") if count > 0 => s.move_by(1)
+            .Key("k" | "\x1b[A") if count > 0 => s.move_by(count - 1)
             .Key("\r" | "\n") if count > 0 => {
                 for a in s.report.agents {
                     if a.name == s.selected && !a.pane.is_empty() { s.opener.write_all(std.bytes.of_str("${a.pane}\n")) ?? () }

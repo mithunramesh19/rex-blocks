@@ -104,13 +104,18 @@ pub fn involved(problems: Vec<Problem>, kind: Kind) -> Vec<str> {
     result
 }
 
+/// How a group of this size breaks. In a larger group, no two agents break by themselves.
+pub fn how_they_break(count: u64) -> str {
+    if count < 3 { "break together" } else { "break when all $count are combined" }
+}
+
 /// Fills in the verdict, the summary and the advice from the problems.
 pub fn conclude(mut r: Report) {
     let parts: Vec<str> = []
     let everyone = ""
     for p in r.problems {
         if p.agents.is_empty() { everyone = p.reason.clone() }
-        if p.kind == .Clash { parts.push("${names(p.agents)} break together.") }
+        if p.kind == .Clash { parts.push("${names(p.agents)} ${how_they_break(p.agents.len())}.") }
     }
     let conflicts = involved(r.problems, .Conflicts)
     let fails = involved(r.problems, .Fails)

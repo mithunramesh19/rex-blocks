@@ -40,12 +40,12 @@ test "the screen shows the verdict, the agents, who needs you and the reason" {
     let screen = shown(sample(), "checkout", 120, 34)
     for words in ["✕ CLASH", "1 clash", "› checkout", "✕ pricing", "needs you", "ImportError"] { assert screen.contains(words) }
 }
-test "a clash of six agents has one label, so their names stay readable" {
+test "a clash of six agents has one label, and everyone's name" {
     let report = Report { verdict: .Testing, summary: "", main: "main" }
     for i in 1..=6u64 { report.agents.push(Agent { name: "agent-$i", folder: "/$i", alone: .Passes }) }
     report.problems = [Problem { kind: .Clash, agents: [a.name.clone() for a in report.agents], reason: "" }]
     let screen = shown(report, "agent-1", 120, 34)
-    assert screen.split(" break together ").len() == 2
+    assert screen.split(" break as a group of 6 ").len() == 2
     for i in 1..=6u64 { assert screen.contains("✕ agent-$i") }
 }
 test "a narrow pane keeps the facts and drops the sonar" {
@@ -154,4 +154,23 @@ test "sentences fit the number of agents" {
     assert names(["a", "b", "c", "d", "e"]) == "a, b, c and 2 more"
     assert asked_by("", []).summary == "No agent has changed anything yet."
     assert crowd().summary == "agent-48 and agent-1 break together. agent-49 fails without anyone else's work. Sonar couldn't check agent-50. agent-2, agent-3, agent-4 and 43 more work together."
+}
+
+/// Agents a1, a2 and so on, with a clash between the first, the middle and the last one.
+priv fn trio(count: u64) -> Report {
+    let clash: Vec<str> = ["a1", "a${count / 2 + 1}", "a$count"]
+    let report = asked_by("", [Problem { kind: .Clash, agents: clash, reason: "" }])
+    report.agents = [Agent { name: "a${i + 1}", folder: "/a$i", alone: .Passes } for i in 0..count]
+    report
+}
+test "three agents that only break as a trio are drawn as one group, not as pairs" {
+    for count in [3u64, 50] {
+        let report = trio(count)
+        let who = names(report.problems[0].agents)
+        assert report.summary == "$who break when all 3 are combined."
+        let wide = shown(report, "a1", 120, 34)
+        assert wide.contains("break as a group of 3") && !wide.contains("break together")
+        // A narrow pane has no sonar, but both name all three.
+        for screen in [wide, shown(report, "a1", 60, 20)] { assert screen.contains("✕ $who") }
+    }
 }
