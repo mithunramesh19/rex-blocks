@@ -114,7 +114,10 @@ pub fn watch(folder: str, scratch: str) needs { std.sys.Process, std.sys.Fs, std
             for f in notice_forced_pushes(repo, mut safe, pushed)? { notes.push(f.clone()) }
             let folders = agents.clone()
             // main's own edits aren't tested, but agents that share its folder can still erase them.
-            if take_snapshot(repo, repo.folder)? is .Some(s) {
+            let main = take_snapshot(repo, repo.folder) catch {
+                Trouble { message } => { notes.push("Sonar can't keep a copy of unfinished work in the main folder. $message"); .None }
+            }
+            if main is .Some(s) {
                 folders.push(Agent { name: "the main folder", folder: repo.folder.clone(), snapshot: s.clone() })
             }
             for l in notice_losses(repo, mut unfinished, folders)? { notes.push(l.clone()) }

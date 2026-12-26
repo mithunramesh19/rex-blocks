@@ -7,7 +7,7 @@ namespace sonar
 pub struct Unfinished {
     folder: str
     snapshot: str
-    /// The commit the agent is working on top of. When it moves, the work was probably committed.
+    /// The commit the agent is working on top of.
     base: str
     files: Vec<Edited>
     warnings: Vec<str>
@@ -16,7 +16,7 @@ pub struct Unfinished {
 priv struct Edited { file: str, snapshot: str }
 
 /// Compares each folder with the last look, and gives back a warning for each loss. A warning
-/// goes away when the files are edited again or the agent commits.
+/// goes away when the files are edited again, or when a commit changes them.
 ///
 /// Only edits to files Git already knows count. Agents make and delete files of their own all the
 /// time, and warning about each one would teach people to ignore this.
@@ -26,23 +26,42 @@ pub fn notice_losses(repo: Repo, mut seen: Vec<Unfinished>, folders: Vec<Agent>)
         if agent.folder.is_empty() { continue }
         let at = seen.len()
         for i in 0..seen.len() { if seen[i].folder == agent.folder { at = i; break } }
-        if at == seen.len() || seen[at].snapshot != agent.snapshot {
+        if (at == seen.len() || seen[at].snapshot != agent.snapshot) && !is_mid_merge(agent.folder)? {
             let base = git(repo.folder, "", ["rev-parse", "${agent.snapshot}^"])?
-            let edited = git(repo.folder, "", ["diff", "--name-only", "--no-renames", "--diff-filter=a", "$base", "${agent.snapshot}"])?.lines()
-            let files = [Edited { file: f.clone(), snapshot: agent.snapshot.clone() } for f in edited if !f.is_empty()]
-            let found: Vec<str> = []
-            if at < seen.len() && seen[at].base == base {
-                let gone = [Edited { file: e.file.clone(), snapshot: e.snapshot.clone() } for e in seen[at].files if !edited.contains(e.file)]
-                found = loss_sentences(agent, gone)
-                // Still remembered, so that the warning stays until the files change again.
-                for g in gone { files.push(Edited { file: g.file.clone(), snapshot: g.snapshot.clone() }) }
+            let edited = edited_files(repo, base, agent.snapshot)?
+            let files = [Edited { file: f.clone(), snapshot: agent.snapshot.clone() } for f in edited]
+            let gone: Vec<Edited> = []
+            if at < seen.len() {
+                let committed = edited_files(repo, seen[at].base, base)?
+                for e in seen[at].files {
+                    if edited.contains(e.file) || committed.contains(e.file) { continue }
+                    gone.push(Edited { file: e.file.clone(), snapshot: e.snapshot.clone() })
+                    // Still remembered, so that the warning stays.
+                    files.push(Edited { file: e.file.clone(), snapshot: e.snapshot.clone() })
+                }
             }
-            let now = Unfinished { folder: agent.folder.clone(), snapshot: agent.snapshot.clone(), base, files: move files, warnings: move found }
+            let now = Unfinished { folder: agent.folder.clone(), snapshot: agent.snapshot.clone(), base, files: move files, warnings: loss_sentences(agent, gone) }
             if at == seen.len() { seen.push(move now) } else { seen[at] = move now }
         }
-        for w in seen[at].warnings { warnings.push(w.clone()) }
+        if at < seen.len() { for w in seen[at].warnings { warnings.push(w.clone()) } }
     }
     warnings
+}
+
+/// Files that both commits have, with different contents.
+priv fn edited_files(repo: Repo, from: str, to: str) -> Vec<str> needs { std.sys.Process } fails { Trouble } {
+    // -z because Git would put quotes and backslashes around some names.
+    let list = git(repo.folder, "", ["diff", "-z", "--name-only", "--no-renames", "--ignore-submodules", "--diff-filter=a", "$from", "$to"])?
+    [f.clone() for f in list.split("\0") if !f.is_empty()]
+}
+
+/// Whether Git is waiting for someone to finish a merge or a rebase. Its half-merged files are
+/// nobody's edits, and giving up on the merge puts them all back.
+priv fn is_mid_merge(folder: str) -> bool needs { std.sys.Process } fails { Trouble } {
+    for state in ["MERGE_HEAD", "REBASE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD"] {
+        if git_status(folder, "", ["rev-parse", "--quiet", "--verify", "$state"])?.ok { return true }
+    }
+    false
 }
 
 /// One sentence for each snapshot that has some of the lost work.
@@ -54,8 +73,10 @@ priv fn loss_sentences(agent: Agent, gone: Vec<Edited>) -> Vec<str> {
         done.push(g.snapshot.clone())
         let files = [e.file.clone() for e in gone if e.snapshot == g.snapshot]
         let what = if files.len() > 3 { "${files.len()} files" } else { names(files) }
+        let git = "git -C ${shell_quoted(agent.folder)}"
         let quoted = std.text.join([shell_quoted(f) for f in files], " ")
-        sentences.push(printable("Unfinished changes to $what in ${agent.name} are gone. To get them back: git -C ${shell_quoted(agent.folder)} restore --source=${g.snapshot[0..12]} -- $quoted"))
+// The first half stops the command if someone has edited the files since.
+        sentences.push(printable("Unfinished changes to $what in ${agent.name} are gone. If nobody meant that, get them back with: $git diff --quiet HEAD -- $quoted && $git restore --source=${g.snapshot[0..12]} -- $quoted"))
     }
     sentences
 }

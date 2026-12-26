@@ -30,7 +30,7 @@ pub struct Tested { pub test_command: str, pub passed: bool, pub evidence: Vec<s
 
 /// Runs git. `index` replaces the list of staged files Git would normally use.
 /// The fixed dates give the same work the same commit ID every time.
-priv fn git_status(folder: str, index: str, args: Vec<str>) -> Finished needs { std.sys.Process } fails { Trouble } {
+pub fn git_status(folder: str, index: str, args: Vec<str>) -> Finished needs { std.sys.Process } fails { Trouble } {
     git_within(LONGEST_RUN, folder, index, args)?
 }
 priv fn git_within(seconds: u64, folder: str, index: str, args: Vec<str>) -> Finished needs { std.sys.Process } fails { Trouble } {
