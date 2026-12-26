@@ -188,6 +188,12 @@ class Shop(unittest.TestCase):
         self.assertIn('"Clear"', pathlib.Path(self.shop, "report").read_text())
         self.assertNotIn("made by the tests", self.sh("git log --all --format=%s"))
 
+    def test_copes_with_a_very_long_folder(self):
+        self.fix_the_clash()
+        folder = "/".join([self.shop, "a" * 200, "b" * 200])
+        self.sh(f"git worktree add -q -b long {folder}")
+        self.assertIn("long", [a["name"] for a in self.sonar()["agents"]])
+
     def test_watch_reports_a_fix(self):
         watch = subprocess.Popen([SONAR, "watch"], cwd=self.shop + "/pricing", env=self.env, stdout=subprocess.PIPE, text=True)
         try:

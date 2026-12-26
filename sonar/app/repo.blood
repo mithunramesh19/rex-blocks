@@ -64,7 +64,7 @@ pub fn open_repo(folder: str, scratch: str) -> Repo needs { std.sys.Process } fa
 
 /// Saves one folder's files, finished or not, as a commit that no branch points to.
 priv fn take_snapshot(repo: Repo, folder: str) -> Option<str> needs { std.sys.Process, std.sys.Fs } fails { Trouble } {
-    let index = "${repo.scratch}/${folder.replace("/", "_")}.index"
+    let index = "${repo.scratch}/agent.index"
     // Starting from a copy of the agent's staged files keeps any it added despite .gitignore.
     let own = git(folder, "", ["rev-parse", "--path-format=absolute", "--git-path", "index"])?
     // While Git is still filling a new worktree, this list doesn't exist yet.
