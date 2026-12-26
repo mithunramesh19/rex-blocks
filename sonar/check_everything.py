@@ -530,6 +530,33 @@ class Shop(unittest.TestCase):
         self.assertEqual(pathlib.Path(self.shop, "search", odd).read_text(), "2")
         self.assertFalse(pathlib.Path(self.shop, "main/oops").exists())
 
+    def test_the_command_only_touches_the_files_it_names(self):
+        # To Git, a[1].py is also a pattern that matches a1.py.
+        named, other = pathlib.Path(self.shop, "search/a[1].py"), pathlib.Path(self.shop, "search/a1.py")
+        for f in (named, other): f.write_text("1")
+        self.sh("git add .; git commit -qm brackets", "search")
+        named.write_text("2")
+        with self.watching() as until:
+            until(lambda r: True)
+            self.sh("git checkout -q .", "search")
+            command = until(lambda r: r["warnings"])["warnings"][0].split("get them back with: ")[1]
+            other.write_text("someone's newer work")
+            self.sh(command)
+        self.assertEqual((named.read_text(), other.read_text()), ("2", "someone's newer work"))
+
+    def test_shows_no_command_when_it_cannot_print_the_name(self):
+        odd = pathlib.Path(self.shop, "search/a\x1bb.py")
+        odd.write_text("1")
+        self.sh("git add .; git commit -qm odd", "search")
+        odd.write_text("2")
+        with self.watching() as until:
+            until(lambda r: True)
+            self.sh("git checkout -q .", "search")
+            [warning] = until(lambda r: r["warnings"])["warnings"]
+        self.assertNotIn("git -C", warning)
+        copy = warning.split("Git kept a copy in commit ")[1].split()[0].strip(".")
+        self.assertIn("+2", self.sh(f"git diff HEAD {copy}", "search"))
+
     def test_watch_only_mentions_work_that_is_really_gone(self):
         with self.watching() as until:
             until(lambda r: True)

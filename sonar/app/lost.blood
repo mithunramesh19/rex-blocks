@@ -73,10 +73,15 @@ priv fn loss_sentences(agent: Agent, gone: Vec<Edited>) -> Vec<str> {
         done.push(g.snapshot.clone())
         let files = [e.file.clone() for e in gone if e.snapshot == g.snapshot]
         let what = if files.len() > 3 { "${files.len()} files" } else { names(files) }
-        let git = "git -C ${shell_quoted(agent.folder)}"
+        let copy = g.snapshot[0..12]
+        // Literal, because Git would also take a[1].py as a pattern that matches a1.py.
+        let git = "git --literal-pathspecs -C ${shell_quoted(agent.folder)}"
         let quoted = std.text.join([shell_quoted(f) for f in files], " ")
         // The first half stops the command if someone has edited the files since.
-        sentences.push(printable("Unfinished changes to $what in ${agent.name} are gone. If nobody meant that, get them back with: $git diff --quiet HEAD -- $quoted && $git restore --source=${g.snapshot[0..12]} -- $quoted"))
+        let command = "$git diff --quiet HEAD -- $quoted && $git restore --source=$copy -- $quoted"
+        // A name the terminal can't show would make this a command for some other file.
+        let help = if printable(command) == command { "If nobody meant that, get them back with: $command" } else { "Git kept a copy in commit $copy." }
+        sentences.push(printable("Unfinished changes to $what in ${agent.name} are gone. $help"))
     }
     sentences
 }
