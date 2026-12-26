@@ -48,10 +48,13 @@ pub fn add_panes(repo: Repo, mut agents: Vec<Agent>) -> Vec<str> needs { std.sys
         let unknown = Processes {}
         let running = std.json.decode<Processes>(ask(["block", "call", "-b", "$id", "process"])) catch { std.json.Bad { .. } => unknown }
         let process = running.foreground.clone() ?? running.child.clone() ?? RexProcess {}
-        // A worktree can be inside the main folder, so main only gets the panes that no worktree has.
+        // Worktrees can be inside each other, and the innermost has the longest path. They can also be
+        // inside the main folder, so main only gets the panes that no worktree has.
         let place = agents.len()
         for i in 0..agents.len() {
-            if !agents[i].folder.is_empty() && is_inside(process.cwd, agents[i].folder) { place = i; break }
+            let f = agents[i].folder
+            if f.is_empty() || !is_inside(process.cwd, f) { continue }
+            if place == agents.len() || f.len() > agents[place].folder.len() { place = i }
         }
         if place == agents.len() && !is_inside(process.cwd, repo.folder) { continue }
         let silent = StatusList {}

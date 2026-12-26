@@ -506,6 +506,20 @@ class Shop(unittest.TestCase):
         self.env = rex.env
         self.assertEqual(self.sonar()["warnings"], [])
 
+    def test_a_pane_belongs_to_the_innermost_worktree(self):
+        self.fix_the_clash()
+        # search is listed before inner, and contains it. search-2 only starts with the same letters.
+        self.sh("git worktree add -q -b inner ../search/inner; git worktree add -q -b search-2 ../search-2; mkdir ../search/inner/deep; echo /inner/ >> .git/info/exclude")
+        rex = FakeRex(self)
+        rex.open(self.shop + "/search", "working")
+        rex.open(self.shop + "/search/inner/deep", "blocked")
+        rex.open(self.shop + "/search-2", "done")
+        self.env = rex.env
+        report = self.sonar()
+        self.assertEqual(report["warnings"], [])
+        status = {a["name"]: a["status"] for a in report["agents"]}
+        self.assertEqual((status["search"], status["inner"], status["search-2"]), ("working", "blocked", "done"))
+
     def test_watch_updates_the_warning_without_new_code(self):
         rex = FakeRex(self)
         rex.open(self.shop + "/main", "working")
