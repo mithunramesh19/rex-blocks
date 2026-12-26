@@ -382,8 +382,9 @@ class Shop(unittest.TestCase):
 
     def test_works_in_a_submodule(self):
         self.fix_the_clash()
-        self.sh(f"git init -q ../super && cd ../super && git -c protocol.file.allow=always submodule --quiet add {self.shop}/main sub && cd sub && git config sonar.test true && git worktree add -q -b agent ../../agent")
-        self.assertEqual(self.sonar("super/sub")["verdict"], "Clear")
+        self.sh(f"git init -q ../super && cd ../super && git -c protocol.file.allow=always submodule --quiet add {self.shop}/main sub && cd sub && git config sonar.test true && git worktree add -q -b agent ../../agent && touch ../../agent/new.py")
+        report = self.sonar("super/sub")
+        self.assertEqual((report["verdict"], report["fit"]), ("Clear", ["agent"]))
 
     def test_endless_output_does_not_fill_the_disk(self):
         # The folder's own name plus .log is where Sonar keeps the output.
