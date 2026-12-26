@@ -1,0 +1,72 @@
+// Answers the question "does everyone's work fit together?"
+namespace sonar
+
+/// How main plus some agents' work did.
+priv struct Outcome { broken: bool, conflict_files: Vec<str> = [], evidence: Vec<str> = [] }
+
+/// Combines and tests the named agents' work.
+priv fn try_group(repo: Repo, report: Report, group: Vec<str>) -> Outcome
+    needs { std.sys.Process, std.sys.Fs } fails { Trouble } {
+    let snapshots = [a.snapshot.clone() for a in report.agents if group.contains(a.name)]
+    let tree = match combine(repo, snapshots)? {
+        .Conflict(files) => { return Outcome { broken: true, conflict_files: files } }
+        .Tree(t) => t
+    }
+    if remembered(repo, tree) is .Some(old) { return Outcome { broken: !old.passed, evidence: old.evidence.clone() } }
+    let tested = run_tests(repo, tree)?
+    Outcome { broken: !tested.passed, evidence: tested.evidence.clone() }
+}
+
+/// Checks main, then each agent alone, then everyone who passed alone together. If that
+/// last step breaks, finds the agents responsible.
+pub fn check(repo: Repo, move agents: Vec<Agent>) -> Report
+    needs { std.sys.Process, std.sys.Fs } fails { Trouble } {
+    let report = Report {
+        verdict: .Clear, summary: ""
+        main: repo.branch.clone(), test_command: repo.test_command.clone(), agents: move agents
+    }
+    for agent in report.agents { if agent.folder == repo.here { report.you = agent.name.clone() } }
+    let main = try_group(repo, report, [])?
+    if main.broken {
+        report.verdict = .MainBroken
+        report.summary = "${repo.branch} fails the tests before any agent's work is added."
+        report.evidence = main.evidence.clone()
+        return report
+    }
+    let ready: Vec<str> = []
+    let failing: Vec<str> = []
+    let conflicting: Vec<str> = []
+    for i in 0..report.agents.len() {
+        if report.agents[i].alone == .NoChanges { continue }
+        let name = report.agents[i].name.clone()
+        let alone = try_group(repo, report, ["$name"])?
+        // Show what went wrong alone, unless a clash replaces it below.
+        if !alone.conflict_files.is_empty() {
+            report.agents[i].alone = .Conflicts
+            for file in alone.conflict_files {
+                if !report.conflict_files.contains(file) { report.conflict_files.push(file.clone()) }
+            }
+            conflicting.push(name)
+        } else if alone.broken {
+            report.agents[i].alone = .Fails
+            if failing.is_empty() { report.evidence = alone.evidence.clone() }
+            failing.push(name)
+        } else {
+            report.agents[i].alone = .Passes
+            ready.push(name)
+        }
+    }
+    if try_group(repo, report, ready)?.broken {
+        let clash = smallest_clash(ready) { group => try_group(repo, report, group)?.broken }?
+        let proof = try_group(repo, report, clash)?
+        report.verdict = .Clash
+        report.summary = clash_sentence(clash, proof.conflict_files)
+        report.clash = clash
+        report.conflict_files = proof.conflict_files.clone()
+        report.evidence = proof.evidence.clone()
+    } else {
+        report.verdict = if failing.is_empty() && conflicting.is_empty() { .Clear } else { .NotReady }
+        report.summary = no_clash_sentence(ready, failing, conflicting, report.conflict_files)
+    }
+    report
+}

@@ -1,0 +1,55 @@
+// Runs Sonar from the command line.
+namespace sonar
+
+priv const USAGE: str = """
+Sonar shows whether your coding agents' unfinished work fits together.
+
+  sonar --json    Check once and print the answer as JSON.
+
+Add --fresh to run every test again instead of reusing earlier results.
+
+First, tell it how to run your tests. They run in a clean copy, so include any install step:
+  git config sonar.test "npm ci && npm test"
+
+Exit codes for --json: 0 all clear, 1 something breaks, 2 Sonar couldn't check.
+"""
+
+/// Starts a shell that waits for Sonar to end, even by Ctrl-C or a crash. Then it stops any
+/// tests still running and deletes the temporary folder.
+priv fn start_cleaner(scratch: str) -> std.sys.IoChild needs { std.sys.Process } fails { std.sys.IoError } {
+    let command = std.sys.command("sh")
+    command.args = ["-c", "read -r _; $STOP_TESTS; chmod -R u+w \"$$1\"; rm -rf \"$$1\"", "sh", "$scratch"]
+    std.sys.spawn_io(command, std.sys.SpawnOptions { stdin: .Pipe, stdout: .Null, stderr: .Null, own_group: true, reset_sigpipe: true })?
+}
+
+/// Runs the chosen mode and gives back the exit code.
+priv fn start(args: Vec<str>, scratch: str) -> u8
+    needs { std.sys.Process, std.sys.Fs, std.sys.Stdio } fails { Trouble, std.sys.IoError } {
+    let repo = open_repo(".", scratch)?
+    if args.contains("--fresh") { run("rm", ["-rf", "${repo.git_folder}/sonar"], "/", false)? }
+    if !args.contains("--json") { std.sys.Stdio.write_out(USAGE)?; return 0 }
+    let agents = find_agents(repo)?
+    let report = check(repo, move agents)?
+    std.sys.Stdio.write_out("${std.json.format_pretty(std.json.encode(report)) ?? ""}\n")?
+    if report.verdict == .Clear { 0 } else { 1 }
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        let args = std.os.args()
+        for a in args {
+            if a == "--help" || a == "-h" { std.sys.Stdio.write_out(USAGE) ?? (); return 0 }
+        }
+        try {
+            let made = must("mktemp", ["-d", "-t", "sonar.XXXXXX"])?
+            // The real path, as tests print it. On a Mac the usual temporary folder is a link.
+            let scratch = must("sh", ["-c", "cd \"$$1\" && pwd -P", "sh", "$made"])?
+            let cleaner = start_cleaner(scratch)?
+            defer { cleaner.close_stdin(); let _ = std.sys.IoChild.wait(move cleaner) ?? .Unknown }
+            start(args, scratch)?
+        } catch {
+            Trouble { message } => { std.sys.Stdio.eprintln("sonar: $message"); 2 }
+            std.sys.IoError { path, .. } => { std.sys.Stdio.eprintln("sonar: couldn't use ${if path.is_empty() { "the terminal" } else { path }}"); 2 }
+        }
+    }
+}
