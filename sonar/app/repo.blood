@@ -116,7 +116,9 @@ pub fn pushed_branches(repo: Repo) -> Vec<Pushed> needs { std.sys.Process } fail
         found.push(Pushed { name: "origin/${printable(parts[1])}", commit: parts[0].clone() })
         download.push(parts[0].clone())
     }
-    if !found.is_empty() { git(repo.folder, "", download)? }
+    if found.is_empty() { return found }
+    let got = git_within(30, repo.folder, "", download)?
+    if !got.ok { fail Trouble { message: "Sonar couldn't download the branches on origin. ${if got.errors.is_empty() { got.output.clone() } else { reason(got) }} If they're big, run git fetch once yourself." } }
     found
 }
 
