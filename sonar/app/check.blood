@@ -28,11 +28,11 @@ priv fn try_group(repo: Repo, mut report: Report, group: Vec<str>, live: bool) -
 
 /// Checks main, then each agent alone, then everyone who passed alone together. If that
 /// last step breaks, finds the agents responsible.
-pub fn check(repo: Repo, move agents: Vec<Agent>, live: bool) -> Report
+pub fn check(repo: Repo, move agents: Vec<Agent>, move warnings: Vec<str>, live: bool) -> Report
     needs { std.sys.Process, std.sys.Fs, std.sys.Stdio } fails { Trouble, std.sys.IoError } {
     let report = Report {
         verdict: .Testing, summary: "Testing everyone's work together."
-        main: repo.branch.clone(), test_command: repo.test_command.clone(), agents: move agents
+        main: repo.branch.clone(), test_command: repo.test_command.clone(), agents: move agents, warnings: move warnings
     }
     for agent in report.agents { if agent.folder == repo.here { report.you = agent.name.clone() } }
     let main = try_group(repo, mut report, [], live)?
@@ -110,8 +110,7 @@ pub fn watch(folder: str, scratch: str) needs { std.sys.Process, std.sys.Fs, std
             let notes = warnings(repo.branches, pushed.len())
             let work = "${repo.main} ${repo.uncommitted} ${repo.test_command} ${std.text.join(["${a.name} ${a.snapshot}" for a in agents], " ")}"
             if work != checked {
-                let report = check(repo, move agents, true)?
-                report.warnings = notes
+                let report = check(repo, move agents, move notes, true)?
                 checked = work
                 report
             } else {

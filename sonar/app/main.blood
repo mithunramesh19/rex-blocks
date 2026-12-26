@@ -104,8 +104,7 @@ priv fn start(args: Vec<str>, scratch: str) -> u8
     let pushed = pushed_branches(repo)?
     let agents = find_agents(repo, pushed)?
     add_panes(mut agents)
-    let report = check(repo, move agents, false)?
-    report.warnings = warnings(repo.branches, pushed.len())
+    let report = check(repo, move agents, warnings(repo.branches, pushed.len()), false)?
     std.sys.Stdio.write_out("${std.json.format_pretty(std.json.encode(report)) ?? ""}\n")?
     if report.verdict == .Clear { 0 } else { 1 }
 }
