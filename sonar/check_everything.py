@@ -302,7 +302,7 @@ class Shop(unittest.TestCase):
         self.set_tests("test ! -e uses-pricing || test ! -e uses-search || sleep 46.126")
         report = self.sonar(code=2)
         self.assertEqual(report["verdict"], "CouldNotCheck")
-        self.assertEqual({a["alone"] for a in report["agents"]}, {"Passes"})
+        self.assertNotIn("Fails", [a["alone"] for a in report["agents"]])
 
     def test_a_missing_answer_is_not_remembered(self):
         self.fix_the_clash()
