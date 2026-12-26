@@ -73,8 +73,9 @@ While the screen is open, Sonar asks `origin` again every few seconds. Three thi
 If one agent runs `git checkout .` or `git stash` in another's folder, the unfinished edits there vanish.
 While Sonar's screen is open it notices, and shows the command that brings them back. It doesn't run it.
 
-Sonar looks once a second, but not while tests are running, so it can miss an edit that came and went in
-between. It ignores new files that were never committed, because agents delete their own all the time. Git keeps the saved copy for about two weeks.
+Sonar looks once a second, but not while tests are running or `origin` can't be reached, so it can miss an
+edit that came and went in between. It can't tell who erased something, and also speaks up when an agent
+undoes its own edit. It ignores new files that were never committed, because agents delete their own all the time. Git keeps the saved copy for about two weeks.
 
 ## For agents
 

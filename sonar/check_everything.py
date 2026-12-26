@@ -504,7 +504,7 @@ class Shop(unittest.TestCase):
                     self.sh(erase, "search")
                     [warning] = until(lambda r: r["warnings"])["warnings"]
                     self.assertIn("Unfinished changes to search.py in search are gone.", warning)
-                    self.sh(warning.split("To get them back: ")[1])
+                    self.sh(warning.split("get them back with: ")[1])
                     self.assertEqual(file.read_text(), work)
                     until(lambda r: not r["warnings"])
 
@@ -515,18 +515,18 @@ class Shop(unittest.TestCase):
             self.sh("git checkout -q .")
             [warning] = until(lambda r: r["warnings"])["warnings"]
             self.assertIn("Unfinished changes to prices.py in the main folder are gone.", warning)
-            self.sh(warning.split("To get them back: ")[1])
+            self.sh(warning.split("get them back with: ")[1])
             self.assertIn('"mug": 10', pathlib.Path(self.shop, "main/prices.py").read_text())
 
     def test_the_command_that_brings_work_back_copes_with_odd_names(self):
-        odd = "it's; touch oops $(touch oops).py"
+        odd = "it's \"q\"; touch oops $(touch oops).py"
         pathlib.Path(self.shop, "search", odd).write_text("1")
         self.sh("git add .; git commit -qm odd", "search")
         pathlib.Path(self.shop, "search", odd).write_text("2")
         with self.watching() as until:
             until(lambda r: True)
             self.sh("git checkout -q .", "search")
-            self.sh(until(lambda r: r["warnings"])["warnings"][0].split("To get them back: ")[1])
+            self.sh(until(lambda r: r["warnings"])["warnings"][0].split("get them back with: ")[1])
         self.assertEqual(pathlib.Path(self.shop, "search", odd).read_text(), "2")
         self.assertFalse(pathlib.Path(self.shop, "main/oops").exists())
 
@@ -542,6 +542,37 @@ class Shop(unittest.TestCase):
             self.assertEqual(changed(["search.py"]), [])
             self.sh("git commit -qam 'Ignore capitals'; echo y > other.txt", "search")
             self.assertEqual(changed(["other.txt", "search.py"]), [])
+            # Backing out of a merge that didn't work puts every merged file back.
+            self.sh("git switch -qc side HEAD~1; echo '# side' >> search.py; git commit -qam side; echo '# side' >> prices.py; git commit -qam side; git switch -q search; git merge -q side || true", "search")
+            self.assertEqual(changed(["other.txt", "prices.py", "search.py"]), [])
+            self.sh("git merge --abort", "search")
+            self.assertEqual(changed(["other.txt", "search.py"]), [])
+
+    def test_the_warning_outlasts_somebody_elses_commit(self):
+        with self.watching() as until:
+            until(lambda r: True)
+            self.sh("git stash -q; echo x > x.txt; git add x.txt; git commit -qm 'Something else'", "search")
+            report = until(lambda r: r["agents"][-1]["changed_files"] == ["x.txt"])
+            self.assertIn("search.py in search are gone", report["warnings"][0])
+
+    def test_the_command_never_replaces_newer_work(self):
+        file = pathlib.Path(self.shop, "search/search.py")
+        with self.watching() as until:
+            until(lambda r: True)
+            self.sh("git checkout -q .", "search")
+            command = until(lambda r: r["warnings"])["warnings"][0].split("get them back with: ")[1]
+            file.write_text("newer")
+            with self.assertRaises(subprocess.CalledProcessError):
+                self.sh(command)
+        self.assertEqual(file.read_text(), "newer")
+
+    def test_a_main_folder_git_cannot_save_only_costs_a_warning(self):
+        self.fix_the_clash()
+        self.sh("git init -q empty")
+        with self.watching() as until:
+            report = until(lambda r: True)
+        self.assertEqual(report["verdict"], "Clear")
+        self.assertIn("can't keep a copy of unfinished work in the main folder", report["warnings"][0])
 
     def check_shared_folders(self, rex):
         self.env = rex.env
