@@ -100,7 +100,7 @@ again. You can delete that folder at any time.
 ```sh
 blood test sonar              # includes every way four agents' work can break together
 blood build sonar.main -o ./sonar
-python3 check_everything.py   # real Git repositories, and a real Rex server if you have Rex
+python3 check_everything.py   # real Git repositories, a fake Rex, and the real one if you have it
 ```
 
 Or let Docker do all of it on a clean Ubuntu, as an ordinary user and with the real Rex:
