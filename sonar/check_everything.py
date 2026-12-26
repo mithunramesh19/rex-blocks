@@ -211,6 +211,82 @@ class Shop(unittest.TestCase):
         self.assertEqual((report["verdict"], report["conflict_files"]), ("NotReady", ["search.py"]))
         self.assertIn("Git can't combine search with main", report["summary"])
 
+    def broken_by(self):
+        report = self.sonar(code=1)
+        return {a["name"]: a["broken_by"] for a in report["agents"] if a["broken_by"]}, report["summary"]
+
+    def commit(self, message, file="note", text="", agent="main"):
+        pathlib.Path(self.shop, agent, file).write_text(text or message)
+        self.sh(f"git add .; git commit -qm '{message}'", agent)
+
+    def merge_pricing(self):
+        self.commit("Count in cents", "cents", agent="pricing")
+        self.sh("git merge -q --no-ff -m 'Merge pricing' pricing")
+        return f'"Merge pricing" ({self.sh("git log -1 --format=%h").strip()})'
+
+    def test_says_which_merge_broke_an_agent(self):
+        merge = self.merge_pricing()
+        broken, summary = self.broken_by()
+        self.assertEqual(broken, {"checkout": merge})
+        self.assertIn(f"checkout passed until main got {merge}.", summary)
+
+    def test_names_the_change_only_when_it_is_sure(self):
+        count = pathlib.Path(self.root, "count")
+        self.set_tests(f"echo run >> {count}; python3 -m unittest")
+        # main breaks and is fixed again before the change that really broke checkout.
+        self.commit("Break main", "test_new.py", "oops(")
+        self.commit("Fix main", "test_new.py", "# Nothing to test yet.")
+        merge = self.merge_pricing()
+        self.assertEqual(self.broken_by()[0], {"checkout": f"one of the 3 changes up to {merge}"})
+        # main, checkout and search alone, then checkout where it started. pricing is merged.
+        self.assertEqual(len(count.read_text().split()), 4)
+
+    def test_names_the_change_if_it_saw_the_work_pass_before_it(self):
+        self.commit("First")
+        self.commit("Second")
+        self.sonar(code=1)
+        merge = self.merge_pricing()
+        self.assertEqual(self.broken_by()[0], {"checkout": merge})
+        self.commit("Third")
+        self.assertEqual(self.broken_by()[0], {"checkout": merge})
+
+    def test_does_not_blame_a_change_that_was_undone(self):
+        self.merge_pricing()
+        self.sonar(code=1)
+        # Sonar never sees main while the merge is undone, so it can't rule that part out.
+        self.sh("git revert -m 1 --no-commit HEAD")
+        self.commit("Undo pricing")
+        self.sh("git revert --no-commit HEAD")
+        self.commit("Bring pricing back")
+        self.assertRegex(self.broken_by()[0]["checkout"], '^one of the 3 changes up to "Bring pricing back"')
+
+    def test_says_which_commit_an_agent_conflicts_with(self):
+        self.fix_the_clash()
+        self.commit("First")
+        self.edit("main", "search.py", "if word in name", "if word in name.lower()")
+        self.sh("git commit -qam 'Search in lower case'")
+        self.assertIn('search merged cleanly until main got "Search in lower case"', self.broken_by()[1])
+        self.commit("Last")
+        self.assertIn("Search in lower case", self.broken_by()[0]["search"])
+
+    def test_keeps_the_verdict_when_it_cannot_look_back(self):
+        self.merge_pricing()
+        # A git that can't list main's history, as in a clone that is missing part of it.
+        fake = pathlib.Path(self.root, "bin/git")
+        fake.parent.mkdir(exist_ok=True)
+        fake.write_text(f'#!/bin/sh\ncase "$*" in *--first-parent*) echo "history is missing" >&2; exit 1;; esac\nexec {shutil.which("git")} "$@"\n')
+        fake.chmod(0o755)
+        self.env["PATH"] = f"{fake.parent}:{self.env['PATH']}"
+        report = self.sonar(code=1)
+        self.assertEqual(report["verdict"], "NotReady")
+        self.assertIn("couldn't tell whether main broke checkout", report["summary"])
+
+    def test_blames_the_agent_when_its_work_never_passed(self):
+        self.fix_the_clash()
+        self.edit("search", "search.py", "word.lower()", "word.upper()")
+        self.commit("First")
+        self.assertEqual(self.broken_by()[0], {})
+
     def test_tells_apart_agents_whose_folders_share_a_name(self):
         self.sh("git worktree add -q --detach ../x/shop; git worktree add -q --detach ../y/shop")
         self.fix_the_clash()

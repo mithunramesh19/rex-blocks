@@ -20,6 +20,15 @@ test "the screen shows the verdict, the agents, who needs you and the reason" {
     let screen = shown(sample(.Clash), 120, 34)
     for words in ["✕ CLASH", "› checkout", "✕ pricing", "needs you", "ImportError"] { assert screen.contains(words) }
 }
+test "the list says when a change to main broke an agent, and only then" {
+    let report = sample(.NotReady)
+    report.agents[0].alone = .Fails
+    assert !shown(report, 120, 34).contains("broken by main")
+    report.agents[0].broken_by = "\"Merge pricing\" (1a2b3c4)"
+    assert shown(report, 120, 34).contains("! broken by main")
+    report.agents[0].alone = .Conflicts
+    assert shown(report, 120, 34).contains("can't merge")
+}
 test "a narrow pane keeps the facts and drops the sonar" {
     let screen = shown(sample(.Clash), 60, 20)
     assert screen.contains("✕ CLASH") && screen.contains("ImportError")

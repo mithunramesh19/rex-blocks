@@ -26,6 +26,59 @@ priv fn try_group(repo: Repo, mut report: Report, group: Vec<str>, live: bool) -
     Outcome { broken: !tested.passed, evidence: tested.evidence.clone() }
 }
 
+/// How an agent's work does on some version of main. Unknown means the tests would have to run.
+@derive(Eq, Copy)
+priv enum Fit { Fine, Broken, Unknown }
+
+priv fn fit(repo: Repo, agent: Agent) -> Fit needs { std.sys.Process, std.sys.Fs } fails { Trouble, std.sys.IoError } {
+    match combine(repo, [agent.snapshot.clone()])? {
+        .Conflict(_) => .Broken
+        // For work that conflicts with main now, the question is only when that began.
+        .Tree(tree) => if agent.alone == .Conflicts { .Fine } else { match remembered(repo, tree) {
+            .Some(old) => if old.passed { .Fine } else { .Broken }
+            .None => .Unknown
+        } }
+    }
+}
+
+/// Says which change to main broke work that fails or conflicts on main as it is now. Gives back
+/// nothing if main hasn't moved, or if the work fails where the agent started.
+///
+/// Tests can be slow, so it runs them only there. For the versions of main in between it uses
+/// results Sonar already has, and if those leave a gap it says how many changes it could be.
+priv fn who_broke(repo: Repo, report: Report, agent: Agent, live: bool) -> str
+    needs { std.sys.Process, std.sys.Fs, std.sys.Stdio } fails { Trouble, std.sys.IoError } {
+    let steps = steps_of_main(repo, agent.snapshot)?
+    if steps.len() == 1 { return "" }
+    let then = repo.clone()
+    then.main = steps[0].clone()
+    let start = fit(then, agent)?
+    if start == .Unknown {
+        if live {
+            send(Report { verdict: .Testing, summary: "Checking whether a change to ${report.main} broke ${agent.name}.", testing: [], ..report.clone() })?
+        }
+        // On the commit it started from, the agent's work is exactly its own files.
+        if combine(then, [agent.snapshot.clone()])? is .Tree(tree) && run_tests(then, tree)?.passed { start = .Fine }
+    }
+    if start != .Fine { return "" }
+    // Walk back from now to the newest version that is fine. `broken` is the oldest one before
+    // any gap, so the change is one of those after `i`, up to and including `broken`.
+    let broken = steps.len() - 1
+    let gap = false
+    let i = broken - 1
+    while i > 0 {
+        then.main = steps[i].clone()
+        match fit(then, agent)? {
+            .Fine => { break }
+            .Broken => { if !gap { broken = i } }
+            .Unknown => { gap = true }
+        }
+        i -= 1
+    }
+    let last = title(repo, steps[broken])?
+    if broken - i == 1 { last } else { "one of the ${broken - i} changes up to $last" }
+}
+
 /// Checks main, then each agent alone, then everyone who passed alone together. If that
 /// last step breaks, finds the agents responsible.
 pub fn check(repo: Repo, move agents: Vec<Agent>, live: bool) -> Report
@@ -78,6 +131,18 @@ pub fn check(repo: Repo, move agents: Vec<Agent>, live: bool) -> Report
     } else {
         report.verdict = if failing.is_empty() && conflicting.is_empty() { .Clear } else { .NotReady }
         report.summary = no_clash_sentence(ready, failing, conflicting, report.conflict_files)
+    }
+    for i in 0..report.agents.len() {
+        let agent = report.agents[i].clone()
+        if agent.alone != .Fails && agent.alone != .Conflicts { continue }
+        // The verdict holds even if this can't be worked out, so say so and carry on.
+        let cause = who_broke(repo, report, agent, live) catch {
+            Trouble { message } => { report.summary.push(" Sonar couldn't tell whether ${report.main} broke ${agent.name}: $message"); "" }
+            std.sys.IoError { kind, path } => fail std.sys.IoError { kind, path }
+        }
+        let before = if agent.alone == .Conflicts { "merged cleanly" } else { "passed" }
+        if !cause.is_empty() { report.summary.push(" ${agent.name} $before until ${report.main} got $cause.") }
+        report.agents[i].broken_by = cause
     }
     report.testing = []
     report.summary.push(unchecked_sentence(repo.uncommitted))
