@@ -78,13 +78,15 @@ failing by itself doesn't do that, because it's normal in the middle of the work
 ## For agents
 
 Run `sonar --json` in your worktree before you say you're done. In your worktree, the exit code is only
-about your work: 0 if it fits, 1 if it breaks something, and 2 if Sonar couldn't check it. **2 doesn't mean your
-code is wrong. Don't change code because of it.**
+about your work: 0 if it passes together with everyone's, 1 if it breaks something, and 2 if Sonar couldn't
+check it, or couldn't check it with everyone's. **2 doesn't mean your code is wrong. Don't change code because of
+it.** In the main folder, the exit code is about everyone: 0 only if nothing is wrong.
 
 | Field | Meaning |
 | --- | --- |
 | `you` | Your name in this report, from the folder you're in. Empty in the main folder |
 | `next` | What to do about your work |
+| `not_tested_with` | If your work passes: the agents it hasn't been tested with, because they have a problem of their own. You may still clash with them |
 | `verdict` | For everyone: `Clear`, `Clash`, `NotReady`, `MainBroken` or `CouldNotCheck` |
 | `summary` | Everything in a sentence or two |
 | `problems` | Each has a `kind`, the `agents` it's about, a `reason`, and `evidence` (the end of the test output) or `conflict_files`. The kinds are `Clash`, `Conflicts` (with main), `Fails` (alone), `CouldNotCheck` and `Flaky`. No `agents` means it's about main or the computer. If main is flaky, `agents` has main's name |

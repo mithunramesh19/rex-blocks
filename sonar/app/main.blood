@@ -17,7 +17,7 @@ A test run is stopped after 10 minutes. To change that, in seconds:
   git config sonar.timeout 120
 
 Exit codes for --json: 0 all clear, 1 something breaks, 2 Sonar couldn't check.
-In an agent's folder, they're only about that agent's work.
+In an agent's folder, they're only about that agent's work, and 0 means it passed with everyone's.
 """
 
 /// Reads what the screen wants from Rex, one line at a time.
