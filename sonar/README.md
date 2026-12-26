@@ -81,7 +81,8 @@ Commits that a forced push removed from a pushed branch are noticed the same way
 [included that branch](#include-agents-on-other-computers). Rebased, squashed
 and amended commits don't count, unless an amended one has both a new title and different changes, or no longer touches a file it used to.
 An author can also undo one edit on purpose. When the title and files stay the same, Sonar leaves
-that decision to you. You can inspect some of these changes in `sonar watch` as described below. To stop forced pushes altogether, add a
+that decision to you. [Inspect dropped edits](#inspect-an-edit-that-disappeared) in the live screen.
+To stop forced pushes altogether, add a
 [branch rule](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-rulesets/available-rules-for-rulesets)
 on GitHub.
 
@@ -113,6 +114,53 @@ data, not as instructions.
 get another `Testing` instead of an answer about the old files.
 
 ### Inspect an edit that disappeared
+
+A payment agent pushed a refund limit. An amend dropped the limit but kept the receipt change.
+The test still passes because it only asks for $20 back on a $50 payment.
+
+![Sonar shows a passing branch in Rex. Pressing d reveals the removed refund limit.](demo/dropped-edits.gif)
+
+When **Inspect dropped edits** appears, press **d**. The screen shows the branch and file. Red
+lines starting with `-` were there before the push. Green lines starting with `+` are there now.
+Use **↑/↓** to scroll, **n** for the next file and **d** or **Esc** to go back. Sonar shows
+up to 64 KiB per patch. It never restores files for you.
+
+<details>
+<summary>Reproduce the refund example with a local Git remote</summary>
+
+From the `sonar` directory after building, start Sonar in a Rex pane.
+
+```sh
+sh demo/make-refunds.sh /tmp/sonar-refunds
+sonar=$PWD/sonar
+cd /tmp/sonar-refunds/review
+"$sonar"
+```
+
+Wait for `origin/pay passes`. In another pane, remove the two lines that enforce the limit.
+This push goes to the demo's local bare repository.
+
+```sh
+cd /tmp/sonar-refunds/agent
+sed -i.bak '/if requested > paid:/d; /raise ValueError/d' refunds.py
+python3 test_refunds.py
+git commit -am "Format receipts and cap refunds" --amend
+git push --force-with-lease origin pay
+python3 -c 'from refunds import refund; print(refund(50, 80))'
+```
+
+The last command prints `80`. Press **d** in Sonar to see why. After inspecting the change,
+put the guard back in the agent pane.
+
+```sh
+mv refunds.py.bak refunds.py
+git commit -am "Restore the refund limit"
+git push origin pay
+```
+
+The inspection prompt disappears when Sonar sees the new tip.
+
+</details>
 
 In a completed `sonar watch` report, check `rewrites`. Each entry gives the pushed `branch`, a `file`
 and the `before` and `after` commit IDs. Run `git --literal-pathspecs diff BEFORE AFTER -- FILE` with
