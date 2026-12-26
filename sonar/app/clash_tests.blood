@@ -31,7 +31,18 @@ test "two clashing agents among 64 are found in few test runs" {
             let runs: u64 = 0
             let clash = smallest_clash(everyone) { group => runs += 1; group.contains("agent $a") && group.contains("agent $b") }
             assert clash == ["agent $a", "agent $b"]
+            // Halving needs up to 25. One at a time needs up to 188. Testing main, each agent
+            // and everyone together comes on top of this.
             assert runs <= 40
         }
     }
+}
+
+test "a clash that needs all 64 agents costs at most twice the agents" {
+    let everyone = ["agent $i" for i in 0..64u64]
+    let runs: u64 = 0
+    // No group can be ruled out here, so this is where halving does worst.
+    let clash = smallest_clash(everyone) { group => runs += 1; group.len() == 64 }
+    assert clash == everyone
+    assert runs <= 128
 }
