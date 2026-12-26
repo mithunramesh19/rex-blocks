@@ -91,3 +91,12 @@ pub fn no_clash_sentence(ready: Vec<str>, failing: Vec<str>, conflicting: Vec<st
     if !good.is_empty() { parts.push(good) }
     std.text.join(parts, " ")
 }
+
+/// Warns about work in the main folder. Without this, agents that share it would seem all clear.
+pub fn unchecked_sentence(files: u64) -> str {
+    match files {
+        0 => ""
+        1 => " Not checked: 1 uncommitted file in the main folder."
+        _ => " Not checked: $files uncommitted files in the main folder."
+    }
+}

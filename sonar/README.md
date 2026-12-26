@@ -130,7 +130,7 @@ which Docker uses on Apple silicon Macs, but nobody has tried them here.
 - **It only sees this repo's worktrees.** Agents that share a folder count as one, and separate clones
   are missed.
 - **Main is whatever branch the main folder is on.** Changes there are left out until they're
-  committed.
+  committed, and `summary` says so. Agents working there need a worktree to be checked.
 - **It has to write to the repo's `.git`.** An agent in a sandbox that forbids this can't run it.
 - **If Git can't save one agent's files, the whole check stops** and says why.
 - **The screen doesn't scroll.** If your agents don't fit, use `--json`.
