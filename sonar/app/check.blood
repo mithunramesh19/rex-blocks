@@ -41,6 +41,7 @@ pub fn check(repo: Repo, move agents: Vec<Agent>, live: bool) -> Report
         report.summary = "${repo.branch} fails the tests before any agent's work is added."
         report.evidence = main.evidence.clone()
         report.testing = []
+        report.summary.push(unchecked_sentence(repo.uncommitted))
         return report
     }
     let ready: Vec<str> = []
@@ -79,6 +80,7 @@ pub fn check(repo: Repo, move agents: Vec<Agent>, live: bool) -> Report
         report.summary = no_clash_sentence(ready, failing, conflicting, report.conflict_files)
     }
     report.testing = []
+    report.summary.push(unchecked_sentence(repo.uncommitted))
     report
 }
 
@@ -91,7 +93,7 @@ pub fn watch(folder: str, scratch: str) needs { std.sys.Process, std.sys.Fs, std
         let next = try {
             let repo = open_repo(folder, scratch)?
             let agents = find_agents(repo)?
-            let work = "${repo.main} ${repo.test_command} ${std.text.join(["${a.name} ${a.snapshot}" for a in agents], " ")}"
+            let work = "${repo.main} ${repo.uncommitted} ${repo.test_command} ${std.text.join(["${a.name} ${a.snapshot}" for a in agents], " ")}"
             if work != checked {
                 let report = check(repo, move agents, true)?
                 checked = work

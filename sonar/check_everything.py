@@ -77,6 +77,16 @@ class Shop(unittest.TestCase):
         report = self.sonar()
         self.assertEqual((report["verdict"], report["summary"]), ("Clear", "checkout, pricing and search work together."))
 
+    def test_says_when_work_in_the_main_folder_was_not_checked(self):
+        self.fix_the_clash()
+        # A worktree inside the main folder is an agent, not uncommitted work.
+        self.sh("git worktree add -q -b inside agents/inside")
+        self.assertNotIn("Not checked", self.sonar()["summary"])
+        self.edit("main", "prices.py", "return", "return  ")
+        self.assertIn("Not checked: 1 uncommitted file in the main folder.", self.sonar()["summary"])
+        pathlib.Path(self.shop, "main/new.py").write_text("")
+        self.assertIn("Not checked: 2 uncommitted files in the main folder.", self.sonar()["summary"])
+
     def test_names_the_file_when_git_cannot_merge(self):
         self.edit("search", "prices.py", '"mug": 9', '"mug": 10')
         self.edit("search", "test_shop.py", "13", "14")
@@ -242,6 +252,8 @@ class Shop(unittest.TestCase):
             self.assertEqual(next(v for v in verdicts if v != "Testing"), "Clash")
             self.fix_the_clash()
             self.assertEqual(next(v for v in verdicts if v not in ("Testing", "Clash")), "Clear")
+            pathlib.Path(self.shop, "main/new.py").write_text("")
+            self.assertIn("Not checked: 1 uncommitted file", json.loads(watch.stdout.readline())["summary"])
         finally:
             watch.terminate()
             watch.wait()
