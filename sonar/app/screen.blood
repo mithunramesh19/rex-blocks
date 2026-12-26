@@ -74,7 +74,7 @@ priv fn write_at(canvas: batatui.Canvas, p: batatui.Point, below: u64, words: st
     let _ = b.write(batatui.rect(area.x + left, area.y + dot.1 / 4 + below, wide, 1).intersection(area), words, style)
 }
 
-priv fn draw_sonar(report: Report, selected: u64, tick: u64, area: batatui.Rect, mut b: batatui.Buffer) {
+priv fn draw_sonar(report: Report, selected: str, tick: u64, area: batatui.Rect, mut b: batatui.Buffer) {
     if area.w < 20 || area.h < 9 { return }
     // Terminal characters are about twice as tall as they are wide. This keeps circles round.
     let reach = 1.2
@@ -104,29 +104,35 @@ priv fn draw_sonar(report: Report, selected: u64, tick: u64, area: batatui.Rect,
             canvas.segment(center, places[i], .Rgb(36, 110, 82), .None)
         }
     }
-    let middles: Vec<batatui.Point> = []
-    for i in 0..count {
-        for j in i + 1..count {
-            if report.clash.contains(report.agents[i].name) && report.clash.contains(report.agents[j].name) {
-                middles.push(draw_clash(mut canvas, places[i], places[j]))
-            }
+    let clashing = [places[i] for i in 0..count if report.clash.contains(report.agents[i].name)]
+    let label = batatui.Style { fg: DEEP, bg: BAD, add: batatui.BOLD }
+    if clashing.len() == 2 {
+        let middle = draw_clash(mut canvas, clashing[0], clashing[1])
+        canvas.layer(mut b)
+        write_at(canvas, middle, 0, " break together ", label, mut b)
+    } else {
+        // A line between two of three agents would say that those two break, and they don't.
+        // So a larger group meets at main instead.
+        for p in clashing {
+            for shift in [-0.012f64, 0.0, 0.012] { canvas.segment(batatui.point(shift, 0.0), batatui.point(p.x + shift, p.y), BAD, .None) }
         }
+        canvas.layer(mut b)
+        if clashing.len() > 2 { write_at(canvas, center, 1, " break as a group of ${clashing.len()} ", label, mut b) }
     }
-    canvas.layer(mut b)
-
-    for p in middles { write_at(canvas, p, 0, " break together ", batatui.Style { fg: DEEP, bg: BAD, add: batatui.BOLD }, mut b) }
     write_at(canvas, center, 0, " ${report.main} ", bold(if report.verdict == .MainBroken { BAD } else { PLAIN }), mut b)
-    for i in 0..count {
+    // The clashing agents go last, so that no other name covers theirs.
+    for in_clash in [false, true] { for i in 0..count {
         let agent = report.agents[i]
+        if report.clash.contains(agent.name) != in_clash { continue }
         let (words, color) = alone_look(agent.alone)
         let mark = std.text.next_grapheme(words, 0)
         let icon = words[0..mark].clone()
         if report.clash.contains(agent.name) { icon = "✕"; color = BAD }
         if report.testing.contains(agent.name) { icon = "◌"; color = WAIT }
-        let style = if i == selected { batatui.Style { fg: DEEP, bg: color, add: batatui.BOLD } } else { bold(color) }
+        let style = if agent.name == selected { batatui.Style { fg: DEEP, bg: color, add: batatui.BOLD } } else { bold(color) }
         write_at(canvas, places[i], 0, " $icon ${agent.name} ", style, mut b)
         if agent.status == "blocked" { write_at(canvas, places[i], 1, " needs you ", bold(WAIT), mut b) }
-    }
+    } }
 }
 
 /// Writes wrapped text at the top of `area` and gives back the space left under it.
@@ -137,7 +143,7 @@ priv fn write_text(words: str, style: batatui.Style, area: batatui.Rect, mut b: 
     batatui.rect(area.x, area.y + height, area.w, area.h - height)
 }
 
-priv fn draw_facts(report: Report, selected: u64, area: batatui.Rect, mut b: batatui.Buffer) {
+priv fn draw_facts(report: Report, selected: str, area: batatui.Rect, mut b: batatui.Buffer) {
     let (title, color) = verdict_look(report.verdict)
     let rest = write_text(title, bold(color), area, mut b)
     let now = if report.testing.is_empty() { report.summary.clone() }
@@ -147,12 +153,12 @@ priv fn draw_facts(report: Report, selected: u64, area: batatui.Rect, mut b: bat
         let agent = report.agents[i]
         let row = batatui.Rect { h: batatui.min(1, rest.h), ..rest }
         let (words, shade) = if agent.needs.is_empty() { alone_look(agent.alone) } else { ("! needs others", WAIT) }
-        let pointer = if i == selected { "›" } else { " " }
+        let pointer = if agent.name == selected { "›" } else { " " }
         b.write(row, "$pointer ${agent.name}", bold(if report.clash.contains(agent.name) { BAD } else { PLAIN }))
         b.write(row.column_from(16), words, batatui.fg(shade))
         b.write(row.column_from(33), status_words(agent), batatui.fg(if agent.status == "blocked" { WAIT } else { QUIET }))
         rest = batatui.rect(rest.x, rest.y + row.h, rest.w, rest.h - row.h)
-        if i == selected && !agent.changed_files.is_empty() {
+        if agent.name == selected && !agent.changed_files.is_empty() {
             let files = batatui.Rect { x: rest.x + 2, w: batatui.sub(rest.w, 2), ..rest }
             let under = write_text(names(agent.changed_files), batatui.fg(QUIET), files, mut b)
             rest = batatui.rect(rest.x, under.y, rest.w, under.h)
@@ -172,8 +178,8 @@ priv fn batatui.Rect.column_from(r: batatui.Rect, n: u64) -> batatui.Rect {
     batatui.rect(r.x + batatui.min(n, r.w), r.y, batatui.sub(r.w, n), r.h)
 }
 
-/// Draws the whole screen. `tick` only turns the sweep.
-pub fn draw(report: Report, selected: u64, tick: u64, mut b: batatui.Buffer) {
+/// Draws the whole screen. `selected` is an agent's name, and `tick` only turns the sweep.
+pub fn draw(report: Report, selected: str, tick: u64, mut b: batatui.Buffer) {
     let area = b.area
     b.paint(area, batatui.Style { fg: PLAIN, bg: DEEP })
     let rows = batatui.split(area, .Vertical, [.Length(1), .Fill(1), .Length(1)], 0)
