@@ -11,12 +11,13 @@ namespace sonar
 @derive(std.Json) priv struct StatusList { records: Vec<Status> = [] }
 @derive(std.Json) priv struct Status { state: str, app: str = "" }
 
-/// Asks Rex a question, and gives "{}" if there's no Rex to answer.
+/// Asks Rex a question, and gives "{}" if there's no Rex to answer, or it takes over 3 seconds.
+/// Panes are an extra, so a Rex that's stuck mustn't hold up the check.
 priv fn ask(args: Vec<str>) -> str needs { std.sys.Process } {
     // REX_BLOCK would limit the search to the session Sonar runs in.
     let all: Vec<str> = ["-u", "REX_BLOCK", "rex", "--autostart=false"]
     for a in args { all.push(a.clone()) }
-    let answer = run("env", move all, "", false) catch { Trouble { .. } => { return "{}" } }
+    let answer = run_for(3, "env", move all, "", false) catch { Trouble { .. } => { return "{}" } }
     if answer.ok { answer.output.clone() } else { "{}" }
 }
 
