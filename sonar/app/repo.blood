@@ -67,7 +67,8 @@ priv fn take_snapshot(repo: Repo, folder: str) -> str needs { std.sys.Process } 
     let index = "${repo.scratch}/${folder.replace("/", "_")}.index"
     // Starting from a copy of the agent's staged files keeps any it added despite .gitignore.
     let own = git(folder, "", ["rev-parse", "--path-format=absolute", "--git-path", "index"])?
-    must("cp", ["$own", "$index"])?
+    // Git rereads files changed since the list was saved, so the copy has to keep the saved time (-p).
+    must("cp", ["-p", "$own", "$index"])?
     git(folder, index, ["add", "--all"])?
     let tree = git(folder, index, ["write-tree"])?
     git(folder, "", ["commit-tree", "$tree", "-p", "HEAD", "-m", "sonar snapshot"])?

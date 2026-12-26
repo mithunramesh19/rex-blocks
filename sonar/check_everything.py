@@ -222,6 +222,17 @@ class Shop(unittest.TestCase):
         search = next(a for a in self.sonar()["agents"] if a["name"] == "search")
         self.assertIn("local.cfg", search["changed_files"])
 
+    def test_sees_an_edit_made_right_after_staging(self):
+        notes = pathlib.Path(self.shop, "search/notes.txt")
+        # Git compares sizes and whole seconds, so stage and edit within one second, then look in the next.
+        time.sleep(1 - time.time() % 1)
+        notes.write_text("old")
+        self.sh("git add notes.txt", "search")
+        notes.write_text("new")
+        time.sleep(1 - time.time() % 1)
+        search = next(a for a in self.sonar(code=1)["agents"] if a["name"] == "search")
+        self.assertEqual(self.sh(f"git show {search['snapshot']}:notes.txt"), "new")
+
     def test_tests_every_file_when_main_hides_some(self):
         self.fix_the_clash()
         self.sh("git sparse-checkout set --no-cone '/*' '!/prices.py'")
