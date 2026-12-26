@@ -43,6 +43,15 @@ priv fn needed_by(repo: Repo, mut report: Report, name: str, together: Vec<str>,
     }?
 }
 
+/// Whether main still passes after each merge, if these agents merge one at a time in this order.
+priv fn passes_at_each_step(repo: Repo, mut report: Report, order: Vec<str>, live: bool) -> bool
+    needs { std.sys.Process, std.sys.Fs, std.sys.Stdio } fails { Trouble, std.sys.IoError } {
+    for count in 1..=order.len() {
+        if try_group(repo, mut report, order.slice(0, count), live)?.broken { return false }
+    }
+    true
+}
+
 /// Checks main, then each agent alone, then everyone who passed alone together. If that
 /// last step breaks, finds the agents responsible. If not, sees whether the agents that fail
 /// alone were only waiting for someone else's work.
@@ -97,8 +106,12 @@ pub fn check(repo: Repo, move agents: Vec<Agent>, live: bool) -> Report
         while i < report.agents.len() {
             let name = report.agents[i].name.clone()
             if report.agents[i].alone == .Fails && !together.contains(name) {
-                report.agents[i].needs = needed_by(repo, mut report, name, together, live)?
-                if !report.agents[i].needs.is_empty() {
+                let needs = needed_by(repo, mut report, name, together, live)?
+                report.agents[i].needs_checked = true
+                if !needs.is_empty() {
+                    // They pass with this agent, but could still break main while it's missing.
+                    if passes_at_each_step(repo, mut report, needs, live)? { report.agents[i].merge_first = needs.clone() }
+                    report.agents[i].needs = needs
                     // An agent already set aside may need this one, so look at them all again.
                     together.push(name)
                     i = 0
@@ -115,7 +128,7 @@ pub fn check(repo: Repo, move agents: Vec<Agent>, live: bool) -> Report
         }
         report.verdict = if failing.is_empty() && conflicting.is_empty() { .Clear } else { .NotReady }
         report.summary = no_clash_sentence(ready, broken, conflicting, report.conflict_files)
-        for agent in report.agents { report.summary.push(needs_sentence(agent)) }
+        for agent in report.agents { report.summary.push(needs_sentence(agent, repo.branch)) }
     }
     report.testing = []
     report.summary.push(unchecked_sentence(repo.uncommitted))

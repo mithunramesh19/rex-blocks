@@ -31,8 +31,11 @@ test "an agent waiting for someone else's work doesn't look broken" {
     assert shown(report, 60, 20).contains("! fails alone")
     report.agents[1].needs = ["checkout"]
     assert shown(report, 60, 20).contains("! needs others")
-    assert needs_sentence(report.agents[1]) == " pricing fails alone but passes with checkout. Merge checkout first."
-    assert needs_sentence(report.agents[0]) == ""
+    assert needs_sentence(report.agents[0], "main") == ""
+    let waiting = Agent { name: "web", folder: "/c", needs: ["a", "b"] }
+    assert needs_sentence(waiting, "main") == " web fails alone but passes with a and b. But merging a, then b first would break main on the way."
+    waiting.merge_first = ["a", "b"]
+    assert needs_sentence(waiting, "main") == " web fails alone but passes with a and b. Merge a, then b first."
 }
 test "no pane size makes drawing fail" {
     for wide in 1..130u64 { for high in [1u64, 2, 3, 5, 10, 40] {

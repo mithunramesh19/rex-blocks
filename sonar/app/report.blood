@@ -35,6 +35,11 @@ pub struct Agent {
     pub alone: Alone = .Untested
     /// If it fails alone, the agents whose unfinished work makes it pass.
     pub needs: Vec<str> = []
+    /// Whether Sonar looked for `needs`. It doesn't during a clash.
+    pub needs_checked: bool = false
+    /// The agents in `needs`, in an order where main passes after each merge. Empty if the order
+    /// Sonar tried breaks main on the way.
+    pub merge_first: Vec<str> = []
     /// The Rex pane's ID, or empty.
     pub pane: str = ""
     /// What the program in that pane told Rex: working, blocked, done, idle or error.
@@ -95,9 +100,11 @@ pub fn no_clash_sentence(ready: Vec<str>, failing: Vec<str>, conflicting: Vec<st
 }
 
 /// Tells an agent waiting for someone else's work apart from one that's broken.
-pub fn needs_sentence(agent: Agent) -> str {
+pub fn needs_sentence(agent: Agent, main: str) -> str {
     if agent.needs.is_empty() { return "" }
-    " ${agent.name} fails alone but passes with ${names(agent.needs)}. Merge ${names(agent.needs)} first."
+    let advice = if agent.merge_first.is_empty() { "But merging ${std.text.join(agent.needs, ", then ")} first would break ${main} on the way." }
+        else { "Merge ${std.text.join(agent.merge_first, ", then ")} first." }
+    " ${agent.name} fails alone but passes with ${names(agent.needs)}. $advice"
 }
 
 /// Warns about work in the main folder. Without this, agents that share it would seem all clear.

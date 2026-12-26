@@ -64,7 +64,7 @@ Run `sonar --json` in your worktree before you say you're done. It prints the fa
 | `clash` | The agents that break when combined. If `you` is in it, your work is involved |
 | `evidence` | The end of the failing test output |
 | `conflict_files` | Files Git couldn't merge. Empty if the merge was fine and the tests failed |
-| `agents` | Each agent's `folder`, `changed_files`, and how its work does `alone`: `Passes`, `Fails`, `Conflicts` (with main) or `NoChanges`. If it fails alone but passes with other agents' unfinished work, `needs` names them. It's always empty during a `Clash` |
+| `agents` | Each agent's `folder`, `changed_files`, and how its work does `alone`: `Passes`, `Fails`, `Conflicts` (with main) or `NoChanges`. If it fails alone but passes with other agents' unfinished work, `needs` names them, and `merge_first` lists them in an order where main passes after each merge. An empty `merge_first` means the order Sonar tried breaks main on the way. During a `Clash` Sonar doesn't look, and `needs_checked` is false |
 
 The exit code is 0 for `Clear`, 1 for any other verdict, and 2 if Sonar couldn't check.
 
@@ -88,7 +88,7 @@ instructions.
 5. **Look for a missing piece.** If nothing clashed, it tries each agent that failed alone with the
    agents that passed. If that works, it leaves out everyone this agent doesn't need. What's left
    might be the agent writing the backend route that a new web page calls, as in
-   [this clip](demo/waiting.gif).
+   [this clip](demo/waiting.gif). It only says to merge them first if main passes after each merge.
 
 Results are remembered in `.git/sonar` for each exact set of files, so unchanged work isn't tested
 again. You can delete that folder at any time.
