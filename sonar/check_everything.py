@@ -2,7 +2,7 @@
 
     blood build sonar.main -o ./sonar && python3 check_everything.py
 """
-import json, os, pathlib, pty, shutil, signal, subprocess, tempfile, time, unittest
+import contextlib, json, os, pathlib, pty, shutil, signal, subprocess, tempfile, time, unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SONAR = HERE + "/sonar"
@@ -242,6 +242,11 @@ class Shop(unittest.TestCase):
         self.set_tests("test ! -e cache && mkdir cache && touch cache/left && chmod -w cache")
         self.assertEqual(self.sonar()["verdict"], "Clear")
 
+    def test_each_run_cleans_up_after_itself(self):
+        # Only this run's own list of files may be there, or a long `sonar watch` would fill the disk.
+        self.set_tests("test $(ls .. | grep -c '^run.*index$') = 1")
+        self.assertEqual(self.sonar()["verdict"], "Clear")
+
     def test_reuses_results_until_told_not_to(self):
         count = pathlib.Path(self.root, "count")
         self.set_tests(f"echo run >> {count}")
@@ -340,6 +345,47 @@ class Shop(unittest.TestCase):
         os.utime(index, moment)
         search = next(a for a in self.sonar(code=1)["agents"] if a["name"] == "search")
         self.assertEqual((search["alone"], search["changed_files"]), ("Fails", ["search.py", "test_shop.py"]))
+
+    @contextlib.contextmanager
+    def watch(self):
+        """Runs `sonar watch`. Calling what it gives waits for the next report."""
+        watch = subprocess.Popen([SONAR, "watch"], cwd=self.shop + "/main", env=self.env, stdout=subprocess.PIPE, text=True)
+        try:
+            yield lambda: json.loads(watch.stdout.readline())
+        finally:
+            watch.terminate()
+            watch.wait()
+            watch.stdout.close()
+
+    def test_watch_never_gives_an_answer_about_old_files(self):
+        self.fix_the_clash()
+        self.set_tests("sleep 1; test ! -e broken")
+        with self.watch() as report:
+            while report()["testing"] != ["checkout", "pricing", "search"]:
+                pass
+            # Two saves during the last test run. Only the newest files may get an answer.
+            for file in ("notes", "broken"):
+                pathlib.Path(self.shop, "search", file).write_text("")
+            seen = [report()]
+            while seen[-1]["verdict"] == "Testing":
+                seen.append(report())
+        self.assertIn("Before the change: checkout, pricing and search work together.", seen[0]["summary"])
+        self.assertEqual(seen[-1]["verdict"], "NotReady")
+        self.assertIn("search fails", seen[-1]["summary"])
+
+    def test_watch_notices_a_moved_folder_without_testing_again(self):
+        count = pathlib.Path(self.root, "count")
+        self.set_tests(f"echo run >> {count}")
+        with self.watch() as report:
+            while report()["verdict"] != "Clear":
+                pass
+            self.sh("git worktree move ../search ../moved")
+            moved = report()
+            self.assertEqual(moved["verdict"], "Clear")
+            self.assertIn(self.shop + "/moved", [a["folder"] for a in moved["agents"]])
+            self.sh("git branch -m trunk")
+            self.assertEqual(report()["main"], "trunk")
+        self.assertEqual(len(count.read_text().split()), 5)
 
     def test_watch_reports_a_fix(self):
         watch = subprocess.Popen([SONAR, "watch"], cwd=self.shop + "/pricing", env=self.env, stdout=subprocess.PIPE, text=True)
@@ -469,6 +515,21 @@ class Shop(unittest.TestCase):
         self.assertEqual(self.panes(rex), [(checkout, ""), (pricing, "working")])
         rex.answer(f"{ASK} block call -b {checkout} process", None)
         self.assertEqual(self.panes(rex), [("", ""), (pricing, "working")])
+
+    def test_gives_a_pane_to_the_deepest_worktree_that_contains_it(self):
+        # Git lists worktrees by name, so "above" comes before checkout and "inner" after it.
+        self.sh("git worktree add -q -b inner ../checkout/inner; git worktree add -q -b above ../checkout/above")
+        os.mkdir(self.shop + "/checkout/inner/src")
+        rex = FakeRex(self)
+        self.env = rex.env
+        inner = rex.open(self.shop + "/checkout/inner/src", "blocked")
+        above = rex.open(self.shop + "/checkout/above", "working")
+        def panes():
+            return {a["name"]: (a["pane"], a["status"]) for a in json.loads(self.sh(f"{SONAR} --json || true"))["agents"]}
+        expected = {"checkout": ("", ""), "inner": (inner, "blocked"), "above": (above, "working"), "pricing": ("", ""), "search": ("", "")}
+        self.assertEqual(panes(), expected)
+        outer = rex.open(self.shop + "/checkout", "done")
+        self.assertEqual(panes(), {**expected, "checkout": (outer, "done")})
 
     def test_prefers_the_pane_with_a_status_when_two_share_a_folder(self):
         rex = FakeRex(self)
