@@ -57,7 +57,7 @@ Run `sonar --json` in your worktree before you say you're done.
 | `clash` | The agents that break when combined. If `you` is in it, your work is involved |
 | `evidence` | The end of the failing test output |
 | `conflict_files` | Files Git couldn't merge. Empty if the merge was fine and the tests failed |
-| `agents` | Each agent's `folder`, `changed_files`, and how its work does `alone`: `Passes`, `Fails`, `Conflicts` (with main) or `NoChanges` |
+| `agents` | Each agent's `folder`, `changed_files`, [Rex](https://www.superlogical.com/rex) `pane` and `status` if it has one, and how its work does `alone`: `Passes`, `Fails`, `Conflicts` (with main) or `NoChanges` |
 
 The exit code is 0 for `Clear`, 1 for any other verdict, and 2 if Sonar couldn't check.
 
@@ -85,6 +85,7 @@ again. You can delete that folder at any time.
 | [clash.blood](app/clash.blood) | Finds the agents that matter (step 4) |
 | [repo.blood](app/repo.blood) | Saves, merges and tests work with Git (steps 1 to 3) |
 | [check.blood](app/check.blood) | Runs the four steps in order, and repeats them when files change |
+| [panes.blood](app/panes.blood) | Asks Rex which pane each agent is in, and whether it needs you |
 | [report.blood](app/report.blood) | The facts, as JSON |
 | [main.blood](app/main.blood) | Reads the command line |
 | [shell.blood](app/shell.blood) | Runs other programs and cleans their output |
@@ -94,12 +95,12 @@ again. You can delete that folder at any time.
 ```sh
 blood test sonar --release    # includes every way four agents' work can break together
 blood build sonar.main -o ./sonar
-python3 check_everything.py   # real Git repositories
+python3 check_everything.py   # real Git repositories, a fake Rex, and the real one if you have it
 ```
 
 ## What it doesn't do
 
-- **It never changes an agent's work.** It doesn't merge into a branch or edit files.
+- **It never changes an agent's work.** It doesn't type into panes, merge into a branch or edit files.
 - **It doesn't isolate your tests.** They run agents' unfinished code with your permissions, as they
   would in the worktree. Two runs at once, such as yours and an agent's, can break each other if the
   tests need a fixed port or a shared database.

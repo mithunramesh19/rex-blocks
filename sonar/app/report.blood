@@ -24,7 +24,7 @@ pub enum Alone {
     Conflicts
 }
 
-/// One agent, which is a Git worktree.
+/// One agent: a Git worktree, plus the Rex pane working in it if there is one.
 @derive(std.Json, Eq)
 pub struct Agent {
     pub name: str
@@ -32,6 +32,10 @@ pub struct Agent {
     pub changed_files: Vec<str> = []
     /// How main plus only this agent's work does.
     pub alone: Alone = .Untested
+    /// The Rex pane's ID, or empty.
+    pub pane: str = ""
+    /// What the program in that pane told Rex: working, blocked, done, idle or error.
+    pub status: str = ""
     /// A commit holding the agent's unfinished work. It's on no branch.
     pub snapshot: str = ""
 }
