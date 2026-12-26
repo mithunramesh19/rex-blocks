@@ -295,6 +295,16 @@ class Shop(unittest.TestCase):
         self.assertEqual(self.kinds(report), [("Clash", ["checkout", "pricing"]), ("CouldNotCheck", ["search"])])
         self.assertIn("limit is 5 seconds", report["problems"][1]["reason"])
 
+    def test_blames_nobody_when_only_the_combined_tests_hang(self):
+        self.fix_the_clash()
+        self.sh("git config sonar.timeout 3")
+        for agent in ("pricing", "search"):
+            pathlib.Path(self.shop, agent, "uses-" + agent).touch()
+        self.set_tests("test ! -e uses-pricing || test ! -e uses-search || sleep 46.126")
+        report = self.sonar(code=2)
+        self.assertEqual(report["verdict"], "CouldNotCheck")
+        self.assertEqual({a["alone"] for a in report["agents"]}, {"Passes"})
+
     def test_a_missing_answer_is_not_remembered(self):
         self.fix_the_clash()
         self.set_tests(f"test -e {self.root}/docker-is-up || exit 125")
@@ -387,7 +397,7 @@ class Shop(unittest.TestCase):
         self.assertIn('"last step"', json.dumps(self.sonar(code=2)))
 
     def test_refuses_a_timeout_it_cannot_use(self):
-        for value in ("2m", "0", "-5", "99999999999"):
+        for value in ("2m", "0", "-5", "86401", "99999999999"):
             with self.subTest(value=value):
                 self.sh(f"git config sonar.timeout -- {value}")
                 self.assertIn("number of seconds", self.sonar(code=2)["summary"])
