@@ -144,6 +144,11 @@ class Shop(unittest.TestCase):
         self.set_tests("test ! -e cache && mkdir cache && touch cache/left && chmod -w cache")
         self.assertEqual(self.sonar()["verdict"], "Clear")
 
+    def test_each_run_cleans_up_after_itself(self):
+        # Only this run's own list of files may be there, or a long `sonar watch` would fill the disk.
+        self.set_tests("test $(ls .. | grep -c '^run.*index$') = 1")
+        self.assertEqual(self.sonar()["verdict"], "Clear")
+
     def test_reuses_results_until_told_not_to(self):
         count = pathlib.Path(self.root, "count")
         self.set_tests(f"echo run >> {count}")
