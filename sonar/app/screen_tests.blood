@@ -38,6 +38,8 @@ test "the JSON agents read is all the screen needs" {
 test "other programs' text can't control the terminal" {
     assert printable("a\x1b[31mb\u{202e}c\td") == "a[31mbcd"
     assert last_lines("one\n-----\n\ntwo\nthree\n", 2) == ["two", "three"]
+    // The 300th byte falls inside the last é.
+    assert last_lines("a${std.text.repeat("é", 200)}", 1) == ["a${std.text.repeat("é", 149)}"]
 }
 test "sentences fit the number of agents" {
     assert no_clash_sentence(["a"], ["b"], ["c"], ["x.py"]) ==

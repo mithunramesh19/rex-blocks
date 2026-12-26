@@ -50,9 +50,10 @@ priv fn has_words(line: str) -> bool {
     false
 }
 
-/// The last lines of a test run that have words in them.
+/// The last lines of a test run that have words in them. One line can be a whole minified file,
+/// so only the start of each is kept.
 pub fn last_lines(output: str, count: u64) -> Vec<str> {
-    let lines = [printable(l) for l in output.lines() if has_words(l)]
+    let lines = [printable(l[0..std.text.floor_char_boundary(l, 300)]) for l in output.lines() if has_words(l)]
     let skip = if lines.len() > count { lines.len() - count } else { 0 }
     lines.slice(skip, lines.len())
 }

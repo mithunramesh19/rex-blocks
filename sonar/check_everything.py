@@ -203,6 +203,10 @@ class Shop(unittest.TestCase):
         self.sh("git config core.autocrlf true; git config core.safecrlf true")
         self.assertEqual(self.sonar()["verdict"], "Clear")
 
+    def test_keeps_evidence_short(self):
+        self.set_tests("head -c 1000000 /dev/zero | tr '\\0' a; false")
+        self.assertEqual([len(line) for line in self.sonar(code=1)["evidence"]], [300])
+
     def test_watch_reports_a_fix(self):
         watch = subprocess.Popen([SONAR, "watch"], cwd=self.shop + "/pricing", env=self.env, stdout=subprocess.PIPE, text=True)
         try:
