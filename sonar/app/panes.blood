@@ -36,22 +36,42 @@ priv fn all_blocks() -> Vec<RexBlock> needs { std.sys.Process } {
 
 /// Fills in each agent's pane and status. If several panes share a folder, one that
 /// reports a status wins.
-pub fn add_panes(mut agents: Vec<Agent>) needs { std.sys.Process } {
+///
+/// Gives back a warning for each folder that several agents share. Only a pane that reports a
+/// status counts as an agent there, because the others are mostly plain shells.
+pub fn add_panes(repo: Repo, mut agents: Vec<Agent>) -> Vec<str> needs { std.sys.Process } {
+    let in_main: u64 = 0
+    let in_folder: Vec<u64> = [0 for a in agents]
     for block in all_blocks() {
         if !block.ui.contains("terminal") { continue }
         let id = block.block_id
         let unknown = Processes {}
         let running = std.json.decode<Processes>(ask(["block", "call", "-b", "$id", "process"])) catch { std.json.Bad { .. } => unknown }
         let process = running.foreground.clone() ?? running.child.clone() ?? RexProcess {}
-        for agent in mut agents {
-            if agent.folder.is_empty() || !is_inside(process.cwd, agent.folder) { continue }
-            let silent = StatusList {}
-            let said = std.json.decode<StatusList>(ask(["block", "call", "-b", "$id", "program_status"])) catch { std.json.Bad { .. } => silent }
-            let status = if said.records.is_empty() { "" } else { printable(said.records[0].state) }
-            if agent.pane.is_empty() || agent.status.is_empty() {
-                agent.pane = id.clone()
-                agent.status = status
-            }
+        // A worktree can be inside the main folder, so main only gets the panes that no worktree has.
+        let place = agents.len()
+        for i in 0..agents.len() {
+            if !agents[i].folder.is_empty() && is_inside(process.cwd, agents[i].folder) { place = i; break }
+        }
+        if place == agents.len() && !is_inside(process.cwd, repo.folder) { continue }
+        let silent = StatusList {}
+        let said = std.json.decode<StatusList>(ask(["block", "call", "-b", "$id", "program_status"])) catch { std.json.Bad { .. } => silent }
+        let speaks: u64 = if said.records.is_empty() { 0 } else { 1 }
+        if place == agents.len() { in_main += speaks; continue }
+        in_folder[place] += speaks
+        if agents[place].pane.is_empty() || agents[place].status.is_empty() {
+            agents[place].pane = id.clone()
+            agents[place].status = if said.records.is_empty() { "" } else { printable(said.records[0].state) }
         }
     }
+    let warnings: Vec<str> = []
+    if in_main > 1 { warnings.push(sharing_sentence(in_main, "the main folder")) }
+    for i in 0..agents.len() {
+        if in_folder[i] > 1 { warnings.push(sharing_sentence(in_folder[i], "${agents[i].name}'s folder")) }
+    }
+    warnings
+}
+
+priv fn sharing_sentence(count: u64, place: str) -> str {
+    "$count agents share $place, so one can erase or commit another's unfinished work. Give each its own worktree."
 }

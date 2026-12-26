@@ -146,7 +146,8 @@ which Docker uses on Apple silicon Macs, but nobody has tried them here.
   stops the check.
 - **It names one clash at a time.** Fix that one and the next appears.
 - **It only sees this repo's worktrees,** and pushed branches if you ask for them. Agents that share a
-  folder count as one.
+  folder count as one. Sonar warns about them if each runs in its own Rex pane and tells Rex its status, but
+  it can't stop them. Subagents inside one Claude Code session share a pane, so it can't see those.
 - **Old pushed branches count too.** Delete the ones you've finished with, or choose a narrower pattern. A clash among dozens of
   them takes many test runs. If
   you rewrite commits you already pushed, the pushed copy can clash with your worktree until you push again.

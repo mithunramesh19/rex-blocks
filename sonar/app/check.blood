@@ -106,8 +106,9 @@ pub fn watch(folder: str, scratch: str) needs { std.sys.Process, std.sys.Fs, std
             // Checking without the other computers' work could wrongly say that all is clear.
             if !offline.is_empty() { fail Trouble { message: offline.clone() } }
             let agents = find_agents(repo, pushed)?
-            add_panes(mut agents)
+            let sharing = add_panes(repo, mut agents)
             let notes = warnings(repo.branches, pushed.len())
+            for s in sharing { notes.push(s.clone()) }
             let work = "${repo.main} ${repo.uncommitted} ${repo.test_command} ${std.text.join(["${a.name} ${a.snapshot}" for a in agents], " ")}"
             if work != checked {
                 let report = check(repo, move agents, true)?

@@ -477,6 +477,49 @@ class Shop(unittest.TestCase):
     def test_reads_panes_and_opens_one_with_the_real_rex(self):
         self.check_panes(RealRex(self))
 
+    def check_shared_folders(self, rex):
+        self.env = rex.env
+        rex.open(self.shop + "/main")  # an ordinary shell, which reports no status
+        rex.open(self.shop + "/main", "working")
+        rex.open(self.shop + "/search", "working")
+        self.assertEqual(self.sonar(code=1)["warnings"], [])
+        rex.open(self.shop + "/main", "blocked")
+        rex.open(self.shop + "/search", "done")
+        rex.open(self.shop + "/search", "idle")
+        self.assertEqual(self.sonar(code=1)["warnings"], [
+            "2 agents share the main folder, so one can erase or commit another's unfinished work. Give each its own worktree.",
+            "3 agents share search's folder, so one can erase or commit another's unfinished work. Give each its own worktree."])
+
+    def test_warns_when_agents_share_a_folder_with_the_fake_rex(self):
+        self.check_shared_folders(FakeRex(self))
+
+    @unittest.skipUnless(shutil.which("rex"), "rex isn't installed")
+    def test_warns_when_agents_share_a_folder_with_the_real_rex(self):
+        self.check_shared_folders(RealRex(self))
+
+    def test_does_not_mistake_a_worktree_inside_main_for_sharing(self):
+        self.fix_the_clash()
+        self.sh("git worktree add -q -b inside .claude/worktrees/inside")  # where Claude Code puts its own
+        rex = FakeRex(self)
+        rex.open(self.shop + "/main", "working")
+        rex.open(self.shop + "/main/.claude/worktrees/inside", "working")
+        self.env = rex.env
+        self.assertEqual(self.sonar()["warnings"], [])
+
+    def test_watch_updates_the_warning_without_new_code(self):
+        rex = FakeRex(self)
+        rex.open(self.shop + "/main", "working")
+        watch = subprocess.Popen([SONAR, "watch"], cwd=self.shop + "/main", env=rex.env, stdout=subprocess.PIPE, text=True)
+        try:
+            reports = iter(lambda: json.loads(watch.stdout.readline()), None)
+            self.assertEqual(next(r for r in reports if r["verdict"] == "Clash")["warnings"], [])
+            rex.open(self.shop + "/main", "working")
+            self.assertIn("share the main folder", next(reports)["warnings"][0])
+        finally:
+            watch.terminate()
+            watch.wait()
+            watch.stdout.close()
+
     def assert_same(self, fake, real):
         """The real answer has everything the fake one has. It can have more, which Sonar ignores."""
         self.assertIs(type(fake), type(real))
