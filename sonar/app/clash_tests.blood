@@ -22,3 +22,16 @@ test "the clash is right for every possible way four agents can break" {
         }
     }
 }
+
+test "two clashing agents among 64 are found in few test runs" {
+    let everyone = ["agent $i" for i in 0..64u64]
+    // The agents that clash can be anywhere, so this tries every pair.
+    for a in 0..64u64 {
+        for b in a + 1..64 {
+            let runs: u64 = 0
+            let clash = smallest_clash(everyone) { group => runs += 1; group.contains("agent $a") && group.contains("agent $b") }
+            assert clash == ["agent $a", "agent $b"]
+            assert runs <= 40
+        }
+    }
+}
