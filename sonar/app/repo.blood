@@ -30,7 +30,8 @@ priv fn git_status(folder: str, index: str, args: Vec<str>) -> Finished needs { 
     let all: Vec<str> = ["-u", "GIT_DIR", "-u", "GIT_WORK_TREE", "-u", "GIT_INDEX_FILE",
         "GIT_AUTHOR_DATE=@0 +0000", "GIT_COMMITTER_DATE=@0 +0000", "GIT_OPTIONAL_LOCKS=0"]
     if !index.is_empty() { all.push("GIT_INDEX_FILE=$index") }
-    for a in ["git", "-c", "user.name=sonar", "-c", "user.email=sonar@localhost", "-c", "core.quotePath=false"] {
+    // safecrlf would refuse to save files whose line endings Git is set to change.
+    for a in ["git", "-c", "user.name=sonar", "-c", "user.email=sonar@localhost", "-c", "core.quotePath=false", "-c", "core.safecrlf=false"] {
         all.push(a.clone())
     }
     for a in args { all.push(a.clone()) }

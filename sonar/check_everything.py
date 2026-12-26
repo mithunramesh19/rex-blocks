@@ -198,6 +198,11 @@ class Shop(unittest.TestCase):
         self.sh("git init -q inner", "search")
         self.assertIn("'inner/' does not have a commit checked out", self.sonar(code=2))
 
+    def test_copes_with_strict_line_endings(self):
+        self.fix_the_clash()
+        self.sh("git config core.autocrlf true; git config core.safecrlf true")
+        self.assertEqual(self.sonar()["verdict"], "Clear")
+
     def test_watch_reports_a_fix(self):
         watch = subprocess.Popen([SONAR, "watch"], cwd=self.shop + "/pricing", env=self.env, stdout=subprocess.PIPE, text=True)
         try:
