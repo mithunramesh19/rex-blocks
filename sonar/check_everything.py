@@ -238,19 +238,34 @@ class Shop(unittest.TestCase):
         self.assertIn("wrong fails without anyone else's work.", report["summary"])
         self.assertIn("13 != 14", "\n".join(report["evidence"]))  # not search's missing name
 
-    def test_only_gives_a_merge_order_that_passes_at_each_step(self):
-        # web needs a and b, but a and b break main unless c is there too (issue 37).
+    def use_marker_agents(self, *names):
+        """Replaces the shop's agents with ones that each add one file, named after the agent."""
         for agent in ("pricing", "checkout", "search"):
             self.sh(f"git worktree remove --force ../{agent}")
-        for agent in ("a", "b", "c", "web"):
+        for agent in names:
             self.sh(f"git worktree add -q -b {agent} ../{agent}")
             pathlib.Path(self.shop, agent, agent).write_text("")
-        self.set_tests("if test -f web; then test -f a && test -f b; else test ! -f a || test ! -f b || test -f c; fi")
-        report = self.sonar("web", code=1)
-        web = report["agents"][3]
-        self.assertEqual((web["name"], web["needs"], web["merge_first"]), ("web", ["a", "b"], []))
-        self.assertIn("But merging a, then b first would break main on the way.", report["summary"])
-        self.assertNotIn("Merge a", report["summary"])
+
+    def test_only_gives_a_merge_order_that_passes_at_each_step(self):
+        self.use_marker_agents("a", "b", "c", "web")
+        # a and b break main unless c is there too (issue 37). In the second case web needs c as
+        # well, so the whole group passes and only the step in the middle breaks.
+        for needs in (["a", "b"], ["a", "b", "c"]):
+            with self.subTest(needs=needs):
+                has_all = " && ".join(f"test -f {n}" for n in needs)
+                self.set_tests(f"if test -f web; then {has_all}; else test ! -f a || test ! -f b || test -f c; fi")
+                report = self.sonar("web", code=1)
+                web = report["agents"][3]
+                self.assertEqual((web["name"], web["needs"], web["merge_first"]), ("web", needs, []))
+                self.assertIn(f"But merging {', then '.join(needs)} first would break main on the way.", report["summary"])
+                self.assertNotIn("Merge a", report["summary"])
+
+    def test_orders_merges_by_need_and_not_by_name(self):
+        self.use_marker_agents("a", "m", "z")
+        self.set_tests("(test ! -f a || test -f m) && (test ! -f m || test -f z)")  # a needs m, and m needs z
+        report = self.sonar(code=1)
+        self.assertEqual({a["name"]: a["merge_first"] for a in report["agents"]}, {"a": ["z", "m"], "m": ["z"], "z": []})
+        self.assertIn("a fails alone but passes with z and m. Merge z, then m first.", report["summary"])
 
     def test_reports_a_clash_before_anyone_waiting(self):
         self.edit("search", "test_shop.py", "from prices import total", "from checkout import receipt\nfrom prices import total")
