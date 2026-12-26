@@ -1,0 +1,51 @@
+// Runs other programs: git, rex and your tests.
+namespace sonar
+
+/// Something stopped Sonar from checking, such as a Git error. The message is for the reader.
+pub struct Trouble { pub message: str }
+
+pub struct Finished { pub ok: bool, pub code: u8, pub output: str }
+
+/// Runs a program to the end. Its error output is mixed into `output` if `errors` is true.
+pub fn run(program: str, move args: Vec<str>, folder: str, errors: bool) -> Finished
+    needs { std.sys.Process } fails { Trouble } {
+    let command = std.sys.command(program)
+    command.args = move args
+    command.cwd = folder.clone()
+    command.stderr = if errors { .MergeStdout } else { .Null }
+    command.timeout_ns = 600000000000
+    let done = std.sys.Process.run_status(command) catch {
+        std.sys.IoError { kind: .TimedOut, .. } => {
+            return Finished { ok: false, code: 124, output: "Stopped after 10 minutes." }
+        }
+        std.sys.IoError { .. } => fail Trouble { message: "Couldn't run $program." }
+    }
+    let code: u8 = match done.status { .Code(c) => c, _ => 255 }
+    Finished { ok: code == 0, code, output: done.stdout.clone() }
+}
+
+/// Other programs' text goes to a terminal, so drop anything that could control it.
+pub fn printable(raw: str) -> str {
+    let result = ""
+    for c in raw.chars() {
+        // Skips control codes, and the invisible marks that reverse the order of text.
+        let hidden = c < 32 || (c >= 127 && c < 160) || (c >= 8234 && c <= 8238) || (c >= 8294 && c <= 8297)
+        if !hidden { std.text.push_char(mut result, std.text.Char(c)) }
+    }
+    result
+}
+
+priv fn has_words(line: str) -> bool {
+    for c in line.chars() {
+        // Digits, letters and anything beyond ASCII. Rules like "-----" don't count.
+        if (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c > 127 { return true }
+    }
+    false
+}
+
+/// The last lines of a test run that have words in them.
+pub fn last_lines(output: str, count: u64) -> Vec<str> {
+    let lines = [printable(l) for l in output.lines() if has_words(l)]
+    let skip = if lines.len() > count { lines.len() - count } else { 0 }
+    lines.slice(skip, lines.len())
+}

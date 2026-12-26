@@ -1,0 +1,110 @@
+// Answers the question "does everyone's work fit together?" and keeps the answer fresh.
+namespace sonar
+
+/// How main plus some agents' work did.
+priv struct Outcome { broken: bool, conflict_files: Vec<str> = [], evidence: Vec<str> = [] }
+
+/// Prints a report as one line of JSON. `sonar watch` sends one for every change.
+pub fn send(report: Report) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    std.sys.Stdio.write_out("${std.json.encode(report)}\n")?
+}
+
+/// Combines and tests the named agents' work. If `live`, says so before a slow test run.
+priv fn try_group(repo: Repo, mut report: Report, group: Vec<str>, live: bool) -> Outcome
+    needs { std.sys.Process, std.sys.Fs, std.sys.Stdio } fails { Trouble, std.sys.IoError } {
+    let snapshots = [a.snapshot.clone() for a in report.agents if group.contains(a.name)]
+    let tree = match combine(repo, snapshots)? {
+        .Conflict(files) => { return Outcome { broken: true, conflict_files: files } }
+        .Tree(t) => t
+    }
+    if remembered(repo, tree) is .Some(old) { return Outcome { broken: !old.passed, evidence: old.evidence.clone() } }
+    if live {
+        report.testing = group.clone()
+        send(report)?
+    }
+    let tested = run_tests(repo, tree)?
+    Outcome { broken: !tested.passed, evidence: tested.evidence.clone() }
+}
+
+/// Checks main, then each agent alone, then everyone who passed alone together. If that
+/// last step breaks, finds the agents responsible.
+pub fn check(repo: Repo, move agents: Vec<Agent>, live: bool) -> Report
+    needs { std.sys.Process, std.sys.Fs, std.sys.Stdio } fails { Trouble, std.sys.IoError } {
+    let report = Report {
+        verdict: .Testing, summary: "Testing everyone's work together."
+        main: repo.branch.clone(), test_command: repo.test_command.clone(), agents: move agents
+    }
+    let main = try_group(repo, mut report, [], live)?
+    if main.broken {
+        report.verdict = .MainBroken
+        report.summary = "${repo.branch} fails the tests before any agent's work is added."
+        report.evidence = main.evidence.clone()
+        report.testing = []
+        return report
+    }
+    let ready: Vec<str> = []
+    let failing: Vec<str> = []
+    for i in 0..report.agents.len() {
+        if report.agents[i].alone == .NoChanges { continue }
+        let name = report.agents[i].name.clone()
+        let alone = try_group(repo, mut report, ["$name"], live)?
+        report.agents[i].alone = if alone.broken { .Fails } else { .Passes }
+        if alone.broken {
+            // Show the first failure, unless a clash replaces it below.
+            if failing.is_empty() {
+                report.evidence = alone.evidence.clone()
+                report.conflict_files = alone.conflict_files.clone()
+            }
+            failing.push(name)
+        } else { ready.push(name) }
+    }
+    if try_group(repo, mut report, ready, live)?.broken {
+        let clash = smallest_clash(ready) { group => try_group(repo, mut report, group, live)?.broken }?
+        let proof = try_group(repo, mut report, clash, live)?
+        report.verdict = .Clash
+        report.summary = clash_sentence(clash, proof.conflict_files)
+        report.clash = clash
+        report.conflict_files = proof.conflict_files.clone()
+        report.evidence = proof.evidence.clone()
+    } else {
+        report.verdict = if failing.is_empty() { .Clear } else { .NotReady }
+        report.summary = no_clash_sentence(ready, failing)
+    }
+    report.testing = []
+    report
+}
+
+/// Repeats the check whenever an agent saves a file or main moves, until the reader goes away.
+pub fn watch(folder: str, scratch: str) needs { std.sys.Process, std.sys.Fs, std.sys.Stdio, std.sys.Clock } fails { std.sys.IoError } {
+    let checked = ""
+    let shown = Report { verdict: .Testing, summary: "" }
+    while true {
+        let next = try {
+            let repo = open_repo(folder, scratch)?
+            let agents = find_agents(repo)?
+            add_panes(mut agents)
+            let work = "${repo.main} ${repo.test_command} ${std.text.join([a.snapshot.clone() for a in agents], " ")}"
+            if work != checked {
+                let report = check(repo, move agents, true)?
+                checked = work
+                report
+            } else {
+                // Same code, so the verdict still holds. Only the panes may have changed.
+                let report = shown.clone()
+                for i in 0..agents.len() {
+                    report.agents[i].pane = agents[i].pane.clone()
+                    report.agents[i].status = agents[i].status.clone()
+                }
+                report
+            }
+        } catch {
+            Trouble { message } => { checked = ""; Report { verdict: .Error, summary: message } }
+            std.sys.IoError { kind, path } => fail std.sys.IoError { kind, path }
+        }
+        if next != shown {
+            send(next)?
+            shown = next
+        }
+        std.time.sleep(std.time.seconds(1))
+    }
+}

@@ -1,0 +1,185 @@
+// Draws a report with Batatui. main sits in the middle of a sonar and each agent is a blip.
+// Everything here depends only on its inputs, so tests can compare whole screens.
+namespace sonar
+
+priv const DEEP: batatui.Color = .Rgb(8, 14, 18)
+priv const FAINT: batatui.Color = .Rgb(32, 62, 62)
+priv const QUIET: batatui.Color = .Rgb(134, 158, 156)
+priv const PLAIN: batatui.Color = .Rgb(228, 238, 234)
+priv const GOOD: batatui.Color = .Rgb(72, 220, 156)
+priv const WAIT: batatui.Color = .Rgb(255, 196, 92)
+priv const BAD: batatui.Color = .Rgb(255, 88, 96)
+
+priv fn bold(color: batatui.Color) -> batatui.Style { batatui.Style { fg: color, add: batatui.BOLD } }
+
+/// A point on the sonar. A full turn is 1.0, clockwise from the top.
+priv fn on_circle(turn: f64, radius: f64) -> batatui.Point {
+    let angle = turn * 6.283185307179586
+    batatui.point(radius * angle.sin(), radius * angle.cos())
+}
+
+priv fn verdict_look(v: Verdict) -> (str, batatui.Color) {
+    match v {
+        .Testing => ("◌ TESTING", WAIT)
+        .Clear => ("✓ ALL CLEAR", GOOD)
+        .Clash => ("✕ CLASH", BAD)
+        .NotReady => ("! NOT READY", WAIT)
+        .MainBroken => ("✕ MAIN IS BROKEN", BAD)
+        .Error => ("✕ CAN'T CHECK", BAD)
+    }
+}
+
+priv fn alone_look(a: Alone) -> (str, batatui.Color) {
+    match a {
+        .Untested => ("◌ not tested yet", WAIT)
+        .NoChanges => ("· no changes", QUIET)
+        .Passes => ("✓ passes alone", GOOD)
+        .Fails => ("! fails alone", WAIT)
+    }
+}
+
+/// Rex's word for an agent waiting on a person is "blocked".
+priv fn status_words(agent: Agent) -> str {
+    if agent.pane.is_empty() { return "no pane" }
+    match agent.status { "" => "open", "blocked" => "needs you", other => other.clone() }
+}
+
+/// A thick curved line between two clashing agents. It bends so that it misses main.
+/// Gives back the middle of the curve.
+priv fn draw_clash(mut canvas: batatui.Canvas, a: batatui.Point, b: batatui.Point) -> batatui.Point {
+    let bend = batatui.point((a.x + b.x) / 2.0 + (a.y - b.y) * 0.3, (a.y + b.y) / 2.0 + (b.x - a.x) * 0.3)
+    let middle = a
+    let from = a
+    for i in 1..=24u64 {
+        let t = i.to_f64() / 24.0
+        let s = 1.0 - t
+        let to = batatui.point(s * s * a.x + 2.0 * s * t * bend.x + t * t * b.x, s * s * a.y + 2.0 * s * t * bend.y + t * t * b.y)
+        for shift in [-0.012f64, 0.0, 0.012] {
+            canvas.segment(batatui.point(from.x + shift, from.y), batatui.point(to.x + shift, to.y), BAD, .None)
+        }
+        if i == 12 { middle = to }
+        from = to
+    }
+    middle
+}
+
+/// Writes text centered on a point of the sonar, `below` rows further down.
+priv fn write_at(canvas: batatui.Canvas, p: batatui.Point, below: u64, words: str, style: batatui.Style, mut b: batatui.Buffer) {
+    // The canvas counts Braille dots, which are 2 across and 4 down in each character.
+    let .Some(dot) = canvas.project(p) else { return }
+    let area = canvas.area
+    let wide = batatui.min(batatui.width(words), area.w)
+    let left = batatui.min(batatui.sub(dot.0 / 2, wide / 2), area.w - wide)
+    let _ = b.write(batatui.rect(area.x + left, area.y + dot.1 / 4 + below, wide, 1).intersection(area), words, style)
+}
+
+priv fn draw_sonar(report: Report, selected: u64, tick: u64, area: batatui.Rect, mut b: batatui.Buffer) {
+    if area.w < 20 || area.h < 9 { return }
+    // Terminal characters are about twice as tall as they are wide. This keeps circles round.
+    let reach = 1.2
+    let across = reach * (area.w * 2).to_f64() / (area.h * 4).to_f64()
+    let up = reach
+    if across < reach { up = reach * reach / across; across = reach }
+    let canvas = batatui.Canvas.new(area, batatui.Bounds { left: -across, right: across, bottom: -up, top: up }, .Braille)
+    let center = batatui.point(0.0, 0.0)
+
+    // The sweep fades from its leading edge, and turns faster while tests run.
+    let speed = if report.testing.is_empty() && report.verdict != .Testing { 0.006 } else { 0.022 }
+    for i in 0..30u64 {
+        let k = 30 - i
+        let shade = 4 + k
+        canvas.segment(center, on_circle(tick.to_f64() * speed - i.to_f64() * 0.004, 1.0),
+            .Rgb((8 + shade / 3).to_u8(), (14 + shade * 2).to_u8(), (18 + shade * 3 / 2).to_u8()), .None)
+    }
+    for radius in [0.34f64, 0.67, 1.0] { canvas.circle(center, radius, FAINT) }
+
+    let count = report.agents.len()
+    let places = [on_circle((i.to_f64() + 0.5) / count.to_f64(), 0.72) for i in 0..count]
+    for i in 0..count {
+        let agent = report.agents[i]
+        if report.testing.contains(agent.name) {
+            canvas.segment(center, places[i], WAIT, .None)
+        } else if agent.alone == .Passes && !report.clash.contains(agent.name) {
+            canvas.segment(center, places[i], .Rgb(36, 110, 82), .None)
+        }
+    }
+    let middles: Vec<batatui.Point> = []
+    for i in 0..count {
+        for j in i + 1..count {
+            if report.clash.contains(report.agents[i].name) && report.clash.contains(report.agents[j].name) {
+                middles.push(draw_clash(mut canvas, places[i], places[j]))
+            }
+        }
+    }
+    canvas.layer(mut b)
+
+    for p in middles { write_at(canvas, p, 0, " break together ", batatui.Style { fg: DEEP, bg: BAD, add: batatui.BOLD }, mut b) }
+    write_at(canvas, center, 0, " ${report.main} ", bold(if report.verdict == .MainBroken { BAD } else { PLAIN }), mut b)
+    for i in 0..count {
+        let agent = report.agents[i]
+        let (words, color) = alone_look(agent.alone)
+        let mark = std.text.next_grapheme(words, 0)
+        let icon = words[0..mark].clone()
+        if report.clash.contains(agent.name) { icon = "✕"; color = BAD }
+        if report.testing.contains(agent.name) { icon = "◌"; color = WAIT }
+        let style = if i == selected { batatui.Style { fg: DEEP, bg: color, add: batatui.BOLD } } else { bold(color) }
+        write_at(canvas, places[i], 0, " $icon ${agent.name} ", style, mut b)
+        if agent.status == "blocked" { write_at(canvas, places[i], 1, " needs you ", bold(WAIT), mut b) }
+    }
+}
+
+/// Writes wrapped text at the top of `area` and gives back the space left under it.
+priv fn write_text(words: str, style: batatui.Style, area: batatui.Rect, mut b: batatui.Buffer) -> batatui.Rect {
+    let text = batatui.Paragraph { content: batatui.text(words), style, wrap: true, trim: true }
+    let height = batatui.min(text.line_count(area.w), area.h)
+    text.render(batatui.Rect { h: height, ..area }, mut b)
+    batatui.rect(area.x, area.y + height, area.w, area.h - height)
+}
+
+priv fn draw_facts(report: Report, selected: u64, area: batatui.Rect, mut b: batatui.Buffer) {
+    let (title, color) = verdict_look(report.verdict)
+    let rest = write_text(title, bold(color), area, mut b)
+    let now = if report.testing.is_empty() { report.summary.clone() }
+        else { "Running the tests on ${report.main} plus ${names(report.testing)}." }
+    rest = write_text("$now\n ", batatui.fg(PLAIN), rest, mut b)
+    for i in 0..report.agents.len() {
+        let agent = report.agents[i]
+        let row = batatui.Rect { h: batatui.min(1, rest.h), ..rest }
+        let (words, shade) = alone_look(agent.alone)
+        let pointer = if i == selected { "›" } else { " " }
+        b.write(row, "$pointer ${agent.name}", bold(if report.clash.contains(agent.name) { BAD } else { PLAIN }))
+        b.write(row.column_from(16), words, batatui.fg(shade))
+        b.write(row.column_from(33), status_words(agent), batatui.fg(if agent.status == "blocked" { WAIT } else { QUIET }))
+        rest = batatui.rect(rest.x, rest.y + row.h, rest.w, rest.h - row.h)
+        if i == selected && !agent.changed_files.is_empty() {
+            let files = batatui.Rect { x: rest.x + 2, w: batatui.sub(rest.w, 2), ..rest }
+            let under = write_text(names(agent.changed_files), batatui.fg(QUIET), files, mut b)
+            rest = batatui.rect(rest.x, under.y, rest.w, under.h)
+        }
+    }
+    if report.evidence.is_empty() || rest.h < 3 { return }
+    b.write(batatui.rect(rest.x, rest.y + 1, rest.w, 1), "What the tests said", bold(QUIET))
+    // The end of the output has the reason, so that's what to keep when space is short.
+    let space = batatui.rect(rest.x, rest.y + 2, rest.w, rest.h - 2)
+    let output = batatui.Paragraph { content: batatui.text(std.text.join(report.evidence, "\n")), style: batatui.fg(PLAIN), wrap: true }
+    output.scroll_y = batatui.sub(output.line_count(space.w), space.h)
+    output.render(space, mut b)
+}
+
+/// The part of a row that starts `n` columns in.
+priv fn batatui.Rect.column_from(r: batatui.Rect, n: u64) -> batatui.Rect {
+    batatui.rect(r.x + batatui.min(n, r.w), r.y, batatui.sub(r.w, n), r.h)
+}
+
+/// Draws the whole screen. `tick` only turns the sweep.
+pub fn draw(report: Report, selected: u64, tick: u64, mut b: batatui.Buffer) {
+    let area = b.area
+    b.paint(area, batatui.Style { fg: PLAIN, bg: DEEP })
+    let rows = batatui.split(area, .Vertical, [.Length(1), .Fill(1), .Length(1)], 0)
+    b.write(rows[0], " SONAR  do your agents' changes work together?", bold(GOOD))
+    b.write(rows[2], " ↑/↓ choose   Enter open its pane   q quit   Agents: run sonar --json", batatui.fg(QUIET))
+    if area.w < 84 { draw_facts(report, selected, rows[1].inner(1, 1), mut b); return }
+    let columns = batatui.split(rows[1], .Horizontal, [.Fill(1), .Length(48)], 1)
+    draw_sonar(report, selected, tick, columns[0], mut b)
+    draw_facts(report, selected, columns[1].inner(1, 1), mut b)
+}

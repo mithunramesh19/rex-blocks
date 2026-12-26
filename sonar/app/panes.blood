@@ -1,0 +1,57 @@
+// Finds the Rex pane each agent is working in. Sonar only reads from Rex. The one thing it
+// asks Rex to do is show a pane, when you press Enter.
+namespace sonar
+
+@derive(std.Json) priv struct SessionList { sessions: Vec<Session> = [] }
+@derive(std.Json) priv struct Session { session_id: str }
+@derive(std.Json) priv struct BlockList { blocks: Vec<RexBlock> = [] }
+@derive(std.Json) priv struct RexBlock { block_id: str, ui: Vec<str> = [] }
+@derive(std.Json) priv struct Processes { child: Option<RexProcess> = .None, foreground: Option<RexProcess> = .None }
+@derive(std.Json) priv struct RexProcess { cwd: str = "" }
+@derive(std.Json) priv struct StatusList { records: Vec<Status> = [] }
+@derive(std.Json) priv struct Status { state: str }
+
+/// Asks Rex a question, and gives "{}" if there's no Rex to answer.
+priv fn ask(args: Vec<str>) -> str needs { std.sys.Process } {
+    // REX_BLOCK would limit the search to the session Sonar runs in.
+    let all: Vec<str> = ["-u", "REX_BLOCK", "rex", "--autostart=false"]
+    for a in args { all.push(a.clone()) }
+    let answer = run("env", move all, "", false) catch { Trouble { .. } => { return "{}" } }
+    if answer.ok { answer.output.clone() } else { "{}" }
+}
+
+pub fn is_inside(path: str, folder: str) -> bool { path == folder || path.starts_with("$folder/") }
+
+priv fn all_blocks() -> Vec<RexBlock> needs { std.sys.Process } {
+    let blocks: Vec<RexBlock> = []
+    let no_sessions = SessionList {}
+    let list = std.json.decode<SessionList>(ask(["ls", "--json"])) catch { std.json.Bad { .. } => no_sessions }
+    for session in list.sessions {
+        let none = BlockList {}
+        let more = std.json.decode<BlockList>(ask(["block", "ls", "-s", "${session.session_id}", "--json"])) catch { std.json.Bad { .. } => none }
+        for block in more.blocks { blocks.push(block.clone()) }
+    }
+    blocks
+}
+
+/// Fills in each agent's pane and status. If several panes share a folder, one that
+/// reports a status wins.
+pub fn add_panes(mut agents: Vec<Agent>) needs { std.sys.Process } {
+    for block in all_blocks() {
+        if !block.ui.contains("terminal") { continue }
+        let id = block.block_id
+        let unknown = Processes {}
+        let running = std.json.decode<Processes>(ask(["block", "call", "-b", "$id", "process"])) catch { std.json.Bad { .. } => unknown }
+        let process = running.foreground.clone() ?? running.child.clone() ?? RexProcess {}
+        for agent in mut agents {
+            if !is_inside(process.cwd, agent.folder) { continue }
+            let silent = StatusList {}
+            let said = std.json.decode<StatusList>(ask(["block", "call", "-b", "$id", "program_status"])) catch { std.json.Bad { .. } => silent }
+            let status = if said.records.is_empty() { "" } else { printable(said.records[0].state) }
+            if agent.pane.is_empty() || agent.status.is_empty() {
+                agent.pane = id.clone()
+                agent.status = status
+            }
+        }
+    }
+}
