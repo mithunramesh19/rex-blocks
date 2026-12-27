@@ -1,0 +1,4 @@
+# Things built on your computer. The container has to build its own.
+.blood/
+sonar
+__pycache__/
