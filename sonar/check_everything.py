@@ -85,7 +85,7 @@ class FakeRex:
         self.test.addCleanup(self.close_sonar)
 
     def screen(self):
-        """Everything drawn so far, which is enough to look for words."""
+        """Terminal output accumulated since the last reset."""
         os.set_blocking(self.terminal, False)
         try:
             while True:
@@ -616,7 +616,12 @@ class Shop(unittest.TestCase):
         self.assertEqual(rex.focused(), first)
         rex.start_sonar()
         self.wait_until(lambda: "CLASH" in rex.screen(), "the screen never showed the clash")
-        self.assertIn("needs you", rex.screen())
+        if isinstance(rex, FakeRex):
+            # The terminal keeps earlier frames. Resize to force a full redraw of the clash.
+            rex.seen = b""
+            subprocess.run(["stty", "cols", "60"], stdin=rex.terminal, check=True)
+            self.wait_until(lambda: "CLASH" in rex.screen(), "the clash wasn't redrawn")
+        self.wait_until(lambda: "needs you" in rex.screen(), "the clash didn't show needs you")
         if isinstance(rex, RealRex):
             # Rex shows this on Sonar's tab, for when nobody is looking at the screen.
             said = lambda: json.loads(rex.rex("block", "call", "-b", first, "program_status"))["records"]
