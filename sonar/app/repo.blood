@@ -26,7 +26,28 @@ pub enum Combined { Tree(str), Conflict(Vec<str>) }
 
 /// The result of testing one exact set of files.
 @derive(std.Json)
-pub struct Tested { pub test_command: str, pub passed: bool, pub evidence: Vec<str> }
+pub struct Tested {
+    pub test_command: str
+    pub passed: bool
+    pub evidence: Vec<str>
+    /// The test command's exit code.
+    pub code: u8 = 0
+}
+
+/// Why a test run says nothing about the code, or "" if the tests did give an answer.
+pub fn no_answer(code: u8, seconds: u64) -> str {
+    match code {
+        // The test command may have a limit of its own, which also gives 124.
+        124 => "The tests didn't finish in time. Sonar's limit is ${if seconds % 60 == 0 && seconds > 60 { "${seconds / 60} minutes" } else { "$seconds seconds" }}."
+        // Docker and `git bisect` both use 125 for "I couldn't run this".
+        125 => "The test command said it couldn't run (exit code 125)."
+        126 | 127 => "The test command couldn't start (exit code $code)."
+        // Killed, or asked to stop. Crashes in the code itself have other codes.
+        137 | 143 => "Something stopped the tests before they finished. Often that's too little memory."
+        129 | 130 => "The tests were interrupted before they finished."
+        _ => ""
+    }
+}
 
 /// Runs git. `index` replaces the list of staged files Git would normally use.
 /// The fixed dates give the same work the same commit ID every time.
@@ -176,13 +197,10 @@ pub fn run_tests(repo: Repo, tree: str) -> Tested needs { std.sys.Process, std.s
         "sh", "-c", KEEP_OUTPUT, "sh", "$group", "${repo.test_command}", "$log"], folder, true)?
     must("sh", ["-c", STOP_TESTS, "sh", "${repo.scratch}"])?
     let said = run("tail", ["-c", "65536", "$log"], "/", false)?.output
-    let tested = Tested { test_command: repo.test_command.clone(), passed: done.ok, evidence: last_lines(said.replace("$folder/", ""), 12) }
+    let tested = Tested { test_command: repo.test_command.clone(), passed: done.ok, code: done.code, evidence: last_lines(said.replace("$folder/", ""), 12) }
     must("sh", ["-c", "chmod -R u+w \"$$1\"; rm -rf \"$$1\" \"$$1.log\" \"$$1.index\"", "sh", "$folder"])?
-    if done.code == 124 {
-        // It may finish with more time, so this isn't remembered.
-        tested.evidence.push("The tests didn't finish in time. Sonar's limit is ${repo.seconds} seconds.")
-        return tested
-    }
+    // The next try may well get an answer, so "no answer" isn't remembered.
+    if !no_answer(done.code, repo.seconds).is_empty() { return tested }
     must("mkdir", ["-p", "${repo.git_folder}/sonar"])?
     // Losing this file only means running the tests again.
     std.sys.write_text(saved_result(repo, tree), std.json.encode(tested)) ?? ()

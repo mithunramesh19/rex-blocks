@@ -41,13 +41,19 @@ test "other programs' text can't control the terminal" {
     // The 300th byte falls inside the last é.
     assert last_lines("a${std.text.repeat("é", 200)}", 1) == ["a${std.text.repeat("é", 149)}"]
 }
+test "only a real answer from the tests counts" {
+    for code in [124u8, 125, 126, 127, 137, 143] { assert !no_answer(code, 600).is_empty() }
+    // 134 and 139 are crashes in the code being tested.
+    for code in [1u8, 2, 101, 134, 139] { assert no_answer(code, 600).is_empty() }
+    assert no_answer(124, 600).contains("10 minutes") && no_answer(124, 45).contains("45 seconds")
+}
 test "sentences fit the number of agents" {
-    assert no_clash_sentence(["a"], ["b"], ["c"], ["x.py"]) ==
-        "Git can't combine c with main because of x.py. b fails without anyone else's work. a passes."
-    assert no_clash_sentence([], [], [], []) == "No agent has changed anything yet."
-    assert no_clash_sentence(["a"], [], [], []) == "a passes."
-    assert no_clash_sentence(["a", "b", "c"], [], [], []) == "a, b and c work together."
-    assert no_clash_sentence(["a", "b"], ["c"], [], []) == "c fails without anyone else's work. a and b work together."
+    assert no_clash_sentence(["a"], ["b"], ["c"], ["x.py"], ["d"]) ==
+        "Git can't combine c with main because of x.py. b fails without anyone else's work. Sonar couldn't check d. a passes."
+    assert no_clash_sentence([], [], [], [], []) == "No agent has changed anything yet."
+    assert no_clash_sentence(["a"], [], [], [], []) == "a passes."
+    assert no_clash_sentence(["a", "b", "c"], [], [], [], []) == "a, b and c work together."
+    assert no_clash_sentence(["a", "b"], ["c"], [], [], []) == "c fails without anyone else's work. a and b work together."
 }
 
 /// Agents a1, a2 and so on, with a clash between the first, the middle and the last one.

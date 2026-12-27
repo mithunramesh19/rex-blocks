@@ -2,7 +2,8 @@
 namespace sonar
 
 /// Something stopped Sonar from checking, such as a Git error. The message is for the reader.
-pub struct Trouble { pub message: str }
+/// It never means that anyone's code is wrong.
+pub struct Trouble { pub message: str, pub evidence: Vec<str> = [] }
 
 pub struct Finished { pub ok: bool, pub code: u8, pub output: str, pub errors: str = "" }
 
@@ -23,7 +24,8 @@ pub fn run_for(seconds: u64, program: str, move args: Vec<str>, folder: str, err
         std.sys.IoError { kind: .TimedOut, .. } => { return Finished { ok: false, code: 124, output: "" } }
         std.sys.IoError { .. } => fail Trouble { message: "Couldn't run $program in ${printable(folder)}." }
     }
-    let code: u8 = match done.status { .Code(c) => c, _ => 255 }
+    // A program stopped by a signal gets 128 plus the signal's number, as in a shell.
+    let code: u8 = match done.status { .Code(c) => c, .Signal(n) => 128 + n, .Unknown => 255 }
     Finished { ok: code == 0, code, output: done.stdout.clone(), errors: done.stderr.clone() }
 }
 

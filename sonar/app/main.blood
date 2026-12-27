@@ -49,8 +49,7 @@ priv fn Screen.catch_up(mut s: Screen) {
             std.sys.IoError { .. } => 0
         }
         if size == 0 {
-            s.report.verdict = .Error
-            s.report.summary = "The checker stopped. Quit and start Sonar again."
+            s.report = cannot_check("The checker stopped. Quit and start Sonar again.", [])
             return
         }
     }
@@ -118,8 +117,12 @@ priv fn start(args: Vec<str>, scratch: str) -> u8
     let agents = find_agents(repo)?
     add_panes(mut agents)
     let report = check(repo, move agents, false)?
+    print_answer(report)?
+    exit_code(report)
+}
+
+priv fn print_answer(report: Report) needs { std.sys.Stdio } fails { std.sys.IoError } {
     std.sys.Stdio.write_out("${std.json.format_pretty(std.json.encode(report)) ?? ""}\n")?
-    if report.verdict == .Clear { 0 } else { 1 }
 }
 
 pub fn main() -> u8 {
@@ -136,7 +139,12 @@ pub fn main() -> u8 {
             defer { cleaner.close_stdin(); let _ = std.sys.IoChild.wait(move cleaner) ?? .Unknown }
             start(args, scratch)?
         } catch {
-            Trouble { message } => { std.sys.Stdio.eprintln("sonar: $message"); 2 }
+            Trouble { message, evidence } => {
+                // An agent reading the JSON has to find the reason there too.
+                if args.contains("--json") { print_answer(cannot_check(message, evidence)) ?? () }
+                std.sys.Stdio.eprintln("sonar: $message")
+                2
+            }
             std.sys.IoError { path, .. } => { std.sys.Stdio.eprintln("sonar: couldn't use ${if path.is_empty() { "the terminal" } else { path }}"); 2 }
         }
     }

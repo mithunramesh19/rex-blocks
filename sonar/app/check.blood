@@ -1,12 +1,22 @@
 // Answers the question "does everyone's work fit together?" and keeps the answer fresh.
 namespace sonar
 
+/// What the tests say about a group. `Unknown` means they gave no answer, which is never
+/// treated as passing or failing.
+@derive(Eq, Copy)
+priv enum Answer { Works, Breaks, Unknown }
+
 /// How main plus some agents' work did.
-priv struct Outcome { broken: bool, conflict_files: Vec<str> = [], evidence: Vec<str> = [] }
+priv struct Outcome { answer: Answer, reason: str = "", conflict_files: Vec<str> = [], evidence: Vec<str> = [] }
 
 /// Prints a report as one line of JSON. `sonar watch` sends one for every change.
 pub fn send(report: Report) needs { std.sys.Stdio } fails { std.sys.IoError } {
     std.sys.Stdio.write_out("${std.json.encode(report)}\n")?
+}
+
+/// A report for when Sonar couldn't check anyone.
+pub fn cannot_check(message: str, evidence: Vec<str>) -> Report {
+    Report { verdict: .CouldNotCheck, summary: message.clone(), evidence: evidence.clone() }
 }
 
 /// Combines and tests the named agents' work. If `live`, says so before a slow test run.
@@ -14,39 +24,36 @@ priv fn try_group(repo: Repo, mut report: Report, group: Vec<str>, live: bool) -
     needs { std.sys.Process, std.sys.Fs, std.sys.Stdio } fails { Trouble, std.sys.IoError } {
     let snapshots = [a.snapshot.clone() for a in report.agents if group.contains(a.name)]
     let tree = match combine(repo, snapshots)? {
-        .Conflict(files) => { return Outcome { broken: true, conflict_files: files } }
+        .Conflict(files) => { return Outcome { answer: .Breaks, conflict_files: files } }
         .Tree(t) => t
     }
-    if remembered(repo, tree) is .Some(old) { return Outcome { broken: !old.passed, evidence: old.evidence.clone() } }
+    if remembered(repo, tree) is .Some(old) { return Outcome { answer: if old.passed { .Works } else { .Breaks }, evidence: old.evidence.clone() } }
     if live {
         report.testing = group.clone()
         send(report)?
     }
     let tested = run_tests(repo, tree)?
-    Outcome { broken: !tested.passed, evidence: tested.evidence.clone() }
+    let why = no_answer(tested.code, repo.seconds)
+    let answer: Answer = if tested.passed { .Works } else if why.is_empty() { .Breaks } else { .Unknown }
+    Outcome { answer, reason: why, evidence: tested.evidence.clone() }
 }
 
 /// Checks main, then each agent alone, then everyone who passed alone together. If that
 /// last step breaks, finds the agents responsible.
-pub fn check(repo: Repo, move agents: Vec<Agent>, live: bool) -> Report
+priv fn find_problems(repo: Repo, mut report: Report, live: bool)
     needs { std.sys.Process, std.sys.Fs, std.sys.Stdio } fails { Trouble, std.sys.IoError } {
-    let report = Report {
-        verdict: .Testing, summary: "Testing everyone's work together."
-        main: repo.branch.clone(), test_command: repo.test_command.clone(), agents: move agents
-    }
-    for agent in report.agents { if agent.folder == repo.here { report.you = agent.name.clone() } }
     let main = try_group(repo, mut report, [], live)?
-    if main.broken {
+    if main.answer == .Unknown { fail Trouble { message: main.reason, evidence: main.evidence.clone() } }
+    if main.answer == .Breaks {
         report.verdict = .MainBroken
         report.summary = "${repo.branch} fails the tests before any agent's work is added."
         report.evidence = main.evidence.clone()
-        report.testing = []
-        report.summary.push(unchecked_sentence(repo.uncommitted))
-        return report
+        return
     }
     let ready: Vec<str> = []
     let failing: Vec<str> = []
     let conflicting: Vec<str> = []
+    let unknown: Vec<str> = []
     for i in 0..report.agents.len() {
         if report.agents[i].alone == .NoChanges { continue }
         let name = report.agents[i].name.clone()
@@ -58,7 +65,11 @@ pub fn check(repo: Repo, move agents: Vec<Agent>, live: bool) -> Report
                 if !report.conflict_files.contains(file) { report.conflict_files.push(file.clone()) }
             }
             conflicting.push(name)
-        } else if alone.broken {
+        } else if alone.answer == .Unknown {
+            report.agents[i].alone = .CouldNotCheck
+            if report.evidence.is_empty() && failing.is_empty() { report.evidence = alone.evidence.clone(); report.evidence.push(alone.reason.clone()) }
+            unknown.push(name)
+        } else if alone.answer == .Breaks {
             report.agents[i].alone = .Fails
             if failing.is_empty() { report.evidence = alone.evidence.clone() }
             failing.push(name)
@@ -67,8 +78,17 @@ pub fn check(repo: Repo, move agents: Vec<Agent>, live: bool) -> Report
             ready.push(name)
         }
     }
-    if try_group(repo, mut report, ready, live)?.broken {
-        let clash = smallest_clash(ready) { group => try_group(repo, mut report, group, live)?.broken }?
+    let together = try_group(repo, mut report, ready, live)?
+    if together.answer == .Unknown { fail Trouble { message: "${together.reason} Each agent finishes alone.", evidence: together.evidence.clone() } }
+    if together.answer == .Breaks {
+        // One step without an answer would make the search blame someone it shouldn't.
+        let clash = smallest_clash(ready) { group =>
+            let step = try_group(repo, mut report, group, live)?
+            if step.answer == .Unknown {
+                fail Trouble { message: "Everyone's work breaks together, but the tests were cut short while Sonar looked for who's responsible.", evidence: together.evidence.clone() }
+            }
+            step.answer == .Breaks
+        }?
         let proof = try_group(repo, mut report, clash, live)?
         report.verdict = .Clash
         report.summary = clash_sentence(clash, proof.conflict_files)
@@ -76,8 +96,29 @@ pub fn check(repo: Repo, move agents: Vec<Agent>, live: bool) -> Report
         report.conflict_files = proof.conflict_files.clone()
         report.evidence = proof.evidence.clone()
     } else {
-        report.verdict = if failing.is_empty() && conflicting.is_empty() { .Clear } else { .NotReady }
-        report.summary = no_clash_sentence(ready, failing, conflicting, report.conflict_files)
+        report.verdict = if !failing.is_empty() || !conflicting.is_empty() { .NotReady } else if !unknown.is_empty() { .CouldNotCheck } else { .Clear }
+        report.summary = no_clash_sentence(ready, failing, conflicting, report.conflict_files, unknown)
+    }
+}
+
+/// Checks everything. If Sonar gets stuck, the report says so and blames nobody.
+pub fn check(repo: Repo, move agents: Vec<Agent>, live: bool) -> Report
+    needs { std.sys.Process, std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+    let report = Report {
+        verdict: .Testing, summary: "Testing everyone's work together."
+        main: repo.branch.clone(), test_command: repo.test_command.clone(), agents: move agents
+    }
+    for agent in report.agents { if agent.folder == repo.here { report.you = agent.name.clone() } }
+    try { find_problems(repo, mut report, live)? } catch {
+        Trouble { message, evidence } => {
+            report.verdict = .CouldNotCheck
+            report.summary = message
+            report.evidence = evidence
+            report.conflict_files = []
+            // What was found before the trouble may be the trouble's fault, so drop it.
+            for i in 0..report.agents.len() { if report.agents[i].alone != .NoChanges { report.agents[i].alone = .Untested } }
+        }
+        std.sys.IoError { kind, path } => fail std.sys.IoError { kind, path }
     }
     report.testing = []
     report.summary.push(unchecked_sentence(repo.uncommitted))
@@ -121,7 +162,7 @@ pub fn watch(folder: str, scratch: str) needs { std.sys.Process, std.sys.Fs, std
             }
             answer.clone()
         } catch {
-            Trouble { message } => { checked = ""; Report { verdict: .Error, summary: message } }
+            Trouble { message, evidence } => { checked = ""; cannot_check(message, evidence) }
             std.sys.IoError { kind, path } => fail std.sys.IoError { kind, path }
         }
         if unsaid || next != shown {
