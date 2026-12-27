@@ -534,11 +534,11 @@ class Shop(unittest.TestCase):
         self.assertEqual((search["alone"], search["changed_files"]), ("Fails", ["search.py", "test_shop.py"]))
 
     @contextlib.contextmanager
-    def watch(self, agent="main"):
+    def watch(self, agent="main", limit=60):
         """Runs `sonar watch`. Calling what it gives waits for the next report."""
         watch = subprocess.Popen([SONAR, "watch"], cwd=f"{self.shop}/{agent}", env=self.env, stdout=subprocess.PIPE, text=True)
         # If it goes quiet, stopping it ends the wait below, so the test fails instead of hanging.
-        too_long = threading.Timer(60, watch.terminate)
+        too_long = threading.Timer(limit, watch.terminate)
         too_long.start()
         def report():
             line = watch.stdout.readline()
@@ -589,9 +589,23 @@ class Shop(unittest.TestCase):
             self.assertEqual((first["verdict"], first["you"]), ("Testing", "pricing"))
             self.assertEqual(next(v for v in verdicts if v != "Testing"), "Clash")
             self.fix_the_clash()
-            self.assertEqual(next(v for v in verdicts if v not in ("Testing", "Clash")), "Clear")
+            # The clash stays on show while the fix is being tested.
+            again = report()
+            self.assertEqual((again["verdict"], again["testing"]), ("Clash", ["pricing"]))
+            self.assertEqual(next(v for v in verdicts if v != "Clash"), "Clear")
             pathlib.Path(self.shop, "main/new.py").write_text("")
             self.assertIn("Not checked: 1 uncommitted file", next(r for r in iter(report, None) if not r["testing"])["summary"])
+
+    def test_watch_tries_again_until_the_computer_recovers(self):
+        self.fix_the_clash()
+        self.set_tests(f"test -e {self.root}/docker-is-up || exit 125")
+        with self.watch(limit=150) as report:
+            answers = (r["verdict"] for r in iter(report, None) if not r["testing"])
+            self.assertEqual(next(answers), "CouldNotCheck")
+            # Still down 30 seconds later. The same answer has to come again, or it would seem to be checking forever.
+            self.assertEqual(next(answers), "CouldNotCheck")
+            pathlib.Path(self.root, "docker-is-up").touch()  # no file in the repo changes
+            self.assertEqual(next(answers), "Clear")  # takes another 60 seconds
 
     def check_panes(self, rex):
         self.env = rex.env

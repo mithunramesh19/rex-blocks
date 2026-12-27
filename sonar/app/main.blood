@@ -34,6 +34,8 @@ priv struct Screen {
     /// goes away, nothing is selected, so Enter can't open a pane they didn't pick.
     chosen: bool = false
     tick: u64 = 0
+    /// When the current test run started, or 0 until it's first drawn.
+    since: std.time.Timestamp = std.time.Timestamp { ns: 0 }
 }
 
 /// Chooses the agent `steps` further down the list, or the first one if nothing is chosen.
@@ -60,7 +62,9 @@ priv fn Screen.catch_up(mut s: Screen) {
     let text = s.unread.to_str() ?? ""
     let lines = text.split("\n")
     if lines.len() < 2 { return }
+    let before = s.report.testing.clone()
     s.report = std.json.decode<Report>(lines[lines.len() - 2]) catch { std.json.Bad { .. } => { return } }
+    if s.report.testing != before { s.since.ns = 0 }
     s.unread.clear()
     s.unread.push_str(lines[lines.len() - 1])
     let order = in_order(s.report)
@@ -68,7 +72,10 @@ priv fn Screen.catch_up(mut s: Screen) {
 }
 
 impl batatui.Application for Screen {
-    fn view(mut s: Self, mut frame: batatui.Frame, now: std.time.Timestamp) { draw(s.report, s.selected, s.tick, mut frame.buffer) }
+    fn view(mut s: Self, mut frame: batatui.Frame, now: std.time.Timestamp) {
+        if s.since.ns == 0 { s.since = now }
+        draw(s.report, s.selected, s.tick, ((now.ns - s.since.ns) / 1000000000).to_u64(), mut frame.buffer)
+    }
     fn on_event(mut s: Self, event: batatui.Event, area: batatui.Rect) -> batatui.Action {
         let order = in_order(s.report)
         let count = order.len()
@@ -124,7 +131,7 @@ priv fn start(args: Vec<str>, scratch: str) -> u8
     if !args.contains("--json") { show_screen(std.sys.Process.self_path()?)?; return 0 }
     let agents = find_agents(repo)?
     add_panes(mut agents)
-    let report = check(repo, move agents, false)?
+    let report = check(repo, move agents, .None)?
     print_answer(report)?
     exit_code(report)
 }

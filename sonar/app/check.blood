@@ -27,10 +27,10 @@ pub fn cannot_check(message: str, evidence: Vec<str>) -> Report {
 ///
 /// Use `sure` before blaming anyone. It believes a failure only if it happens twice and main
 /// still passes afterwards. If main fails too, the cause is this computer and not the agents.
-/// If `live`, says who's being tested before a slow test run.
-priv fn try_group(repo: Repo, mut report: Report, group: Vec<str>, live: bool, sure: bool) -> Outcome
+/// If `last` is there, sends it before a slow test run, with a note of who's being tested.
+priv fn try_group(repo: Repo, agents: Vec<Agent>, group: Vec<str>, last: Option<Report>, sure: bool) -> Outcome
     needs { std.sys.Process, std.sys.Fs, std.sys.Stdio } fails { Trouble, std.sys.IoError } {
-    let snapshots = [a.snapshot.clone() for a in report.agents if group.contains(a.name)]
+    let snapshots = [a.snapshot.clone() for a in agents if group.contains(a.name)]
     let tree = match combine(repo, snapshots)? {
         .Conflict(files) => { return Outcome { answer: .Breaks, conflict_files: files } }
         .Tree(t) => t
@@ -41,9 +41,10 @@ priv fn try_group(repo: Repo, mut report: Report, group: Vec<str>, live: bool, s
             return Outcome { answer: .Breaks, evidence: old.evidence.clone() }
         }
     }
-    if live {
-        report.testing = if group.is_empty() { [repo.branch.clone()] } else { group.clone() }
-        send(report)?
+    if last is .Some(l) {
+        let now = l.clone()
+        now.testing = if group.is_empty() { [repo.branch.clone()] } else { group.clone() }
+        send(now)?
     }
     let tested = run_tests(repo, tree)?
     if tested.passed { return Outcome { answer: .Works } }
@@ -82,11 +83,18 @@ priv fn try_group(repo: Repo, mut report: Report, group: Vec<str>, live: bool, s
     Outcome { answer: .Unknown, reason: why, evidence: tested.evidence.clone() }
 }
 
+/// What to show while tests run: the last answer if it found a problem, or else what's been found
+/// so far. An old "all clear" isn't shown, because someone could take it for the new answer.
+priv fn meanwhile(report: Report, last: Option<Report>) -> Option<Report> {
+    if last is .Some(l) && (l.verdict == .Testing || l.verdict == .Clear) { return .Some(report.clone()) }
+    last.clone()
+}
+
 /// Checks main, then each agent alone, then everyone who passed alone together. While that last
 /// step breaks, finds a group responsible, sets it aside and tries the rest.
-priv fn find_problems(repo: Repo, mut report: Report, live: bool)
+priv fn find_problems(repo: Repo, mut report: Report, last: Option<Report>)
     needs { std.sys.Process, std.sys.Fs, std.sys.Stdio } fails { Trouble, std.sys.IoError } {
-    let main = try_group(repo, mut report, [], live, true)?
+    let main = try_group(repo, report.agents, [], meanwhile(report, last), true)?
     if main.answer == .Unknown { fail Trouble { message: main.reason, evidence: main.evidence.clone() } }
     if main.flaky { note_flaky(mut report, ["${repo.branch}"], main) }
     if main.answer == .Breaks {
@@ -102,7 +110,7 @@ priv fn find_problems(repo: Repo, mut report: Report, live: bool)
             report.problems.push(Problem { kind: .CouldNotCheck, agents: [name], reason: "Sonar can't read this folder. ${report.agents[i].trouble}" })
             continue
         }
-        let alone = try_group(repo, mut report, ["$name"], live, true)?
+        let alone = try_group(repo, report.agents, ["$name"], meanwhile(report, last), true)?
         if alone.flaky { note_flaky(mut report, ["$name"], alone) }
         let (state, kind, reason): (Alone, Kind, str) = if alone.answer == .Works {
             report.agents[i].alone = .Passes
@@ -115,7 +123,7 @@ priv fn find_problems(repo: Repo, mut report: Report, live: bool)
         report.problems.push(Problem { kind, agents: [name], reason, conflict_files: alone.conflict_files.clone(), evidence: alone.evidence.clone() })
     }
     while ready.len() > 1 {
-        let together = try_group(repo, mut report, ready, live, true)?
+        let together = try_group(repo, report.agents, ready, meanwhile(report, last), true)?
         if together.flaky { note_flaky(mut report, ready, together) }
         if together.answer == .Works { break }
         if together.answer == .Unknown {
@@ -127,7 +135,7 @@ priv fn find_problems(repo: Repo, mut report: Report, live: bool)
         let stuck = false
         let clash = smallest_clash(ready) { group =>
             if stuck { false } else {
-                let answer = try_group(repo, mut report, group, live, false)?.answer
+                let answer = try_group(repo, report.agents, group, meanwhile(report, last), false)?.answer
                 if answer == .Unknown { stuck = true }
                 answer == .Breaks
             }
@@ -137,7 +145,7 @@ priv fn find_problems(repo: Repo, mut report: Report, live: bool)
                 reason: "They break together, but the tests were cut short while Sonar looked for who's responsible." })
             return
         }
-        let proof = try_group(repo, mut report, clash, live, true)?
+        let proof = try_group(repo, report.agents, clash, meanwhile(report, last), true)?
         if proof.answer != .Breaks {
             report.problems.push(Problem { kind: .CouldNotCheck, agents: ready.clone(), evidence: together.evidence.clone()
                 reason: "They break together, but the tests change their answer, so Sonar can't tell who's responsible." })
@@ -158,11 +166,14 @@ priv fn note_flaky(mut report: Report, group: Vec<str>, seen: Outcome) {
 
 /// Checks everything and draws the conclusion. If Sonar gets stuck, the report says so and
 /// blames nobody.
-pub fn check(repo: Repo, move agents: Vec<Agent>, live: bool) -> Report
+pub fn check(repo: Repo, move agents: Vec<Agent>, last: Option<Report>) -> Report
     needs { std.sys.Process, std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
     let report = Report {
         verdict: .Testing, summary: "Testing everyone's work together."
         main: repo.branch.clone(), test_command: repo.test_command.clone(), agents: move agents
+    }
+    if last is .Some(l) && l.verdict == .Clear {
+        report.summary = "Something changed, so Sonar is checking again. Before the change: ${l.summary}"
     }
     for agent in report.agents { if agent.folder == repo.here { report.you = agent.name.clone() } }
     try {
@@ -170,7 +181,7 @@ pub fn check(repo: Repo, move agents: Vec<Agent>, live: bool) -> Report
         if report.you.is_empty() && repo.in_worktree {
             fail Trouble { message: "Git doesn't list ${printable(repo.here)} as a worktree that's ready, so Sonar can't check it. If it was moved, run: git worktree repair" }
         }
-        find_problems(repo, mut report, live)?
+        find_problems(repo, mut report, last)?
     } catch {
         // What was found before the trouble may be the trouble's fault, so drop it.
         Trouble { message, evidence } => {
@@ -186,40 +197,48 @@ pub fn check(repo: Repo, move agents: Vec<Agent>, live: bool) -> Report
         for p in report.problems { if p.kind == kind { sorted.push(p.clone()) } }
     }
     report.problems = sorted
-    report.testing = []
     report.unchecked = unchecked_sentence(repo.uncommitted).trim().clone()
     conclude(mut report)
     report
 }
 
+/// Is part of the answer about this computer? Then it can change without any file changing.
+pub fn worth_retrying(r: Report) -> bool {
+    for p in r.problems { if p.kind == .CouldNotCheck || p.agents.is_empty() { return true } }
+    false
+}
+
+/// The wait after this one, in seconds. It doubles, up to 10 minutes.
+pub fn longer(wait: u64) -> u64 { batatui.min(wait * 2, 600) }
+
 /// Looks every second, and repeats the check if anything in the report could have changed. Ends
 /// when it has something to say and nobody is reading.
 ///
 /// A check can take minutes, so it looks again before giving an answer. If work changed meanwhile,
-/// the answer is about old files: it's only mentioned, as part of a `Testing` report.
+/// the answer is about old files, so it's only shown while the next check runs.
 pub fn watch(folder: str, scratch: str) needs { std.sys.Process, std.sys.Fs, std.sys.Stdio, std.sys.Clock } fails { std.sys.IoError } {
     let checked = ""
     let answer = Report { verdict: .Testing, summary: "" }
     let shown = answer.clone()
     // A check sends its progress, so its answer has to follow, even if it's the same as before.
     let unsaid = false
+    // When to try again if Sonar couldn't check, and how many seconds to wait the time after.
+    let retry_at: u64 = 0
+    let wait: u64 = 30
     while true {
         let next = try {
             let repo = open_repo(folder, scratch)?
             let agents = find_agents(repo)?
             add_panes(mut agents)
             let work = "${repo.main} ${repo.branch} ${repo.here} ${repo.uncommitted} ${repo.test_command} ${repo.seconds} ${std.text.join(["${a.name} ${a.folder} ${a.snapshot} ${a.trouble}" for a in agents], " ")}"
-            if work != checked {
-                if unsaid {
-                    answer.verdict = .Testing
-                    answer.summary = "Something changed during that check, so here's another. Before the change: ${answer.summary}"
-                    send(answer)?
-                    shown = answer.clone()
-                }
+            if work != checked || (worth_retrying(answer) && std.sys.Clock.now() >= retry_at) {
+                if work != checked { wait = 30 }
                 // Tests only run for files that haven't been tested, so a renamed folder is quick.
-                answer = check(repo, move agents, true)?
+                answer = check(repo, move agents, .Some(answer.clone()))?
                 checked = work
                 unsaid = true
+                retry_at = std.sys.Clock.now() + wait * 1000000000
+                wait = longer(wait)
                 continue
             }
             // Same work, so the answer still holds. Only the panes may have changed.
