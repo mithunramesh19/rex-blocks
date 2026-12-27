@@ -12,6 +12,8 @@ except FileNotFoundError:
     sys.exit(4)  # what Rex says when its server isn't running
 if call not in answers:
     sys.exit(3)  # what Rex says when a pane isn't there
+if sys.argv[1] == "focus":
+    (home / "focused").write_text(sys.argv[2])
 if answers[call] == "stuck":
     time.sleep(47.321)
 sys.stdout.write(answers[call])

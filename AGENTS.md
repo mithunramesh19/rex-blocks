@@ -20,3 +20,5 @@ that folder:
 blood check && blood test sonar --release
 blood build sonar.main -o ./sonar && python3 check_everything.py
 ```
+
+`sonar/batatui` is someone else's code, pinned to one commit. Don't edit it.

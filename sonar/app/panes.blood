@@ -1,4 +1,5 @@
-// Finds the Rex pane each agent is working in. Sonar only reads from Rex.
+// Finds the Rex pane each agent is working in. Sonar only reads from Rex. The one thing it
+// asks Rex to do is show a pane, when you press Enter.
 namespace sonar
 
 @derive(std.Json) priv struct SessionList { sessions: Vec<Session> = [] }

@@ -18,6 +18,8 @@ jobs:
         working-directory: sonar
     steps:
       - uses: actions/checkout@v4
+        with:
+          submodules: true
       - name: Install Blood
         run: |
           curl -fsSLO https://raw.githubusercontent.com/anomalyco/blood/v0.0.19/tools/install/install.sh

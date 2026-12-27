@@ -3,11 +3,15 @@
 Your coding agents each work in their own copy of the repo, and each one's tests pass. Will their
 work still pass once it's combined? Sonar tells you before anyone merges.
 
-Sonar merges everyone's unfinished work in a temporary folder, runs your tests there, and names the
-agents that break each other. Git alone can't see this: when one agent renames a function and
-another calls the old name from a new file, there's no merge conflict.
+![Three agents' work fits together. The pricing agent renames a function, and a red line shows that it now breaks together with checkout. After a fix, everything is clear.](demo/sonar.gif)
 
-It's written in the [Blood](https://github.com/anomalyco/blood) language.
+Sonar merges everyone's unfinished work in a temporary folder, runs your tests there, and names the
+agents that break each other. Git alone can't see this: in the clip, one agent renames a function
+while another calls the old name from a new file, so there's no merge conflict.
+
+It runs in a [Rex](https://www.superlogical.com/rex) pane and is drawn with
+[Batatui](https://github.com/orhun/batatui), a terminal interface library for the
+[Blood](https://github.com/anomalyco/blood) language.
 
 ## Try it
 
@@ -23,15 +27,17 @@ export PATH="$HOME/.blood/bin:$PATH"
 Build Sonar, then make a small shop with three agents' work in it:
 
 ```sh
+git submodule update --init     # fetches Batatui
 cd sonar
 blood build sonar.main -o ./sonar
 sh demo/make-shop.sh /tmp/shop
 sonar=$PWD/sonar
 cd /tmp/shop/main
-$sonar --json
+$sonar
 ```
 
-You should see `checkout` and `pricing` clash.
+You should see `checkout` and `pricing` clash. Choose one with ↑ and ↓. In Rex, Enter opens the pane
+where that agent is working.
 
 ## Use it on your own repo
 
@@ -43,11 +49,12 @@ include any install step:
 git config sonar.test "npm ci && npm test"
 ```
 
-Then run `sonar --json` in the repo.
+Then run `sonar` in the repo. When an agent saves a file, it checks again as soon as the current
+check ends.
 
 ## For agents
 
-Run `sonar --json` in your worktree before you say you're done.
+Run `sonar --json` in your worktree before you say you're done. It prints the facts the person sees.
 
 | Field | Meaning |
 | --- | --- |
@@ -57,7 +64,7 @@ Run `sonar --json` in your worktree before you say you're done.
 | `clash` | The agents that break when combined. If `you` is in it, your work is involved |
 | `evidence` | The end of the failing test output |
 | `conflict_files` | Files Git couldn't merge. Empty if the merge was fine and the tests failed |
-| `agents` | Each agent's `folder`, `changed_files`, [Rex](https://www.superlogical.com/rex) `pane` and `status` if it has one, and how its work does `alone`: `Passes`, `Fails`, `Conflicts` (with main) or `NoChanges` |
+| `agents` | Each agent's `folder`, `changed_files`, and how its work does `alone`: `Passes`, `Fails`, `Conflicts` (with main) or `NoChanges` |
 
 The exit code is 0 for `Clear`, 1 for any other verdict, and 2 if Sonar couldn't check.
 
@@ -88,7 +95,8 @@ again. You can delete that folder at any time.
 | [check.blood](app/check.blood) | Runs the four steps in order, and repeats them when files change |
 | [panes.blood](app/panes.blood) | Asks Rex which pane each agent is in, and whether it needs you |
 | [report.blood](app/report.blood) | The facts, as JSON |
-| [main.blood](app/main.blood) | Reads the command line |
+| [screen.blood](app/screen.blood) | Draws the facts |
+| [main.blood](app/main.blood) | Starts one of the three modes |
 | [shell.blood](app/shell.blood) | Runs other programs and cleans their output |
 
 ## Check it yourself
@@ -115,8 +123,8 @@ which Docker uses on Apple silicon Macs, but nobody has tried them here.
   would in the worktree. Two runs at once, such as yours and an agent's, can break each other if the
   tests need a fixed port or a shared database.
 - **It's only as good as your tests.** It also assumes they give the same answer every time. After a
-  flaky failure, or a change outside the repo such as a new compiler, run it with `--fresh`. If
-  `sonar watch` is running, stop it first.
+  flaky failure, or a change outside the repo such as a new compiler, run it with `--fresh`. If the
+  screen is open, quit it first.
 - **It gives up on a test run** after 10 minutes, and that counts as a failure. Over 128 MB of output
   stops the check.
 - **It names one clash at a time.** Fix that one and the next appears.
@@ -126,6 +134,7 @@ which Docker uses on Apple silicon Macs, but nobody has tried them here.
   committed, and `summary` says so. Agents working there need a worktree to be checked.
 - **It has to write to the repo's `.git`.** An agent in a sandbox that forbids this can't run it.
 - **If Git can't save one agent's files, the whole check stops** and says why.
+- **The screen doesn't scroll.** If your agents don't fit, use `--json`.
 - **Every check starts from a clean copy,** so slow installs make slow checks. In our trials, three
   agents took 5 test runs when all was clear and 8 when two clashed. Eight agents took 10 and 28.
 - **Submodules are left empty,** and so are repos inside the repo.
