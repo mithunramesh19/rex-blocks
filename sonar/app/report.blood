@@ -89,10 +89,11 @@ pub struct Report {
     pub agents: Vec<Agent> = []
 }
 
-/// Joins names for a sentence: "a", "a and b", "a, b and c".
+/// Joins names for a sentence: "a", "a and b", "a, b and c", "a, b, c and 9 more".
 pub fn names(list: Vec<str>) -> str {
     let n = list.len()
     if n < 2 { return std.text.join(list, "") }
+    if n > 4 { return "${std.text.join(list.slice(0, 3), ", ")} and ${n - 3} more" }
     "${std.text.join(list.slice(0, n - 1), ", ")} and ${list[n - 1]}"
 }
 
