@@ -8,14 +8,14 @@ pub enum Verdict {
     Testing
     /// Everything that was changed works together.
     Clear
-    /// The agents in `clash` each pass alone, and break when combined.
+    /// At least one group of agents passes alone and breaks when combined.
     Clash
     /// At least one agent fails the tests or conflicts with main by itself. The rest work together.
     NotReady
     /// main fails the tests before any agent's work is added.
     MainBroken
-    /// Sonar itself couldn't finish. `summary` says why.
-    Error
+    /// Nothing is known to be broken, but Sonar couldn't check everything.
+    CouldNotCheck
 }
 
 @derive(std.Json, Eq, Copy)
@@ -23,6 +23,8 @@ pub enum Alone {
     Untested, NoChanges, Passes, Fails
     /// Git can't merge the agent's work into main, so the tests didn't run.
     Conflicts
+    /// The tests gave no answer, or Sonar couldn't read the folder.
+    CouldNotCheck
 }
 
 /// One agent: a Git worktree, plus the Rex pane working in it if there is one.
@@ -33,6 +35,8 @@ pub struct Agent {
     pub changed_files: Vec<str> = []
     /// How main plus only this agent's work does.
     pub alone: Alone = .Untested
+    /// Why Sonar couldn't read this folder, or empty.
+    pub trouble: str = ""
     /// The Rex pane's ID, or empty.
     pub pane: str = ""
     /// What the program in that pane told Rex: working, blocked, done, idle or error.
@@ -41,55 +45,156 @@ pub struct Agent {
     pub snapshot: str = ""
 }
 
+/// What kind of problem it is, worst first. The first three are about code. The last two aren't.
+@derive(std.Json, Eq, Copy)
+pub enum Kind { Clash, Conflicts, Fails, CouldNotCheck, Flaky }
+
+/// One thing that's wrong, who it's about and how Sonar knows.
+@derive(std.Json, Eq)
+pub struct Problem {
+    pub kind: Kind
+    /// Empty when it's about main or this computer, and so about everyone.
+    pub agents: Vec<str> = []
+    pub reason: str
+    /// Files Git couldn't merge. Empty when the merge was clean but the tests failed.
+    pub conflict_files: Vec<str> = []
+    /// The end of the test output.
+    pub evidence: Vec<str> = []
+}
+
 @derive(std.Json, Eq)
 pub struct Report {
     pub verdict: Verdict
-    /// The verdict as a sentence.
+    /// Everything below in a sentence or two.
     pub summary: str
-    /// The agents that break when combined. Without any one of them, the rest pass.
-    pub clash: Vec<str> = []
-    /// Files Git couldn't merge. Empty when the merge was clean but the tests failed.
-    pub conflict_files: Vec<str> = []
-    /// The end of the failing test output.
-    pub evidence: Vec<str> = []
-    /// Whose work is in the test run happening now.
-    pub testing: Vec<str> = []
     /// The agent whose folder Sonar was started in, or empty.
     pub you: str = ""
+    /// What `you` should do about it.
+    pub next: str = ""
+    /// Agents whose changes haven't passed together with `you`'s. Empty if there are none, or if
+    /// `you` has a problem to fix first.
+    pub not_tested_with: Vec<str> = []
+    /// What Sonar found, worst first. An agent is in one clash at most, so there may be another
+    /// one behind it.
+    pub problems: Vec<Problem> = []
+    /// The agents whose work passes the tests when it's all combined. It wasn't tested with anyone
+    /// who isn't in this list.
+    pub fit: Vec<str> = []
+    /// Work in the main folder that isn't committed, so wasn't checked. Empty if there's none.
+    pub unchecked: str = ""
+    /// Whose work is in the test run happening now. Until it ends, the rest is the last answer.
+    pub testing: Vec<str> = []
     pub main: str = ""
     pub test_command: str = ""
     pub agents: Vec<Agent> = []
 }
 
-/// Joins names for a sentence: "a", "a and b", "a, b and c".
+/// Joins names for a sentence: "a", "a and b", "a, b and c", "a, b, c and 9 more".
 pub fn names(list: Vec<str>) -> str {
     let n = list.len()
     if n < 2 { return std.text.join(list, "") }
+    if n > 4 { return "${std.text.join(list.slice(0, 3), ", ")} and ${n - 3} more" }
     "${std.text.join(list.slice(0, n - 1), ", ")} and ${list[n - 1]}"
 }
 
-pub fn clash_sentence(clash: Vec<str>, conflict_files: Vec<str>) -> str {
-    if conflict_files.is_empty() { "${names(clash)} each pass alone, but break together." }
-    else { "Git can't combine ${names(clash)} because of ${names(conflict_files)}." }
+/// Everyone named in problems of one kind.
+pub fn involved(problems: Vec<Problem>, kind: Kind) -> Vec<str> {
+    let result: Vec<str> = []
+    for p in problems { if p.kind == kind { for a in p.agents { result.push(a.clone()) } } }
+    result
 }
 
-pub fn no_clash_sentence(ready: Vec<str>, failing: Vec<str>, conflicting: Vec<str>, conflict_files: Vec<str>) -> str {
-    let good = match ready.len() {
-        0 => ""
-        1 => "${ready[0]} passes."
-        _ => "${names(ready)} work together."
-    }
-    if failing.is_empty() && conflicting.is_empty() && ready.is_empty() { return "No agent has changed anything yet." }
+/// How a group of this size breaks. In a larger group, no two agents break by themselves.
+pub fn how_they_break(count: u64) -> str {
+    if count < 3 { "break together" } else { "break when all $count are combined" }
+}
+
+/// Fills in the verdict, the summary and the advice from the problems.
+pub fn conclude(mut r: Report) {
     let parts: Vec<str> = []
-    if !conflicting.is_empty() {
-        parts.push("Git can't combine ${names(conflicting)} with main because of ${names(conflict_files)}.")
+    let everyone = ""
+    for p in r.problems {
+        if p.agents.is_empty() { everyone = p.reason.clone() }
+        if p.kind == .Clash { parts.push("${names(p.agents)} ${how_they_break(p.agents.len())}.") }
     }
-    if !failing.is_empty() {
-        let verb = if failing.len() == 1 { "fails" } else { "fail" }
-        parts.push("${names(failing)} $verb without anyone else's work.")
+    let conflicts = involved(r.problems, .Conflicts)
+    let fails = involved(r.problems, .Fails)
+    let unknown = involved(r.problems, .CouldNotCheck)
+    r.verdict = if has(r.problems, .Clash) { .Clash }
+        else if !conflicts.is_empty() || !fails.is_empty() { .NotReady }
+        else if has(r.problems, .Fails) { .MainBroken }
+        else if has(r.problems, .CouldNotCheck) { .CouldNotCheck }
+        else { .Clear }
+    if !conflicts.is_empty() { parts.push("Git can't combine ${names(conflicts)} with ${r.main}.") }
+    if !fails.is_empty() { parts.push("${names(fails)} ${if fails.len() == 1 { "fails" } else { "fail" }} without anyone else's work.") }
+    if !unknown.is_empty() { parts.push("Sonar couldn't check ${names(unknown)}.") }
+    if r.fit.len() == 1 { parts.push("${r.fit[0]} passes.") }
+    if r.fit.len() > 1 { parts.push("${names(r.fit)} work together.") }
+    if !everyone.is_empty() { parts = [everyone] }
+    r.summary = if parts.is_empty() { "No agent has changed anything yet." } else { std.text.join(parts, " ") }
+    if !r.unchecked.is_empty() { r.summary.push(" ${r.unchecked}") }
+    r.not_tested_with = [a.name.clone() for a in r.agents if r.fit.contains(r.you) && a.alone != .NoChanges && !r.fit.contains(a.name)]
+    r.next = advice(r)
+}
+
+priv fn has(problems: Vec<Problem>, kind: Kind) -> bool {
+    for p in problems { if p.kind == kind { return true } }
+    false
+}
+
+/// The worst problem that involves the agent asking. One about everyone comes first. No problem
+/// doesn't mean all clear: see `not_tested_with`.
+priv fn yours(r: Report) -> Option<Problem> {
+    for p in r.problems { if p.agents.is_empty() { return .Some(p.clone()) } }
+    for p in r.problems { if p.agents.contains(r.you) { return .Some(p.clone()) } }
+    .None
+}
+
+/// The advice when Sonar couldn't check.
+pub const LEAVE_IT: str = "This doesn't show that your work is wrong or right. Don't change code because of it. Tell the person you work for."
+
+/// What the agent asking should do. Without this, an agent told only "the tests failed" may start
+/// fixing code that isn't broken.
+priv fn advice(r: Report) -> str {
+    if r.you.is_empty() { return "" }
+    // An agent in a clash is set aside, so nobody knows yet whether this work fits with it.
+    if !r.not_tested_with.is_empty() {
+        return "Your work passes, but it hasn't been tested with ${names(r.not_tested_with)}, because of a problem on their side. You don't have to fix anything. Run sonar --json again when that's fixed."
     }
-    if !good.is_empty() { parts.push(good) }
-    std.text.join(parts, " ")
+    let .Some(p) = yours(r) else { return if r.fit.contains(r.you) { "Your work fits with everyone's." } else { "You haven't changed anything yet." } }
+    if p.agents.is_empty() || p.kind == .CouldNotCheck {
+        return LEAVE_IT
+    }
+    match p.kind {
+        .Clash => {
+            let others = [a.clone() for a in p.agents if a != r.you]
+            "Read what ${names(others)} changed, fix your side in your own folder, then run sonar --json again."
+        }
+        .Conflicts => "Bring the latest ${r.main} into your branch, then run sonar --json again."
+        .Fails => "Your work fails the tests by itself. Fix it in your own folder, then run sonar --json again."
+        _ => "Your tests failed once and then passed on the same files. Sonar counted that as passing."
+    }
+}
+
+/// 0 all clear, 1 something breaks, 2 couldn't check. For an agent, it's only about its own work,
+/// and 0 means that work passed together with everyone's.
+pub fn exit_code(r: Report) -> u8 {
+    if r.you.is_empty() { return match r.verdict { .Clear => 0, .CouldNotCheck => 2, _ => 1 } }
+    if !r.not_tested_with.is_empty() { return 2 }
+    let .Some(p) = yours(r) else { return 0 }
+    if p.agents.is_empty() { return 2 }
+    match p.kind { .Clash | .Conflicts | .Fails => 1, .CouldNotCheck => 2, .Flaky => 0 }
+}
+
+/// What Sonar's own tab in Rex says. "blocked" means that a person is needed. An agent failing by
+/// itself is normal in the middle of its work, so that doesn't call anyone.
+pub fn tab_state(r: Report) -> str {
+    match r.verdict {
+        .Testing => "working"
+        .Clash | .MainBroken => "blocked"
+        .CouldNotCheck if r.fit.is_empty() => "blocked"
+        _ => "idle"
+    }
 }
 
 /// Warns about work in the main folder. Without this, agents that share it would seem all clear.

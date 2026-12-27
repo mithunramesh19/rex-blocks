@@ -3,16 +3,33 @@
 namespace sonar
 
 /// Every member of `group` except the one at `index`.
-pub fn without(group: Vec<str>, index: u64) -> Vec<str> {
-    [group[i].clone() for i in 0..group.len() if i != index]
+pub fn without(group: Vec<str>, index: u64) -> Vec<str> { without_run(group, index, 1) }
+
+/// Every member of `group` except `count` of them in a row, starting at `first`.
+priv fn without_run(group: Vec<str>, first: u64, count: u64) -> Vec<str> {
+    [group[i].clone() for i in 0..group.len() if i < first || i >= first + count]
 }
 
 /// Shrinks a group whose combined work breaks the tests to the agents that matter.
 ///
 /// `breaks` answers "does main plus this group's work break?". The group must break to
-/// begin with. The result still breaks, and leaving out any one agent fixes it.
+/// begin with. The result still breaks, and leaving out any one agent fixes it. It's one such
+/// group: others can exist, even smaller ones, and the order of `everyone` decides which is found.
 pub fn smallest_clash(everyone: Vec<str>, breaks: Vec<str> -> bool fails E) -> Vec<str> fails E {
     let group = everyone.clone()
+    // Every question can mean a whole test run, so first try to rule out half the agents at
+    // once, then a quarter, and so on. Most agents have nothing to do with the clash.
+    // If nearly all of them do, this costs up to twice as many runs as going one at a time.
+    let size = group.len() / 2
+    while size > 1 {
+        let first: u64 = 0
+        while first < group.len() {
+            let rest = without_run(group, first, size)
+            if breaks(rest)? { group = move rest } else { first += size }
+        }
+        size /= 2
+    }
+    // Then go one at a time. This is what makes the answer certain.
     let i: u64 = 0
     while i < group.len() {
         let rest = without(group, i)
