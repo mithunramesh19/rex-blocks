@@ -108,8 +108,9 @@ check, Sonar checks again and doesn't give an answer about the old files.
    This uses a separate list of staged files, so the agent's own staging isn't touched.
 2. **Check alone.** Sonar tests main, then main plus each agent. Anyone who fails alone is set aside.
 3. **Check together.** It merges everyone else and runs the tests on the result.
-4. **Narrow down.** If that breaks, it leaves out one agent at a time until only the agents that
-   matter remain. The group it names breaks, and leaving any one of them out makes the others pass.
+4. **Narrow down.** If that breaks, it leaves out half the agents at a time, then a quarter, and
+   finally one, until only the agents that matter remain. The group it names breaks, and leaving any
+   one of them out makes the others pass.
    Then it sets that group aside and checks the rest, until everyone left works together.
 
 Results are remembered in `.git/sonar` for each exact set of files, so unchanged work isn't tested
@@ -165,7 +166,7 @@ which Docker uses on Apple silicon Macs, but nobody has tried them here.
   committed, and `summary` says so. Agents working there need a worktree to be checked.
 - **It has to write to the repo's `.git`.** An agent in a sandbox that forbids this can't run it.
 - **Every check starts from a clean copy,** so slow installs make slow checks. In our trials, three
-  agents took 5 test runs when all was clear and 13 when two clashed. Eight agents took 10 and 34.
+  agents took 5 test runs when all was clear and 8 when two clashed. Eight agents took 10 and 14.
 - **Submodules are left empty,** and so are repos inside the repo.
 - **Saved work stays in the repo's Git storage** until `git gc` removes it, once it's two weeks old. That
   includes new files Git isn't ignoring. It's on no branch, so an ordinary push doesn't send it.
