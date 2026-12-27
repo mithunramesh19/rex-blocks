@@ -61,7 +61,7 @@ as all clear, and never blames an agent for it.
 | --- | --- | --- |
 | `✕` red | These agents pass alone and break together, or main fails | You, or the agents named |
 | `!` yellow | One agent fails by itself, or conflicts with main | That agent |
-| `?` purple | No answer: the tests hung, were killed or couldn't start | You |
+| `?` purple | No answer: the tests hung, were killed or couldn't start, or Git couldn't read a folder | You |
 | `~` grey | Failed, then passed on the same files. Counted as passing | Nobody yet |
 
 Before it blames an agent, Sonar runs the failing tests again, then runs main's. If main has stopped
@@ -157,7 +157,6 @@ which Docker uses on Apple silicon Macs, but nobody has tried them here.
 - **Main is whatever branch the main folder is on.** Changes there are left out until they're
   committed, and `summary` says so. Agents working there need a worktree to be checked.
 - **It has to write to the repo's `.git`.** An agent in a sandbox that forbids this can't run it.
-- **If Git can't save one agent's files, the whole check stops** and says why.
 - **Every check starts from a clean copy,** so slow installs make slow checks. In our trials, three
   agents took 5 test runs when all was clear and 13 when two clashed. Eight agents took 10 and 34.
 - **The screen doesn't scroll.** If your agents don't fit, use `--json`.

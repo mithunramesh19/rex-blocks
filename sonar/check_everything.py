@@ -384,6 +384,18 @@ class Shop(unittest.TestCase):
         self.sonar(code=1)
         self.assertEqual(pathlib.Path(count).read_text(), before)
 
+    def test_never_clears_a_folder_git_does_not_list(self):
+        self.fix_the_clash()
+        os.rename(self.shop + "/search", self.shop + "/moved")
+        report = self.sonar("moved", code=2)
+        self.assertIn("git worktree repair", report["summary"])
+
+    def test_works_in_a_submodule(self):
+        self.fix_the_clash()
+        self.sh(f"git init -q ../super && cd ../super && git -c protocol.file.allow=always submodule --quiet add {self.shop}/main sub && cd sub && git config sonar.test true && git worktree add -q -b agent ../../agent && touch ../../agent/new.py")
+        report = self.sonar("super/sub")
+        self.assertEqual((report["verdict"], report["fit"]), ("Clear", ["agent"]))
+
     def test_endless_output_does_not_fill_the_disk(self):
         # The folder's own name plus .log is where Sonar keeps the output.
         self.set_tests('head -c 150000000 /dev/zero | tr "\\0" a; sleep 1; echo; echo still here; test $(wc -c < "$(pwd -P).log") -lt 100000000 && echo cut; exit 1')
@@ -407,17 +419,30 @@ class Shop(unittest.TestCase):
             pathlib.Path(self.shop, agent, "color.py").write_text(color)
         self.assertEqual(self.kinds(self.sonar(code=1)), [("Clash", ["checkout", "pricing"]), ("Clash", ["blue", "red"])])
 
+    def test_one_damaged_folder_hides_nobody_else(self):
+        index = self.sh("git rev-parse --path-format=absolute --git-path index", "search").strip()
+        pathlib.Path(index).write_bytes(b"broken")
+        report = self.sonar(code=1)
+        self.assertEqual(self.kinds(report), [("Clash", ["checkout", "pricing"]), ("CouldNotCheck", ["search"])])
+        self.assertIn("index file", report["problems"][1]["reason"])
+
     def test_asks_for_a_test_command(self):
         self.sh("git config --unset sonar.test")
         self.assertIn("git config sonar.test", self.sonar(code=2)["summary"])
 
-    def test_skips_a_worktree_that_is_half_made_or_half_deleted(self):
+    def test_reports_a_half_made_worktree_and_skips_a_half_deleted_one(self):
         self.fix_the_clash()
         # Git makes a new worktree's list of files last, so this is what one looks like while it's being made.
         self.sh("git worktree add -q --no-checkout -b new ../new")
         # Inside main's folder, Git would take what's left of a deleted worktree for main itself.
         self.sh("git worktree add -q -b old old; rm old/.git; echo not an agent > mine.txt")
-        self.assertEqual([a["name"] for a in self.sonar()["agents"]], ["checkout", "pricing", "search"])
+        report = self.sonar(code=2)
+        self.assertEqual([a["name"] for a in report["agents"]], ["checkout", "new", "pricing", "search"])
+        self.assertEqual(self.kinds(report), [("CouldNotCheck", ["new"])])
+        self.assertEqual(report["fit"], ["checkout", "pricing", "search"])
+        # Once Git has finished, it's an agent like any other.
+        self.sh("git reset -q --hard", "new")
+        self.sonar()
 
     def test_keeps_the_tests_git_commands_out_of_the_repo(self):
         self.fix_the_clash()
@@ -436,7 +461,8 @@ class Shop(unittest.TestCase):
 
     def test_says_why_git_failed(self):
         self.sh("git init -q inner", "search")
-        self.assertIn("'inner/' does not have a commit checked out", self.sonar(code=2)["summary"])
+        [problem] = [p for p in self.sonar(code=1)["problems"] if p["agents"] == ["search"]]
+        self.assertIn("'inner/' does not have a commit checked out", problem["reason"])
 
     def test_copes_with_strict_line_endings(self):
         self.fix_the_clash()
