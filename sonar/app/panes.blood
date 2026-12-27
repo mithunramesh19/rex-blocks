@@ -50,7 +50,8 @@ priv fn all_blocks() -> Vec<RexBlock> needs { std.sys.Process } {
 /// reports a status wins.
 pub fn add_panes(mut agents: Vec<Agent>) needs { std.sys.Process } {
     for block in all_blocks() {
-        if !block.ui.contains("terminal") { continue }
+        // Rex 1.0 doesn't say what kind of block it is. Its other blocks have no process to answer with.
+        if !block.ui.is_empty() && !block.ui.contains("terminal") { continue }
         let id = block.block_id
         let unknown = Processes {}
         let running = std.json.decode<Processes>(ask(["block", "call", "-b", "$id", "process"])) catch { std.json.Bad { .. } => unknown }
