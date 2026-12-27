@@ -188,6 +188,52 @@ pub fn remembered(repo: Repo, tree: str) -> Option<Tested> needs { std.sys.Fs } 
     if tested.test_command == repo.test_command { .Some(tested) } else { .None }
 }
 
+/// Whoever holds this file's lock may run tests. The lock ends with Sonar, even in a crash. The file
+/// is beside the folder of results, because `forget` deletes that.
+priv fn lock_file(repo: Repo) -> str { "${repo.git_folder}/sonar.lock" }
+priv fn no_lock(repo: Repo) -> Trouble { Trouble { message: "Couldn't lock ${printable(lock_file(repo))}." } }
+
+/// The earlier result, if it needs no more test runs. `sure` asks for a failure that was confirmed.
+pub fn settled(repo: Repo, tree: str, sure: bool) -> Option<Tested> needs { std.sys.Fs } {
+    if remembered(repo, tree) is .Some(old) {
+        if old.passed || old.confirmed || (!sure && no_answer(old.code, repo.seconds).is_empty()) { return .Some(old) }
+    }
+    .None
+}
+
+/// Runs the tests, one run at a time for the whole repo. Other Sonars, such as the ones your agents
+/// start, wait here. That keeps test runs from fighting over ports or memory, and whoever waited
+/// for the same files gets the finished result. `again` runs the tests even so, to repeat a failure.
+pub fn test_in_turn(repo: Repo, tree: str, sure: bool, again: bool) -> Tested needs { std.sys.Process, std.sys.Fs } fails { Trouble } {
+    std.sys.Fs.with_lock(lock_file(repo), .Exclusive) {
+        if !again { if settled(repo, tree, sure) is .Some(old) { return old } }
+        run_tests(repo, tree)?
+    } catch {
+        std.sys.IoError { .. } => fail no_lock(repo)
+        Trouble { message } => fail Trouble { message }
+    }
+}
+
+/// Adds what repeating a run showed to its saved result. If the result is gone or has changed since,
+/// another Sonar started afresh, so this does nothing.
+pub fn remember_more(repo: Repo, tree: str, tested: Tested) needs { std.sys.Process, std.sys.Fs } fails { Trouble } {
+    std.sys.Fs.with_lock(lock_file(repo), .Exclusive) {
+        if remembered(repo, tree) is .Some(saved) { if saved.passed == tested.passed { remember(repo, tree, tested)? } }
+    } catch {
+        std.sys.IoError { .. } => fail no_lock(repo)
+        Trouble { message } => fail Trouble { message }
+    }
+}
+
+/// Deletes the earlier results. It waits its turn, or a test run that's already going would save an
+/// old result afterwards.
+pub fn forget(repo: Repo) needs { std.sys.Process, std.sys.Fs } fails { Trouble } {
+    std.sys.Fs.with_lock(lock_file(repo), .Exclusive) { must("rm", ["-rf", "${repo.git_folder}/sonar"])?; () } catch {
+        std.sys.IoError { .. } => fail no_lock(repo)
+        Trouble { message } => fail Trouble { message }
+    }
+}
+
 /// Runs the tests in `$2`, with their output in `$3`. The process group goes in `$1`.
 priv const KEEP_OUTPUT: str = """
 echo $$$$ > "$$1"
@@ -200,7 +246,7 @@ exec sh -c "$$2" >> "$$3" 2>&1
 """
 
 /// Writes the files to a new folder, runs the tests there and remembers the result.
-pub fn run_tests(repo: Repo, tree: str) -> Tested needs { std.sys.Process, std.sys.Fs } fails { Trouble } {
+priv fn run_tests(repo: Repo, tree: str) -> Tested needs { std.sys.Process, std.sys.Fs } fails { Trouble } {
     let folder = must("mktemp", ["-d", "${repo.scratch}/run.XXXXXX"])?
     let index = "$folder.index"
     // The main folder may hide some files (a sparse checkout). The tests need them all.
@@ -223,7 +269,7 @@ pub fn run_tests(repo: Repo, tree: str) -> Tested needs { std.sys.Process, std.s
 }
 
 /// Keeps a result for next time. Losing it only means running the tests again.
-pub fn remember(repo: Repo, tree: str, tested: Tested) needs { std.sys.Process, std.sys.Fs } fails { Trouble } {
+priv fn remember(repo: Repo, tree: str, tested: Tested) needs { std.sys.Process, std.sys.Fs } fails { Trouble } {
     must("mkdir", ["-p", "${repo.git_folder}/sonar"])?
     std.sys.write_text(saved_result(repo, tree), std.json.encode(tested)) ?? ()
 }

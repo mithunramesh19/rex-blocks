@@ -23,6 +23,11 @@ pub fn cannot_check(message: str, evidence: Vec<str>) -> Report {
     report
 }
 
+/// What a settled result says about the work.
+priv fn from_result(r: Tested) -> Outcome {
+    Outcome { answer: if r.passed { .Works } else { .Breaks }, evidence: r.evidence.clone(), flaky: r.flaky }
+}
+
 /// Combines and tests the named agents' work.
 ///
 /// Use `sure` before blaming anyone. It believes a failure only if it happens twice and main
@@ -35,29 +40,25 @@ priv fn try_group(repo: Repo, agents: Vec<Agent>, group: Vec<str>, last: Option<
         .Conflict(files) => { return Outcome { answer: .Breaks, conflict_files: files } }
         .Tree(t) => t
     }
-    if remembered(repo, tree) is .Some(old) {
-        if old.passed { return Outcome { answer: .Works, evidence: old.evidence.clone(), flaky: old.flaky } }
-        if old.confirmed || (!sure && no_answer(old.code, repo.seconds).is_empty()) {
-            return Outcome { answer: .Breaks, evidence: old.evidence.clone() }
-        }
-    }
+    if settled(repo, tree, sure) is .Some(old) { return from_result(old) }
     if last is .Some(l) {
         let now = l.clone()
         now.testing = if group.is_empty() { [repo.branch.clone()] } else { group.clone() }
         send(now)?
     }
-    let tested = run_tests(repo, tree)?
-    if tested.passed { return Outcome { answer: .Works } }
+    // Another Sonar may have settled this while we waited for our turn.
+    let tested = test_in_turn(repo, tree, sure, false)?
+    if tested.passed || tested.confirmed { return from_result(tested) }
     let why = no_answer(tested.code, repo.seconds)
     let couldnt_start = tested.code == 126 || tested.code == 127
     if !sure { return Outcome { answer: if why.is_empty() { .Breaks } else { .Unknown } } }
     // A second try costs the same again, so skip it when the first ran out of time.
     if tested.code != 124 {
-        let again = run_tests(repo, tree)?
+        let again = test_in_turn(repo, tree, sure, true)?
         if again.passed {
             again.flaky = true
             again.evidence = tested.evidence.clone()
-            remember(repo, tree, again)?
+            remember_more(repo, tree, again)?
             return Outcome { answer: .Works, evidence: again.evidence.clone(), flaky: true }
         }
         // Two failures count only if both are real ones. If either gave no answer, that's the reason.
@@ -70,14 +71,14 @@ priv fn try_group(repo: Repo, agents: Vec<Agent>, group: Vec<str>, last: Option<
         return Outcome { answer: if why.is_empty() { .Breaks } else { .Unknown }, reason: why, evidence: tested.evidence.clone() }
     }
     let .Tree(main) = combine(repo, [])? else { fail Trouble { message: "Git couldn't read ${repo.branch}." } }
-    let control = run_tests(repo, main)?
+    let control = test_in_turn(repo, main, true, true)?
     if !control.passed {
         fail Trouble { message: "${repo.branch} passed these tests before and now it doesn't, so something on this computer changed.", evidence: control.evidence.clone() }
     }
     // The command just started on main, so if it can't start here, this work is the reason.
     if why.is_empty() || couldnt_start {
         tested.confirmed = true
-        remember(repo, tree, tested)?
+        remember_more(repo, tree, tested)?
         return Outcome { answer: .Breaks, evidence: tested.evidence.clone() }
     }
     Outcome { answer: .Unknown, reason: why, evidence: tested.evidence.clone() }

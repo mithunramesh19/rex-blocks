@@ -49,6 +49,14 @@ include any install step:
 git config sonar.test "npm ci && npm test"
 ```
 
+If your tests run in Docker, give the container a fixed name and remove any old one first. A container
+keeps running when Sonar is stopped mid-test. If it still holds a port the next run needs, Sonar would
+say main is broken, and keep saying so until you run `sonar --fresh`.
+
+```sh
+git config sonar.test 'docker rm -f shop-test; docker run --rm --name shop-test -p 5433:5432 my-tests'
+```
+
 Then run `sonar` in the repo. When an agent saves a file, it checks again as soon as the current
 check ends.
 
@@ -153,6 +161,10 @@ agents have to run on the same computer as the Rex server.
    one of them out makes the others pass.
    Then it sets that group aside and checks the rest, until everyone left works together.
 
+Agents can all run Sonar at the same moment. Only one test run happens at a time in each repo, so
+tests that need a fixed port or a lot of memory don't get in each other's way. The other Sonars wait,
+and reuse any result they need too. One slow test run therefore holds up everyone.
+
 Results are remembered in `.git/sonar` for each exact set of files, so unchanged work isn't tested
 again. You can delete that folder at any time.
 
@@ -189,8 +201,8 @@ which Docker uses on Apple silicon Macs, but nobody has tried them here.
 
 - **It never changes an agent's work.** It doesn't type into panes, merge into a branch or edit files.
 - **It doesn't isolate your tests.** They run agents' unfinished code with your permissions, as they
-  would in the worktree. Two runs at once, such as yours and an agent's, can break each other if the
-  tests need a fixed port or a shared database.
+  would in the worktree. A check can still clash with tests an agent runs itself, if both need the
+  same port or database.
 - **It's only as good as your tests.** A test command that runs no tests and exits with 0 counts as a
   pass. After a change outside the repo, such as a new compiler, run it with `--fresh`. If the screen is
   open, quit it first.
