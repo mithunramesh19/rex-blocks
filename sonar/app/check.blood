@@ -93,14 +93,16 @@ pub fn watch(folder: str, scratch: str) needs { std.sys.Process, std.sys.Fs, std
     let checked = ""
     let answer = Report { verdict: .Testing, summary: "" }
     let shown = answer.clone()
+    // A check sends its progress, so its answer has to follow, even if it's the same as before.
+    let unsaid = false
     while true {
         let next = try {
             let repo = open_repo(folder, scratch)?
             let agents = find_agents(repo)?
             add_panes(mut agents)
-            let work = "${repo.main} ${repo.branch} ${repo.here} ${repo.uncommitted} ${repo.test_command} ${std.text.join(["${a.name} ${a.folder} ${a.snapshot}" for a in agents], " ")}"
+            let work = "${repo.main} ${repo.branch} ${repo.here} ${repo.uncommitted} ${repo.test_command} ${repo.seconds} ${std.text.join(["${a.name} ${a.folder} ${a.snapshot}" for a in agents], " ")}"
             if work != checked {
-                if !checked.is_empty() && answer != shown {
+                if unsaid {
                     answer.verdict = .Testing
                     answer.summary = "Something changed during that check, so here's another. Before the change: ${answer.summary}"
                     send(answer)?
@@ -109,6 +111,7 @@ pub fn watch(folder: str, scratch: str) needs { std.sys.Process, std.sys.Fs, std
                 // Tests only run for files that haven't been tested, so a renamed folder is quick.
                 answer = check(repo, move agents, true)?
                 checked = work
+                unsaid = true
                 continue
             }
             // Same work, so the answer still holds. Only the panes may have changed.
@@ -121,9 +124,10 @@ pub fn watch(folder: str, scratch: str) needs { std.sys.Process, std.sys.Fs, std
             Trouble { message } => { checked = ""; Report { verdict: .Error, summary: message } }
             std.sys.IoError { kind, path } => fail std.sys.IoError { kind, path }
         }
-        if next != shown {
+        if unsaid || next != shown {
             send(next)?
             shown = next
+            unsaid = false
         }
         std.time.sleep(std.time.seconds(1))
     }
