@@ -34,7 +34,7 @@ your permissions and can only catch problems they cover. [Read the limits](sonar
 
 ## How the Sonar PRs fit together
 
-Follow the arrows in review order. The live screen builds on the first five PRs.
+These are all merged. Follow the arrows to read them in order. The live screen builds on the first five PRs.
 
 | Stack | What it adds |
 | --- | --- |
@@ -44,14 +44,18 @@ Follow the arrows in review order. The live screen builds on the first five PRs.
 | [#54](https://github.com/mithunramesh19/rex-blocks/pull/54) → [#55](https://github.com/mithunramesh19/rex-blocks/pull/55) → [#56](https://github.com/mithunramesh19/rex-blocks/pull/56) | List problems, keep checking readable worktrees, and give each agent a next step |
 | [#57](https://github.com/mithunramesh19/rex-blocks/pull/57) → [#58](https://github.com/mithunramesh19/rex-blocks/pull/58) → [#59](https://github.com/mithunramesh19/rex-blocks/pull/59) | Keep results visible, fit 50 agents on screen, and flag the Rex tab |
 
-These separate proposals also build on [#26](https://github.com/mithunramesh19/rex-blocks/pull/26). They’re outside the demo above.
+Also merged, after those:
 
 - [#33](https://github.com/mithunramesh19/rex-blocks/pull/33) reduces test runs, [#34](https://github.com/mithunramesh19/rex-blocks/pull/34) coordinates simultaneous checks,
-  [#36](https://github.com/mithunramesh19/rex-blocks/pull/36) finds work that needs another agent’s changes, and [#45](https://github.com/mithunramesh19/rex-blocks/pull/45)
+  and [#66](https://github.com/mithunramesh19/rex-blocks/pull/66) finds agents’ panes on Rex 1.0.1.
+- [#50](https://github.com/mithunramesh19/rex-blocks/pull/50) lets agents share plans through a Rex block. It needs the Rex 1.1 preview.
+
+Parked for later, and not in Sonar today:
+
+- [#36](https://github.com/mithunramesh19/rex-blocks/pull/36) finds work that needs another agent’s changes, and [#45](https://github.com/mithunramesh19/rex-blocks/pull/45)
   identifies breakage caused by changes to main.
 - [#46](https://github.com/mithunramesh19/rex-blocks/pull/46) → [#47](https://github.com/mithunramesh19/rex-blocks/pull/47) → [#48](https://github.com/mithunramesh19/rex-blocks/pull/48) → [#49](https://github.com/mithunramesh19/rex-blocks/pull/49)
   covers pushed branches, shared folders, recovering lost work, and detecting force-pushes.
-- [#50](https://github.com/mithunramesh19/rex-blocks/pull/50) lets agents share plans through a Rex block.
 
 ## Skills for Claude Code
 
