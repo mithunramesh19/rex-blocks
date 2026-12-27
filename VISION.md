@@ -11,7 +11,7 @@ This changes only at a review.
 unfinished work of the agents in one repo on one computer.
 
 Done when it's merged, it installs on mit's Mac, and it has checked real agents' work there.
-mit hasn't chosen yet which open pull requests are part of it.
+mit chose its pull requests on 2026-12-27, and most are merged. The Mac and the real agents are still to do.
 
 # Next
 
@@ -19,8 +19,8 @@ Nothing yet. We choose at the review after Sonar ships.
 
 # Parked
 
-These are ideas, not promises. A number is a draft pull request that already tries the idea. The tools in
-the README's plan are parked here too.
+These are ideas, not promises. A number is a closed pull request that already tries the idea. Its
+branch is kept.
 
 **Sonar**
 
@@ -28,9 +28,6 @@ the README's plan are parked here too.
 - 2026-12-26 Check separate repos together, such as a backend and its frontend (today Sonar sees one repo)
 - 2026-12-26 Warn when agents share one folder, and help get erased work back (they can wipe each other's edits) #47 #48
 - 2026-12-26 Notice commits that a forced push removed (nobody is told today) #49
-- 2026-12-26 Let agents share their plans before they write code (prevents a clash instead of finding it) #50
-- 2026-12-26 Find a clash in fewer test runs (50 agents need many) #33
-- 2026-12-26 Run one test at a time when several agents check at once (tests can disturb each other) #34
 - 2026-12-26 Say when an agent is only waiting for another's unfinished work (it isn't broken) #36
 - 2026-12-26 Say when a change to main broke an agent's work (the agent isn't to blame) #45
 - 2026-12-26 Block a merge while there's a clash (a warning is easy to miss)
