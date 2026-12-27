@@ -775,6 +775,13 @@ class Shop(InShop):
         outer = rex.open(self.shop + "/checkout", "done")
         self.assertEqual(panes(), {**expected, "checkout": (outer, "done")})
 
+    def test_finds_panes_when_rex_does_not_say_what_kind_they_are(self):
+        # Rex 1.0.1 lists blocks without "ui". The browser block can't say what it's running.
+        rex = FakeRex(self)
+        pane = rex.open(self.shop + "/checkout", "blocked")
+        rex.answer(f"{ASK} block ls -s {rex.session} --json", {"blocks": [{"block_id": "block:browser"}, {"block_id": pane}]})
+        self.assertEqual(self.panes(rex), [(pane, "blocked"), ("", "")])
+
     def test_does_not_wait_for_a_rex_that_is_stuck(self):
         rex = FakeRex(self)
         checkout = rex.open(self.shop + "/checkout", "blocked")
