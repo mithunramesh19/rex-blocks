@@ -10,7 +10,7 @@ permissions:
   contents: read
 jobs:
   check:
-    # Ubuntu 24.04 has Clang 18, which Blood needs.
+    # Ubuntu 24.04 has Clang 18 and Git 2.38 or later, which Sonar needs.
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     defaults:
@@ -25,4 +25,6 @@ jobs:
           echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
       - run: blood check
       # Without --release, Blood 0.0.19 can fail to link the tests on a clean Ubuntu.
-      - run: blood test sonar
+      - run: blood test sonar --release
+      - run: blood build sonar.main -o ./sonar
+      - run: python3 check_everything.py -v
