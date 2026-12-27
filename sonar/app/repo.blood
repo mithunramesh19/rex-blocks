@@ -13,8 +13,13 @@ pub struct Repo {
     pub uncommitted: u64
     /// The command that decides whether code works.
     pub test_command: str
+    /// How long one test run may take.
+    pub seconds: u64
     /// The folder Sonar was started in.
     pub here: str
+    /// Whether `here` is an agent's worktree and not the main one. Comparing folders isn't enough:
+    /// in a submodule, Git lists the main one under .git/modules.
+    pub in_worktree: bool
     /// Sonar's temporary folder.
     pub scratch: str
 }
@@ -24,7 +29,32 @@ pub enum Combined { Tree(str), Conflict(Vec<str>) }
 
 /// The result of testing one exact set of files.
 @derive(std.Json)
-pub struct Tested { pub test_command: str, pub passed: bool, pub evidence: Vec<str> }
+pub struct Tested {
+    pub test_command: str
+    pub passed: bool
+    pub evidence: Vec<str>
+    /// The test command's exit code.
+    pub code: u8 = 0
+    /// It failed twice, and main still passed right after. Only then does Sonar blame anyone.
+    pub confirmed: bool = false
+    /// It failed and then passed, with the same files.
+    pub flaky: bool = false
+}
+
+/// Why a test run says nothing about the code, or "" if the tests did give an answer.
+pub fn no_answer(code: u8, seconds: u64) -> str {
+    match code {
+        // The test command may have a limit of its own, which also gives 124.
+        124 => "The tests didn't finish in time. Sonar's limit is ${if seconds % 60 == 0 && seconds > 60 { "${seconds / 60} minutes" } else { "$seconds seconds" }}."
+        // Docker and `git bisect` both use 125 for "I couldn't run this".
+        125 => "The test command said it couldn't run (exit code 125)."
+        126 | 127 => "The test command couldn't start (exit code $code)."
+        // Killed, or asked to stop. Crashes in the code itself have other codes.
+        137 | 143 => "Something stopped the tests before they finished. Often that's too little memory."
+        129 | 130 => "The tests were interrupted before they finished."
+        _ => ""
+    }
+}
 
 /// Runs git. `index` replaces the list of staged files Git would normally use.
 /// The fixed dates give the same work the same commit ID every time.
@@ -41,7 +71,7 @@ priv fn git_status(folder: str, index: str, args: Vec<str>) -> Finished needs { 
 }
 priv fn git(folder: str, index: str, args: Vec<str>) -> str needs { std.sys.Process } fails { Trouble } {
     let done = git_status(folder, index, args)?
-    if !done.ok { fail Trouble { message: "git ${args[0]} failed in ${printable(folder)}. ${reason(done)}" } }
+    if !done.ok { fail Trouble { message: "Git had a problem in ${printable(folder)}. ${reason(done)}" } }
     done.output.trim().clone()
 }
 
@@ -59,12 +89,19 @@ pub fn open_repo(folder: str, scratch: str) -> Repo needs { std.sys.Process } fa
     if test_command.is_empty() {
         fail Trouble { message: "Tell Sonar how to run your tests, for example:\n  git config sonar.test \"npm ci && npm test\"" }
     }
+    let setting = git_status(folder, "", ["config", "sonar.timeout"])?.output.trim().clone()
+    let seconds = if setting.is_empty() { 600 } else { std.num.parse_u64(setting) ?? 0 }
+    if seconds < 1 || seconds > 86400 {
+        fail Trouble { message: "sonar.timeout is \"${printable(setting)}\". It has to be a number of seconds, from 1 to 86400." }
+    }
     // Agents' worktrees can be inside the main folder. Git lists each as one name ending in "/".
     let changed = git(main_folder, "", ["status", "--porcelain", "--untracked-files=all"])?
     let uncommitted = [l.clone() for l in changed.lines() if !l.is_empty() && !l.ends_with("/")].len()
+    let git_folder = git(folder, "", ["rev-parse", "--path-format=absolute", "--git-common-dir"])?
     Repo {
-        uncommitted
-        git_folder: git(folder, "", ["rev-parse", "--path-format=absolute", "--git-common-dir"])?
+        seconds, uncommitted
+        git_folder: git_folder.clone()
+        in_worktree: git(folder, "", ["rev-parse", "--path-format=absolute", "--git-dir"])? != git_folder
         branch: git(main_folder, "", ["rev-parse", "--abbrev-ref", "HEAD"])?
         main: git(main_folder, "", ["rev-parse", "HEAD"])?
         here: git(folder, "", ["rev-parse", "--show-toplevel"])?
@@ -73,17 +110,24 @@ pub fn open_repo(folder: str, scratch: str) -> Repo needs { std.sys.Process } fa
 }
 
 /// Saves one folder's files, finished or not, as a commit that no branch points to.
-priv fn take_snapshot(repo: Repo, folder: str) -> Option<str> needs { std.sys.Process, std.sys.Fs } fails { Trouble } {
+priv fn take_snapshot(repo: Repo, folder: str) -> str needs { std.sys.Process, std.sys.Fs } fails { Trouble } {
     let index = "${repo.scratch}/agent.index"
     // Starting from a copy of the agent's staged files keeps any it added despite .gitignore.
     let own = git(folder, "", ["rev-parse", "--path-format=absolute", "--git-path", "index"])?
-    // While Git is still filling a new worktree, this list doesn't exist yet.
-    if !(std.sys.Fs.exists(own) ?? false) { return .None }
+    // Git makes this list last, so a new worktree doesn't have it for a moment.
+    if !(std.sys.Fs.exists(own) ?? false) { fail Trouble { message: "Git hasn't finished making it, or its list of files is missing. If that lasts, run git status in it." } }
     // -p keeps its time, which Git needs to notice an edit made in the same second.
     must("cp", ["-p", "$own", "$index"])?
     git(folder, index, ["add", "--all"])?
     let tree = git(folder, index, ["write-tree"])?
-    .Some(git(folder, "", ["commit-tree", "$tree", "-p", "HEAD", "-m", "sonar snapshot"])?)
+    git(folder, "", ["commit-tree", "$tree", "-p", "HEAD", "-m", "sonar snapshot"])?
+}
+
+/// One folder's snapshot, and the names of the files it changes.
+priv fn read_work(repo: Repo, folder: str) -> (str, str) needs { std.sys.Process, std.sys.Fs } fails { Trouble } {
+    let snapshot = take_snapshot(repo, folder)?
+    let changed = git(folder, "", ["diff", "--name-only", "${repo.main}...$snapshot"])?
+    (snapshot, changed)
 }
 
 /// Every worktree except the main one is an agent.
@@ -105,8 +149,11 @@ pub fn find_agents(repo: Repo) -> Vec<Agent> needs { std.sys.Process, std.sys.Fs
         name = printable(name)
         // Without a branch, two agents can have folders with the same name.
         for a in agents { if a.name == name { name = printable(folder); break } }
-        let .Some(snapshot) = take_snapshot(repo, folder)? else { continue }
-        let changed = git(folder, "", ["diff", "--name-only", "${repo.main}...$snapshot"])?
+        // One agent's damaged folder mustn't hide what's true about everyone else.
+        let (snapshot, changed) = read_work(repo, folder) catch { Trouble { message, .. } => {
+            agents.push(Agent { name, folder, alone: .CouldNotCheck, trouble: message })
+            continue
+        } }
         agents.push(Agent {
             name, folder, snapshot
             alone: if changed.is_empty() { .NoChanges } else { .Untested }
@@ -146,11 +193,33 @@ pub fn remembered(repo: Repo, tree: str) -> Option<Tested> needs { std.sys.Fs } 
 priv fn lock_file(repo: Repo) -> str { "${repo.git_folder}/sonar.lock" }
 priv fn no_lock(repo: Repo) -> Trouble { Trouble { message: "Couldn't lock ${printable(lock_file(repo))}." } }
 
+/// The earlier result, if it needs no more test runs. `sure` asks for a failure that was confirmed.
+pub fn settled(repo: Repo, tree: str, sure: bool) -> Option<Tested> needs { std.sys.Fs } {
+    if remembered(repo, tree) is .Some(old) {
+        if old.passed || old.confirmed || (!sure && no_answer(old.code, repo.seconds).is_empty()) { return .Some(old) }
+    }
+    .None
+}
+
 /// Runs the tests, one run at a time for the whole repo. Other Sonars, such as the ones your agents
 /// start, wait here. That keeps test runs from fighting over ports or memory, and whoever waited
-/// for the same files gets the finished result.
-pub fn test_in_turn(repo: Repo, tree: str) -> Tested needs { std.sys.Process, std.sys.Fs } fails { Trouble } {
-    std.sys.Fs.with_lock(lock_file(repo), .Exclusive) { remembered(repo, tree) ?? run_tests(repo, tree)? } catch {
+/// for the same files gets the finished result. `again` runs the tests even so, to repeat a failure.
+pub fn test_in_turn(repo: Repo, tree: str, sure: bool, again: bool) -> Tested needs { std.sys.Process, std.sys.Fs } fails { Trouble } {
+    std.sys.Fs.with_lock(lock_file(repo), .Exclusive) {
+        if !again { if settled(repo, tree, sure) is .Some(old) { return old } }
+        run_tests(repo, tree)?
+    } catch {
+        std.sys.IoError { .. } => fail no_lock(repo)
+        Trouble { message } => fail Trouble { message }
+    }
+}
+
+/// Adds what repeating a run showed to its saved result. If the result is gone or has changed since,
+/// another Sonar started afresh, so this does nothing.
+pub fn remember_more(repo: Repo, tree: str, tested: Tested) needs { std.sys.Process, std.sys.Fs } fails { Trouble } {
+    std.sys.Fs.with_lock(lock_file(repo), .Exclusive) {
+        if remembered(repo, tree) is .Some(saved) { if saved.passed == tested.passed { remember(repo, tree, tested)? } }
+    } catch {
         std.sys.IoError { .. } => fail no_lock(repo)
         Trouble { message } => fail Trouble { message }
     }
@@ -165,6 +234,17 @@ pub fn forget(repo: Repo) needs { std.sys.Process, std.sys.Fs } fails { Trouble 
     }
 }
 
+/// Runs the tests in `$2`, with their output in `$3`. The process group goes in `$1`.
+priv const KEEP_OUTPUT: str = """
+echo $$$$ > "$$1"
+while sleep 0.2; do
+  if [ "$$(wc -c < "$$3")" -gt 64000000 ]; then
+    tail -c 65536 "$$3" > "$$3.end"; cat "$$3.end" > "$$3"; rm "$$3.end"
+  fi
+done > /dev/null 2>&1 &
+exec sh -c "$$2" >> "$$3" 2>&1
+"""
+
 /// Writes the files to a new folder, runs the tests there and remembers the result.
 priv fn run_tests(repo: Repo, tree: str) -> Tested needs { std.sys.Process, std.sys.Fs } fails { Trouble } {
     let folder = must("mktemp", ["-d", "${repo.scratch}/run.XXXXXX"])?
@@ -174,14 +254,22 @@ priv fn run_tests(repo: Repo, tree: str) -> Tested needs { std.sys.Process, std.
     // The shell notes its process group, so that programs the tests leave running can be
     // stopped. One that starts a session of its own, with setsid, is missed.
     let group = "${repo.scratch}/$RUNNING"
+    // Output goes to a file, so that what a stuck test printed isn't lost. A loop cuts it down to
+    // its end when it gets over 64 MB, so that a test that never stops printing can't fill the disk.
+    let log = "$folder.log"
     // In a Git hook, these settings would point the tests' own git commands at the agent's repo.
-    let done = run("env", ["-u", "GIT_DIR", "-u", "GIT_WORK_TREE", "-u", "GIT_INDEX_FILE",
-        "sh", "-c", "echo $$$$ > \"$$1\"; exec sh -c \"$$2\"", "sh", "$group", "${repo.test_command}"], folder, true)?
+    let done = run_for(repo.seconds, "env", ["-u", "GIT_DIR", "-u", "GIT_WORK_TREE", "-u", "GIT_INDEX_FILE",
+        "sh", "-c", KEEP_OUTPUT, "sh", "$group", "${repo.test_command}", "$log"], folder, true)?
     must("sh", ["-c", STOP_TESTS, "sh", "${repo.scratch}"])?
-    let tested = Tested { test_command: repo.test_command.clone(), passed: done.ok, evidence: last_lines(done.output.replace("$folder/", ""), 12) }
-    must("sh", ["-c", "chmod -R u+w \"$$1\"; rm -rf \"$$1\" \"$$2\"", "sh", "$folder", "$index"])?
-    must("mkdir", ["-p", "${repo.git_folder}/sonar"])?
-    // Losing this file only means running the tests again.
-    std.sys.write_text(saved_result(repo, tree), std.json.encode(tested)) ?? ()
+    let said = run("tail", ["-c", "65536", "$log"], "/", false)?.output
+    let tested = Tested { test_command: repo.test_command.clone(), passed: done.ok, code: done.code, evidence: last_lines(said.replace("$folder/", ""), 12) }
+    must("sh", ["-c", "chmod -R u+w \"$$1\"; rm -rf \"$$1\" \"$$1.log\" \"$$1.index\"", "sh", "$folder"])?
+    remember(repo, tree, tested)?
     tested
+}
+
+/// Keeps a result for next time. Losing it only means running the tests again.
+priv fn remember(repo: Repo, tree: str, tested: Tested) needs { std.sys.Process, std.sys.Fs } fails { Trouble } {
+    must("mkdir", ["-p", "${repo.git_folder}/sonar"])?
+    std.sys.write_text(saved_result(repo, tree), std.json.encode(tested)) ?? ()
 }
