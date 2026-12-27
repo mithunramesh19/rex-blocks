@@ -1,0 +1,34 @@
+namespace sonar
+
+// Numbers each group of up to four agents: a is 1, b is 2, c is 4, d is 8.
+priv fn number_of(group: Vec<str>) -> u64 {
+    let n: u64 = 0
+    for name in group {
+        n += match name { "a" => 1, "b" => 2, "c" => 4, _ => 8 }
+    }
+    n
+}
+
+test "the clash is right for every possible way four agents can break" {
+    // Bit g of `table` says whether group g breaks, so counting through the tables
+    // covers all 32,768 cases in which the four agents break together.
+    let everyone: Vec<str> = ["a", "b", "c", "d"]
+    for half in 0..32768u64 {
+        let table = half + 32768
+        let clash = smallest_clash(everyone) { group => ((table >> number_of(group)) & 1) == 1 }
+        assert ((table >> number_of(clash)) & 1) == 1
+        // Takes each member out by its number. Using `without` would hide a mistake in `without`.
+        for name in clash {
+            assert ((table >> (number_of(clash) - number_of(["$name"]))) & 1) == 0
+        }
+    }
+}
+
+/// a breaks with b, and c, d and e break as a trio.
+priv fn has_clash(group: Vec<str>) -> bool {
+    (group.contains("a") && group.contains("b")) || (group.contains("c") && group.contains("d") && group.contains("e"))
+}
+test "with two separate clashes, it names one, and the order decides which" {
+    assert smallest_clash(["a", "b", "c", "d", "e"]) { group => has_clash(group) } == ["c", "d", "e"]
+    assert smallest_clash(["c", "d", "e", "a", "b"]) { group => has_clash(group) } == ["a", "b"]
+}
