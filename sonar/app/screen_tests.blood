@@ -17,8 +17,8 @@ priv fn shown(report: Report, selected: str, wide: u64, high: u64) -> str {
     draw(report, selected, 0, mut frame.buffer)
     frame.buffer.plain()
 }
-priv fn with_problems(problems: Vec<Problem>) -> Report {
-    let report = Report { verdict: .Testing, summary: "", main: "main", problems: problems.clone() }
+priv fn asked_by(you: str, problems: Vec<Problem>) -> Report {
+    let report = Report { verdict: .Testing, summary: "", you: you.clone(), main: "main", problems: problems.clone() }
     conclude(mut report)
     report
 }
@@ -56,10 +56,36 @@ test "other programs' text can't control the terminal" {
     // The 300th byte falls inside the last é.
     assert last_lines("a${std.text.repeat("é", 200)}", 1) == ["a${std.text.repeat("é", 149)}"]
 }
+test "an agent's exit code and advice are only about its own work" {
+    let clash = Problem { kind: .Clash, agents: ["a", "b"], reason: "" }
+    let fails = Problem { kind: .Fails, agents: ["c"], reason: "" }
+    let unknown = Problem { kind: .CouldNotCheck, agents: ["d"], reason: "" }
+    let computer = Problem { kind: .CouldNotCheck, reason: "Docker isn't running." }
+    let all: Vec<Problem> = [clash, fails, unknown]
+    let codes = [exit_code(asked_by(you, all)) for you in ["a", "c", "d", "e", ""]]
+    assert codes == [1, 1, 2, 0, 1]
+    assert asked_by("a", all).next.contains("what b changed")
+    for r in [asked_by("d", all), asked_by("a", [computer.clone()])] {
+        assert exit_code(r) == 2 && r.next.contains("Don't change code because of it")
+    }
+    assert exit_code(asked_by("", [computer])) == 2
+}
+
+priv fn someone(name: str, alone: Alone) -> Agent { Agent { name: name.clone(), folder: "/$name", alone } }
+
+test "0 for an agent means it was tested with everyone who changed something" {
+    let report = asked_by("a", [])
+    report.agents = [someone("a", .Passes), someone("b", .Passes), someone("c", .NoChanges), someone("d", .Conflicts)]
+    report.fit = ["a", "b"]
+    conclude(mut report)
+    assert exit_code(report) == 2 && report.not_tested_with == ["d"] && report.next.contains("tested with d,")
+    report.agents[3].alone = .NoChanges
+    conclude(mut report)
+    assert exit_code(report) == 0 && report.next == "Your work fits with everyone's."
+}
 test "couldn't check never becomes all clear" {
-    assert with_problems([Problem { kind: .CouldNotCheck, agents: ["a"], reason: "" }]).verdict == .CouldNotCheck
-    assert exit_code(with_problems([Problem { kind: .CouldNotCheck, reason: "" }])) == 2
-    assert with_problems([]).verdict == .Clear
+    assert asked_by("", [Problem { kind: .CouldNotCheck, agents: ["a"], reason: "" }]).verdict == .CouldNotCheck
+    assert asked_by("", []).verdict == .Clear
 }
 test "only a real answer from the tests counts" {
     for code in [124u8, 125, 126, 127, 137, 143] { assert !no_answer(code, 600).is_empty() }
@@ -69,15 +95,15 @@ test "only a real answer from the tests counts" {
 }
 test "sentences fit the number of agents" {
     assert names(["a"]) == "a" && names(["a", "b", "c", "d"]) == "a, b, c and d"
-    assert with_problems([]).summary == "No agent has changed anything yet."
-    let all = with_problems([Problem { kind: .Clash, agents: ["a", "b"], reason: "" }, Problem { kind: .Fails, agents: ["c"], reason: "" }, Problem { kind: .CouldNotCheck, agents: ["d"], reason: "" }])
+    assert asked_by("", []).summary == "No agent has changed anything yet."
+    let all = asked_by("", [Problem { kind: .Clash, agents: ["a", "b"], reason: "" }, Problem { kind: .Fails, agents: ["c"], reason: "" }, Problem { kind: .CouldNotCheck, agents: ["d"], reason: "" }])
     assert all.summary == "a and b break together. c fails without anyone else's work. Sonar couldn't check d."
 }
 
 /// Agents a1, a2 and so on, with a clash between the first, the middle and the last one.
 priv fn trio(count: u64) -> Report {
     let clash: Vec<str> = ["a1", "a${count / 2 + 1}", "a$count"]
-    let report = with_problems([Problem { kind: .Clash, agents: clash, reason: "" }])
+    let report = asked_by("", [Problem { kind: .Clash, agents: clash, reason: "" }])
     report.agents = [Agent { name: "a${i + 1}", folder: "/a$i", alone: .Passes } for i in 0..count]
     report
 }

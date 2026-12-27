@@ -163,6 +163,7 @@ class Shop(unittest.TestCase):
         self.assertEqual((report["verdict"], report["you"]), ("Clash", "pricing"))
         [clash] = report["problems"]
         self.assertEqual((clash["kind"], clash["agents"], clash["conflict_files"]), ("Clash", ["checkout", "pricing"], []))
+        self.assertIn("what checkout changed", report["next"])
         self.assertEqual({a["alone"] for a in report["agents"]}, {"Passes"})
         self.assertIn("cannot import name 'total'", "\n".join(clash["evidence"]))
 
@@ -334,6 +335,7 @@ class Shop(unittest.TestCase):
         self.assertEqual(self.kinds(report), [("CouldNotCheck", [])])
         self.assertIn("something on this computer changed", report["summary"])
         self.assertEqual({a["alone"] for a in report["agents"]}, {"Untested"})
+        self.assertIn("Don't change code", report["next"])
         self.set_tests("true")
         self.assertEqual(self.sonar()["verdict"], "Clear")
 
@@ -426,9 +428,38 @@ class Shop(unittest.TestCase):
         self.assertEqual(self.kinds(report), [("Clash", ["checkout", "pricing"]), ("CouldNotCheck", ["search"])])
         self.assertIn("index file", report["problems"][1]["reason"])
 
+    def test_the_exit_code_is_about_the_agent_asking(self):
+        self.edit("search", "search.py", "in name", "not in name")
+        self.fix_the_clash()
+        self.assertEqual(self.sonar("search", code=1)["next"][:9], "Your work")
+        # pricing is fine, but search was set aside, so nobody knows whether the two fit.
+        pricing = self.sonar("pricing", code=2)
+        self.assertEqual((pricing["fit"], pricing["not_tested_with"]), (["checkout", "pricing"], ["search"]))
+        self.sonar("main", code=1)
+        self.edit("search", "search.py", "not in name", "in name")
+        self.assertEqual(self.sonar("pricing", code=0)["next"], "Your work fits with everyone's.")
+
+    def test_an_agent_is_not_all_clear_if_it_was_not_tested_with_everyone(self):
+        """a breaks with b, and also with c. Whichever pair Sonar finds, the third agent has to know."""
+        self.fix_the_clash()
+        for name in "abc":
+            self.sh(f"git worktree add -q -b {name} ../{name}; touch ../{name}/{name}")
+        self.set_tests("test ! -f a || (test ! -f b && test ! -f c)")
+        clash = self.sonar("main", code=1)["problems"][0]["agents"]
+        left_out = ({"b", "c"} - set(clash)).pop()
+        report = self.sonar(left_out, code=2)
+        self.assertEqual(report["not_tested_with"], clash)
+        self.assertIn(left_out, report["fit"])
+        self.assertIn("a and", report["next"])
+        # Undoing one side of that pair shows the clash that was hidden behind it.
+        pathlib.Path(self.shop, (set(clash) - {"a"}).pop(), (set(clash) - {"a"}).pop()).unlink()
+        self.assertEqual(self.sonar(left_out, code=1)["problems"][0]["agents"], ["a", left_out])
+
     def test_asks_for_a_test_command(self):
         self.sh("git config --unset sonar.test")
-        self.assertIn("git config sonar.test", self.sonar(code=2)["summary"])
+        report = self.sonar("pricing", code=2)
+        self.assertIn("git config sonar.test", report["summary"])
+        self.assertIn("Don't change code", report["next"])
 
     def test_reports_a_half_made_worktree_and_skips_a_half_deleted_one(self):
         self.fix_the_clash()
