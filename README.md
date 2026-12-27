@@ -2,15 +2,15 @@
 
 **Catch the bug that only exists when two agents’ changes meet.**
 
-Your pricing agent renames `total()` to `total_cents()`. Your checkout agent adds a receipt that
-still calls `total()`. Both agents pass their tests. Git merges the files cleanly. The first
-customer who asks for a receipt gets an error.
+Each agent’s changes can pass every test in isolation. Combine them and a test can fail,
+even when Git merges the files cleanly. One agent may have changed behavior that another
+agent’s code relies on.
 
 Sonar runs your tests against the combined work **while the agents are still editing**. In
 [Rex](https://www.superlogical.com/rex), you can see which agents clash, read the failing test,
 and press Enter to jump to the selected agent’s pane.
 
-![Sonar connects pricing and checkout with a red line. Search stays clear. After the fix, all three pass.](sonar/demo/sonar.gif)
+![Sonar draws a red line between the two agents whose changes fail together. The third stays clear. After the fix, all three pass.](sonar/demo/sonar.gif)
 
 [Try the three-agent shop demo](sonar/README.md#try-it) ·
 [Set up your repo](sonar/README.md#use-it-on-your-own-repo) ·
