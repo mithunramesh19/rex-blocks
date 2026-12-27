@@ -52,3 +52,17 @@ These separate proposals also build on [#26](https://github.com/mithunramesh19/r
 - [#46](https://github.com/mithunramesh19/rex-blocks/pull/46) → [#47](https://github.com/mithunramesh19/rex-blocks/pull/47) → [#48](https://github.com/mithunramesh19/rex-blocks/pull/48) → [#49](https://github.com/mithunramesh19/rex-blocks/pull/49)
   covers pushed branches, shared folders, recovering lost work, and detecting force-pushes.
 - [#50](https://github.com/mithunramesh19/rex-blocks/pull/50) lets agents share plans through a Rex block.
+
+## Skills for Claude Code
+
+[skills/list.txt](skills/list.txt) lists the skills we build with, each fixed to the version we checked.
+To use them in all your Claude Code sessions on a computer, run this there once:
+
+```sh
+skills/install.sh
+```
+
+They go into `~/.claude/skills`. If you already have a skill with the same name, yours stays. If you
+edit one of ours, the next version replaces your edits. Cloud
+sessions start without your computer's skills, so [AGENTS.md](AGENTS.md) tells agents to run the same
+command.
