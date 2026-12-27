@@ -1,0 +1,7 @@
+Package {
+    name: "sonar"
+    entry: "sonar.main"
+    ffi: Ffi {}
+    // Batatui waits for keys through the operating system's own poll call.
+    deps: [Dep { name: "batatui", allow_ffi: true }]
+}
