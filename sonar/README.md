@@ -63,6 +63,10 @@ as all clear, and never blames an agent for it.
 | `!` yellow | One agent fails by itself, or conflicts with main | That agent |
 | `?` purple | No answer: the tests hung, were killed or couldn't start | You |
 
+Before it blames an agent, Sonar runs the failing tests again, then runs main's. If main has stopped
+passing too, the cause is your computer (Docker isn't running, say). A failure that doesn't repeat counts
+as passing.
+
 When the cause is fixed, save a file in the repo to check again.
 
 ## For agents
@@ -136,11 +140,13 @@ which Docker uses on Apple silicon Macs, but nobody has tried them here.
 - **It doesn't isolate your tests.** They run agents' unfinished code with your permissions, as they
   would in the worktree. Two runs at once, such as yours and an agent's, can break each other if the
   tests need a fixed port or a shared database.
-- **It's only as good as your tests.** It also assumes they give the same answer every time. After a
-  flaky failure, or a change outside the repo such as a new compiler, run it with `--fresh`. If the
-  screen is open, quit it first.
+- **It's only as good as your tests.** A test command that runs no tests and exits with 0 counts as a
+  pass. After a change outside the repo, such as a new compiler, run it with `--fresh`. If the screen is
+  open, quit it first.
 - **It can't always tell a broken main from broken test setup,** because both can exit with 1.
   If your command can detect that it can't run, have it exit with 125, as in `git bisect`.
+- **If everyone's work hangs when combined, it doesn't look for who's responsible.** Each step of that
+  search could hang too.
 - **It gives up on a test run** after 10 minutes. `git config sonar.timeout 120` makes that 2 minutes.
   An agent whose tests hang costs that wait in every check.
 - **It names one clash at a time.** Fix that one and the next appears.
@@ -152,7 +158,7 @@ which Docker uses on Apple silicon Macs, but nobody has tried them here.
 - **If Git can't save one agent's files, the whole check stops** and says why.
 - **The screen doesn't scroll.** If your agents don't fit, use `--json`.
 - **Every check starts from a clean copy,** so slow installs make slow checks. In our trials, three
-  agents took 5 test runs when all was clear and 8 when two clashed. Eight agents took 10 and 28.
+  agents took 5 test runs when all was clear and 13 when two clashed. Eight agents took 10 and 33.
 - **Submodules are left empty,** and so are repos inside the repo.
 - **Saved work stays in the repo's Git storage** until `git gc` removes it, once it's two weeks old. That
   includes new files Git isn't ignoring. It's on no branch, so an ordinary push doesn't send it.

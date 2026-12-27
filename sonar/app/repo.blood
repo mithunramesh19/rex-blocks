@@ -32,6 +32,8 @@ pub struct Tested {
     pub evidence: Vec<str>
     /// The test command's exit code.
     pub code: u8 = 0
+    /// It failed twice, and main still passed right after. Only then does Sonar blame anyone.
+    pub confirmed: bool = false
 }
 
 /// Why a test run says nothing about the code, or "" if the tests did give an answer.
@@ -199,10 +201,12 @@ pub fn run_tests(repo: Repo, tree: str) -> Tested needs { std.sys.Process, std.s
     let said = run("tail", ["-c", "65536", "$log"], "/", false)?.output
     let tested = Tested { test_command: repo.test_command.clone(), passed: done.ok, code: done.code, evidence: last_lines(said.replace("$folder/", ""), 12) }
     must("sh", ["-c", "chmod -R u+w \"$$1\"; rm -rf \"$$1\" \"$$1.log\" \"$$1.index\"", "sh", "$folder"])?
-    // The next try may well get an answer, so "no answer" isn't remembered.
-    if !no_answer(done.code, repo.seconds).is_empty() { return tested }
-    must("mkdir", ["-p", "${repo.git_folder}/sonar"])?
-    // Losing this file only means running the tests again.
-    std.sys.write_text(saved_result(repo, tree), std.json.encode(tested)) ?? ()
+    remember(repo, tree, tested)?
     tested
+}
+
+/// Keeps a result for next time. Losing it only means running the tests again.
+pub fn remember(repo: Repo, tree: str, tested: Tested) needs { std.sys.Process, std.sys.Fs } fails { Trouble } {
+    must("mkdir", ["-p", "${repo.git_folder}/sonar"])?
+    std.sys.write_text(saved_result(repo, tree), std.json.encode(tested)) ?? ()
 }

@@ -321,21 +321,62 @@ class Shop(unittest.TestCase):
         pathlib.Path(self.root, "docker-is-up").touch()
         self.assertEqual(self.sonar()["verdict"], "Clear")
 
+    def fail_runs(self, *numbers):
+        """The tests fail on these runs, counting from 1, and pass on all others."""
+        count = self.root + "/count"
+        self.set_tests(f"echo run >> {count}; ! echo ' {' '.join(map(str, numbers))} ' | grep -q \" $(wc -l < {count} | tr -d ' ') \" || {{ echo no network; exit 1; }}")
+
+    def test_blames_nobody_when_the_computer_changed(self):
+        # main passes, checkout passes, then everything fails, as when Docker stops.
+        self.fail_runs(*range(3, 20))
+        report = self.sonar("pricing", code=2)
+        self.assertEqual((report["verdict"], report["clash"]), ("CouldNotCheck", []))
+        self.assertIn("something on this computer changed", report["summary"])
+        self.set_tests("true")
+        self.assertEqual(self.sonar()["verdict"], "Clear")
+
+    def test_forgets_that_main_failed_once_it_passes(self):
+        self.fail_runs(1, 2)
+        self.assertEqual(self.sonar(code=1)["verdict"], "MainBroken")
+        self.assertEqual(self.sonar()["verdict"], "Clear")
+
+    def test_a_failure_that_does_not_repeat_blames_nobody(self):
+        self.fail_runs(5)  # everyone together, for the first time
+        self.assertEqual(self.sonar()["verdict"], "Clear")
+
     def exit_runs(self, codes):
-        """These test runs, counting from 1, give these exit codes. Other runs do the real tests."""
+        """Like fail_runs, for exact exit codes. Other runs do the real tests."""
         count = self.root + "/count"
         cases = " ".join(f"{run}) exit {code};;" for run, code in codes.items())
         self.set_tests(f"echo run >> {count}; case $(wc -l < {count} | tr -d ' ') in {cases} esac; python3 -m unittest")
         return count
 
     def test_blames_nobody_when_the_search_is_cut_short(self):
-        # Runs 1 to 5 are main, three agents, then everyone. The rest are the search.
-        for run in (6, 7):
+        # Runs 1 to 7 are main, three agents, then everyone twice and main. Run 9 is a search step.
+        for run in (8, 9, 10):
             with self.subTest(run=run):
                 pathlib.Path(self.exit_runs({run: 137})).unlink(missing_ok=True)
                 report = self.sonar(code=2, extra=["--fresh"])
                 self.assertEqual((report["verdict"], report["clash"]), ("CouldNotCheck", []))
-                self.assertIn("cut short", report["summary"])
+
+    def test_one_real_failure_is_not_enough(self):
+        for codes in ({2: 125, 3: 1}, {2: 1, 3: 125}):
+            with self.subTest(codes=codes):
+                pathlib.Path(self.exit_runs(codes)).unlink(missing_ok=True)
+                alone = {a["name"]: a["alone"] for a in self.sonar(code=2, extra=["--fresh"])["agents"]}
+                self.assertEqual(alone["checkout"], "CouldNotCheck")
+
+    def test_an_agent_that_stops_the_tests_from_starting_is_to_blame(self):
+        self.set_tests("test ! -e broken || exit 127")
+        pathlib.Path(self.shop, "search/broken").touch()
+        self.assertEqual({a["name"]: a["alone"] for a in self.sonar(code=1)["agents"]}["search"], "Fails")
+
+    def test_remembers_a_confirmed_failure(self):
+        count = self.exit_runs({})
+        self.sonar(code=1)
+        before = pathlib.Path(count).read_text()
+        self.sonar(code=1)
+        self.assertEqual(pathlib.Path(count).read_text(), before)
 
     def test_endless_output_does_not_fill_the_disk(self):
         # The folder's own name plus .log is where Sonar keeps the output.
