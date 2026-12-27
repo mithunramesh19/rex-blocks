@@ -27,18 +27,21 @@ priv struct Screen {
     /// A small shell loop that asks Rex to show each pane whose ID it's given.
     opener: std.sys.IoChild
     unread: std.bytes.Bytes = std.bytes.Bytes.new()
-    /// The chosen agent's name, or empty before there are any. If that agent goes away, nothing is
-    /// chosen, so Enter can't open a pane you didn't pick.
+    /// The chosen agent's name. A name, because the order changes with the problems.
     selected: str = ""
+    /// Whether a person chose it. Until then, the worst problem stays open. If the agent they chose
+    /// goes away, nothing is selected, so Enter can't open a pane they didn't pick.
+    chosen: bool = false
     tick: u64 = 0
 }
 
 /// Chooses the agent `steps` further down the list, or the first one if nothing is chosen.
 priv fn Screen.move_by(mut s: Screen, steps: u64) {
-    let agents = s.report.agents
+    let order = in_order(s.report)
     let next: u64 = 0
-    for i in 0..agents.len() { if agents[i].name == s.selected { next = (i + steps) % agents.len() } }
-    s.selected = agents[next].name.clone()
+    for i in 0..order.len() { if order[i] == s.selected { next = (i + steps) % order.len() } }
+    s.selected = order[next].clone()
+    s.chosen = true
 }
 
 /// Takes in whatever the checker has printed, and shows the newest complete line.
@@ -59,13 +62,17 @@ priv fn Screen.catch_up(mut s: Screen) {
     s.report = std.json.decode<Report>(lines[lines.len() - 2]) catch { std.json.Bad { .. } => { return } }
     s.unread.clear()
     s.unread.push_str(lines[lines.len() - 1])
-    if s.selected.is_empty() && !s.report.agents.is_empty() { s.selected = s.report.agents[0].name.clone() }
+    let order = in_order(s.report)
+    if !s.chosen { s.selected = if order.is_empty() { "" } else { order[0].clone() } }
 }
 
 impl batatui.Application for Screen {
     fn view(mut s: Self, mut frame: batatui.Frame, now: std.time.Timestamp) { draw(s.report, s.selected, s.tick, mut frame.buffer) }
     fn on_event(mut s: Self, event: batatui.Event, area: batatui.Rect) -> batatui.Action {
-        let count = s.report.agents.len()
+        let order = in_order(s.report)
+        let count = order.len()
+        let at: u64 = 0
+        for i in 0..count { if order[i] == s.selected { at = i } }
         match event {
             .Tick => { s.tick += 1; s.catch_up() }
             .Key("q") => { return .Quit }

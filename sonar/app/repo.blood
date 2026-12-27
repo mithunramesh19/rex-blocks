@@ -34,6 +34,8 @@ pub struct Tested {
     pub code: u8 = 0
     /// It failed twice, and main still passed right after. Only then does Sonar blame anyone.
     pub confirmed: bool = false
+    /// It failed and then passed, with the same files.
+    pub flaky: bool = false
 }
 
 /// Why a test run says nothing about the code, or "" if the tests did give an answer.

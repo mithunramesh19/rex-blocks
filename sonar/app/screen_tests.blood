@@ -1,38 +1,53 @@
 namespace sonar
 
-priv fn sample(verdict: Verdict) -> Report {
-    Report {
-        verdict, summary: clash_sentence(["checkout", "pricing"], []), clash: ["checkout", "pricing"]
-        evidence: ["first line", "ImportError: cannot import name 'total'"], main: "main"
+priv fn sample() -> Report {
+    let report = Report {
+        verdict: .Testing, summary: "", main: "main"
+        problems: [Problem { kind: .Clash, agents: ["checkout", "pricing"], reason: "They break together.", evidence: ["first line", "ImportError: cannot import name 'total'"] }]
         agents: [
             Agent { name: "checkout", folder: "/a", alone: .Passes, changed_files: ["checkout.py"], pane: "block:1", status: "working" }
             Agent { name: "pricing", folder: "/b", alone: .Passes, pane: "block:2", status: "blocked" }
         ]
     }
+    conclude(mut report)
+    report
 }
-priv fn shown(report: Report, wide: u64, high: u64) -> str {
+priv fn shown(report: Report, selected: str, wide: u64, high: u64) -> str {
     let frame = batatui.Terminal {}.frame(batatui.rect(0, 0, wide, high))
-    draw(report, "checkout", 0, mut frame.buffer)
+    draw(report, selected, 0, mut frame.buffer)
     frame.buffer.plain()
+}
+priv fn with_problems(problems: Vec<Problem>) -> Report {
+    let report = Report { verdict: .Testing, summary: "", main: "main", problems: problems.clone() }
+    conclude(mut report)
+    report
 }
 
 test "the screen shows the verdict, the agents, who needs you and the reason" {
-    let screen = shown(sample(.Clash), 120, 34)
-    for words in ["✕ CLASH", "› checkout", "✕ pricing", "needs you", "ImportError"] { assert screen.contains(words) }
+    let screen = shown(sample(), "checkout", 120, 34)
+    for words in ["✕ CLASH", "1 clash", "› checkout", "✕ pricing", "needs you", "ImportError"] { assert screen.contains(words) }
+}
+test "a clash of six agents has one label, and everyone's name" {
+    let report = Report { verdict: .Testing, summary: "", main: "main" }
+    for i in 1..=6u64 { report.agents.push(Agent { name: "agent-$i", folder: "/$i", alone: .Passes }) }
+    report.problems = [Problem { kind: .Clash, agents: [a.name.clone() for a in report.agents], reason: "" }]
+    let screen = shown(report, "agent-1", 120, 34)
+    assert screen.split(" break as a group of 6 ").len() == 2
+    for i in 1..=6u64 { assert screen.contains("✕ agent-$i") }
 }
 test "a narrow pane keeps the facts and drops the sonar" {
-    let screen = shown(sample(.Clash), 60, 20)
+    let screen = shown(sample(), "checkout", 60, 20)
     assert screen.contains("✕ CLASH") && screen.contains("ImportError")
     assert !screen.contains("✕ pricing")
 }
 test "no pane size makes drawing fail" {
     for wide in 1..130u64 { for high in [1u64, 2, 3, 5, 10, 40] {
-        assert shown(sample(.Clash), wide, high).lines().len() == high
+        assert shown(sample(), "pricing", wide, high).lines().len() == high
     } }
-    assert shown(Report { verdict: .Testing, summary: "" }, 120, 34).contains("TESTING")
+    assert shown(Report { verdict: .Testing, summary: "" }, "", 120, 34).contains("TESTING")
 }
 test "the JSON agents read is all the screen needs" {
-    let report = sample(.Clash)
+    let report = sample()
     assert std.json.decode<Report>(std.json.encode(report))? == report
 }
 test "other programs' text can't control the terminal" {
@@ -41,6 +56,11 @@ test "other programs' text can't control the terminal" {
     // The 300th byte falls inside the last é.
     assert last_lines("a${std.text.repeat("é", 200)}", 1) == ["a${std.text.repeat("é", 149)}"]
 }
+test "couldn't check never becomes all clear" {
+    assert with_problems([Problem { kind: .CouldNotCheck, agents: ["a"], reason: "" }]).verdict == .CouldNotCheck
+    assert exit_code(with_problems([Problem { kind: .CouldNotCheck, reason: "" }])) == 2
+    assert with_problems([]).verdict == .Clear
+}
 test "only a real answer from the tests counts" {
     for code in [124u8, 125, 126, 127, 137, 143] { assert !no_answer(code, 600).is_empty() }
     // 134 and 139 are crashes in the code being tested.
@@ -48,32 +68,27 @@ test "only a real answer from the tests counts" {
     assert no_answer(124, 600).contains("10 minutes") && no_answer(124, 45).contains("45 seconds")
 }
 test "sentences fit the number of agents" {
-    assert no_clash_sentence(["a"], ["b"], ["c"], ["x.py"], ["d"]) ==
-        "Git can't combine c with main because of x.py. b fails without anyone else's work. Sonar couldn't check d. a passes."
-    assert no_clash_sentence([], [], [], [], []) == "No agent has changed anything yet."
-    assert no_clash_sentence(["a"], [], [], [], []) == "a passes."
-    assert no_clash_sentence(["a", "b", "c"], [], [], [], []) == "a, b and c work together."
-    assert no_clash_sentence(["a", "b"], ["c"], [], [], []) == "c fails without anyone else's work. a and b work together."
+    assert names(["a"]) == "a" && names(["a", "b", "c", "d"]) == "a, b, c and d"
+    assert with_problems([]).summary == "No agent has changed anything yet."
+    let all = with_problems([Problem { kind: .Clash, agents: ["a", "b"], reason: "" }, Problem { kind: .Fails, agents: ["c"], reason: "" }, Problem { kind: .CouldNotCheck, agents: ["d"], reason: "" }])
+    assert all.summary == "a and b break together. c fails without anyone else's work. Sonar couldn't check d."
 }
 
 /// Agents a1, a2 and so on, with a clash between the first, the middle and the last one.
 priv fn trio(count: u64) -> Report {
     let clash: Vec<str> = ["a1", "a${count / 2 + 1}", "a$count"]
-    Report {
-        verdict: .Clash, summary: clash_sentence(clash, []), clash, main: "main"
-        agents: [Agent { name: "a${i + 1}", folder: "/a$i", alone: .Passes } for i in 0..count]
-    }
+    let report = with_problems([Problem { kind: .Clash, agents: clash, reason: "" }])
+    report.agents = [Agent { name: "a${i + 1}", folder: "/a$i", alone: .Passes } for i in 0..count]
+    report
 }
 test "three agents that only break as a trio are drawn as one group, not as pairs" {
     for count in [3u64, 50] {
         let report = trio(count)
-        let wide = shown(report, 120, 34)
-        assert wide.contains("break as a group of 3")
-        assert !wide.contains("break together")
-        // With 50 agents, names on the sonar overlap and the list doesn't fit. A narrow pane has no
-        // sonar at all. The sentence at the top always names all three.
-        for screen in [wide, shown(report, 60, 20)] {
-            assert screen.contains("${names(report.clash)} break when all 3 are combined.")
-        }
+        let who = names(report.problems[0].agents)
+        assert report.summary == "$who break when all 3 are combined."
+        let wide = shown(report, "a1", 120, 34)
+        assert wide.contains("break as a group of 3") && !wide.contains("break together")
+        // A narrow pane has no sonar, but both name all three.
+        for screen in [wide, shown(report, "a1", 60, 20)] { assert screen.contains("✕ $who") }
     }
 }
