@@ -2,15 +2,15 @@
 
 **Catch the bug that only exists when two agents’ changes meet.**
 
-Your pricing agent renames `total()` to `total_cents()`. Your checkout agent adds a receipt that
-still calls `total()`. Both agents pass their tests. Git merges the files cleanly. The first
-customer who asks for a receipt gets an error.
+Each agent’s changes can pass every test in isolation. Combine them and a test can fail,
+even when Git merges the files cleanly. One agent may have changed behavior that another
+agent’s code relies on.
 
 Sonar runs your tests against the combined work **while the agents are still editing**. In
 [Rex](https://www.superlogical.com/rex), you can see which agents clash, read the failing test,
 and press Enter to jump to the selected agent’s pane.
 
-![Sonar connects pricing and checkout with a red line. Search stays clear. After the fix, all three pass.](sonar/demo/sonar.gif)
+![Sonar draws a red line between the two agents whose changes fail together. The third stays clear. After the fix, all three pass.](sonar/demo/sonar.gif)
 
 [Try the three-agent shop demo](sonar/README.md#try-it) ·
 [Set up your repo](sonar/README.md#use-it-on-your-own-repo) ·
@@ -52,3 +52,17 @@ These separate proposals also build on [#26](https://github.com/mithunramesh19/r
 - [#46](https://github.com/mithunramesh19/rex-blocks/pull/46) → [#47](https://github.com/mithunramesh19/rex-blocks/pull/47) → [#48](https://github.com/mithunramesh19/rex-blocks/pull/48) → [#49](https://github.com/mithunramesh19/rex-blocks/pull/49)
   covers pushed branches, shared folders, recovering lost work, and detecting force-pushes.
 - [#50](https://github.com/mithunramesh19/rex-blocks/pull/50) lets agents share plans through a Rex block.
+
+## Skills for Claude Code
+
+[skills/list.txt](skills/list.txt) lists the skills we build with, each fixed to the version we checked.
+To use them in all your Claude Code sessions on a computer, run this there once:
+
+```sh
+skills/install.sh
+```
+
+They go into `~/.claude/skills`. If you already have a skill with the same name, yours stays. If you
+edit one of ours, the next version replaces your edits. Cloud
+sessions start without your computer's skills, so [AGENTS.md](AGENTS.md) tells agents to run the same
+command.
