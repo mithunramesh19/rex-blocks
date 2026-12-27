@@ -149,6 +149,16 @@ test "only a real answer from the tests counts" {
     for code in [1u8, 2, 101, 134, 139] { assert no_answer(code, 600).is_empty() }
     assert no_answer(124, 600).contains("10 minutes") && no_answer(124, 45).contains("45 seconds")
 }
+test "Sonar's tab calls a person only when one is needed" {
+    let one = Problem { kind: .CouldNotCheck, agents: ["a"], reason: "" }
+    assert tab_state(asked_by("", [one.clone()])) == "blocked"
+    assert tab_state(asked_by("", [Problem { kind: .Fails, reason: "" }])) == "blocked"
+    assert tab_state(asked_by("", [Problem { kind: .Fails, agents: ["a"], reason: "" }])) == "idle"
+    assert tab_state(asked_by("", [])) == "idle"
+    let partly = asked_by("", [one])
+    partly.fit = ["b"]
+    assert tab_state(partly) == "idle"
+}
 test "sentences fit the number of agents" {
     assert names(["a"]) == "a" && names(["a", "b", "c", "d"]) == "a, b, c and d"
     assert names(["a", "b", "c", "d", "e"]) == "a, b, c and 2 more"

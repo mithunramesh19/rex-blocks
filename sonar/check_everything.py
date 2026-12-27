@@ -622,8 +622,16 @@ class Shop(unittest.TestCase):
             subprocess.run(["stty", "cols", "60"], stdin=rex.terminal, check=True)
             self.wait_until(lambda: "CLASH" in rex.screen(), "the clash wasn't redrawn")
         self.wait_until(lambda: "needs you" in rex.screen(), "the clash didn't show needs you")
+        if isinstance(rex, RealRex):
+            # Rex shows this on Sonar's tab, for when nobody is looking at the screen.
+            said = lambda: json.loads(rex.rex("block", "call", "-b", first, "program_status"))["records"]
+            self.wait_until(lambda: said() and said()[0]["state"] == "blocked", "Sonar never told Rex about the clash")
+            self.assertEqual((said()[0]["app"], said()[0]["msg"]), ("sonar", "checkout and pricing break together. search passes."))
         rex.press_enter()
         self.wait_until(lambda: rex.focused() == pane, "Enter didn't open the pane")
+        if isinstance(rex, RealRex):
+            self.fix_the_clash()
+            self.wait_until(lambda: said()[0]["state"] == "idle", "Sonar kept calling after the fix")
         # Closing the pane has to stop the checker behind it, and the tests it's running.
         self.set_tests("sleep 49.123")
         self.wait_until(lambda: self.running("^sleep 49.123"), "the tests never started")
@@ -790,6 +798,13 @@ class Shop(unittest.TestCase):
         rex.open(self.shop + "/pricing")
         rex.open(self.shop + "/pricing", "done")
         self.assertEqual(self.panes(rex), [(speaks, "blocked"), (first, "working")])
+
+    def test_never_takes_its_own_screen_for_an_agent(self):
+        rex = FakeRex(self)
+        screen = rex.open(self.shop + "/checkout", "blocked")
+        rex.answer(f"{ASK} block call -b {screen} program_status", {"records": [{"state": "blocked", "app": "sonar"}]})
+        agent = rex.open(self.shop + "/checkout", "working")
+        self.assertEqual(self.panes(rex)[0], (agent, "working"))
 
     def test_removes_control_characters_from_a_status(self):
         rex = FakeRex(self)

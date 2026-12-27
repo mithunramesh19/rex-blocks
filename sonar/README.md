@@ -70,7 +70,10 @@ one for each agent.
 
 Whatever it couldn't check, it tries again by itself, after 30 seconds at first and then less often.
 
-The list shows the worst problem first. Choose an agent with ↑ and ↓ to open its problem.
+The list shows the worst problem first. Choose an agent with ↑ and ↓ to open its problem. In Rex,
+Sonar's tab also shows that you're needed when there's a clash, main fails or
+it can't check anyone. One agent
+failing by itself doesn't do that, because it's normal in the middle of the work.
 
 ## For agents
 
