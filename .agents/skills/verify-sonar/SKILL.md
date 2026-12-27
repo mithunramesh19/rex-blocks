@@ -22,7 +22,7 @@ The shop is in a temporary folder with its own Rex server, so your sessions and 
 touched. Both are removed at the end, even after a failure or Ctrl-C, but not after a forced kill. The
 evidence stays, and so does the built `sonar/sonar`, which Git ignores.
 
-It has only run on Linux so far. Opening an agent's pane fails on Rex 1.0.1, so use the 1.1 preview.
+It has only run on Linux so far, with Rex 1.0.1 and 1.1.0-preview.4.
 
 ## Report the result
 
