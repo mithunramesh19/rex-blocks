@@ -2,7 +2,7 @@
 
     blood build sonar.main -o ./sonar && python3 check_everything.py
 """
-import json, os, pathlib, shutil, signal, subprocess, tempfile, time, unittest
+import contextlib, json, os, pathlib, shutil, signal, subprocess, tempfile, threading, time, unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SONAR = HERE + "/sonar"
@@ -168,9 +168,9 @@ class Shop(unittest.TestCase):
 
     def test_stops_the_tests_when_interrupted(self):
         self.set_tests("sleep 48.123")
-        for how in (signal.SIGINT, signal.SIGKILL):
-            with self.subTest(how=how):
-                sonar = subprocess.Popen([SONAR, "--json"], cwd=self.shop + "/main", env=self.env, stdout=subprocess.DEVNULL)
+        for mode, how in (("--json", signal.SIGINT), ("--json", signal.SIGKILL), ("watch", signal.SIGTERM)):
+            with self.subTest(mode=mode, how=how):
+                sonar = subprocess.Popen([SONAR, mode], cwd=self.shop + "/main", env=self.env, stdout=subprocess.DEVNULL)
                 self.wait_until(lambda: self.running("^sleep 48.123"), "the tests never started")
                 sonar.send_signal(how)
                 sonar.wait()
@@ -249,6 +249,66 @@ class Shop(unittest.TestCase):
         os.utime(index, moment)
         search = next(a for a in self.sonar(code=1)["agents"] if a["name"] == "search")
         self.assertEqual((search["alone"], search["changed_files"]), ("Fails", ["search.py", "test_shop.py"]))
+
+    @contextlib.contextmanager
+    def watch(self, agent="main"):
+        """Runs `sonar watch`. Calling what it gives waits for the next report."""
+        watch = subprocess.Popen([SONAR, "watch"], cwd=f"{self.shop}/{agent}", env=self.env, stdout=subprocess.PIPE, text=True)
+        # If it goes quiet, stopping it ends the wait below, so the test fails instead of hanging.
+        too_long = threading.Timer(60, watch.terminate)
+        too_long.start()
+        def report():
+            line = watch.stdout.readline()
+            self.assertTrue(line, "sonar watch stopped, or printed nothing new for too long")
+            return json.loads(line)
+        try:
+            yield report
+        finally:
+            too_long.cancel()
+            watch.terminate()
+            watch.wait()
+            watch.stdout.close()
+
+    def test_watch_never_gives_an_answer_about_old_files(self):
+        self.fix_the_clash()
+        self.set_tests("sleep 1; test ! -e broken")
+        with self.watch() as report:
+            while report()["testing"] != ["checkout", "pricing", "search"]:
+                pass
+            # Two saves during the last test run. Only the newest files may get an answer.
+            for file in ("notes", "broken"):
+                pathlib.Path(self.shop, "search", file).write_text("")
+            seen = [report()]
+            while seen[-1]["verdict"] == "Testing":
+                seen.append(report())
+        self.assertIn("Before the change: checkout, pricing and search work together.", seen[0]["summary"])
+        self.assertEqual(seen[-1]["verdict"], "NotReady")
+        self.assertIn("search fails", seen[-1]["summary"])
+
+    def test_watch_notices_a_moved_folder_without_testing_again(self):
+        count = pathlib.Path(self.root, "count")
+        self.set_tests(f"echo run >> {count}")
+        with self.watch() as report:
+            while report()["verdict"] != "Clear":
+                pass
+            self.sh("git worktree move ../search ../moved")
+            moved = report()
+            self.assertEqual(moved["verdict"], "Clear")
+            self.assertIn(self.shop + "/moved", [a["folder"] for a in moved["agents"]])
+            self.sh("git branch -m trunk")
+            self.assertEqual(report()["main"], "trunk")
+        self.assertEqual(len(count.read_text().split()), 5)
+
+    def test_watch_reports_a_fix(self):
+        with self.watch("pricing") as report:
+            verdicts = iter(lambda: report()["verdict"], None)
+            first = report()
+            self.assertEqual((first["verdict"], first["you"]), ("Testing", "pricing"))
+            self.assertEqual(next(v for v in verdicts if v != "Testing"), "Clash")
+            self.fix_the_clash()
+            self.assertEqual(next(v for v in verdicts if v not in ("Testing", "Clash")), "Clear")
+            pathlib.Path(self.shop, "main/new.py").write_text("")
+            self.assertIn("Not checked: 1 uncommitted file", report()["summary"])
 
 
 if __name__ == "__main__":
