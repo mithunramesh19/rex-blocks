@@ -1,0 +1,120 @@
+// Notices tests that an agent took out and that its work no longer passes. Without them everything
+// passes, so nobody would see that something main promised is gone.
+namespace sonar
+
+/// What an agent's work took from and added to one file, without lines that name nothing, such as "}".
+priv struct Edit { file: str, removed: Vec<str>, added: Vec<str>, created: bool, deleted: bool }
+
+/// Every edit in what `git diff` prints. Read the same way as in `part_about`.
+priv fn edits_in(diff: str) -> Vec<Edit> {
+    let edits: Vec<Edit> = []
+    let left: (u64, u64) = (0, 0)
+    for line in diff.lines() {
+        if left.0 > 0 || left.1 > 0 {
+            left = take(line, left)
+            let last = edits.len() - 1
+            let text = if line.is_empty() { "" } else { line[1..line.len()].trim().clone() }
+            if words_in(text).is_empty() { continue }
+            if line.starts_with("-") { edits[last].removed.push(text) } else if line.starts_with("+") { edits[last].added.push(text) }
+            continue
+        }
+        if line.starts_with("diff --git ") { edits.push(Edit { file: "", removed: [], added: [], created: false, deleted: false }); continue }
+        if edits.is_empty() { continue }
+        let last = edits.len() - 1
+        edits[last].file = file_in(line, edits[last].file)
+        if line.starts_with("new file ") { edits[last].created = true }
+        if line.starts_with("deleted file ") { edits[last].deleted = true }
+        if line.starts_with("@@ ") { left = sizes(line) }
+    }
+    edits
+}
+
+/// The words in a name or some code, in small letters: "HTTPTest" and "http_test1" are both http and test.
+priv fn parts(text: str) -> Set<str> {
+    let result: Set<str> = Set.new()
+    let word = ""
+    let before: u8 = 32
+    for i in 0..text.len() {
+        let c = text.byte(i)
+        let starts = std.text.is_ascii_upper(c) && (!std.text.is_ascii_upper(before) || (i + 1 < text.len() && std.text.is_ascii_lower(text.byte(i + 1))))
+        if starts || !std.text.is_ascii_alpha(c) {
+            if !word.is_empty() { result.insert(std.text.lower(word)) }
+            word = ""
+        }
+        if std.text.is_ascii_alpha(c) { word.push(text[i..i + 1]) }
+        before = c
+    }
+    if !word.is_empty() { result.insert(std.text.lower(word)) }
+    result
+}
+
+/// Whether a file or one of its folders is called test or spec: "test_shop.py", "shop.spec.ts",
+/// "ShopTest.java" or "spec/shop.rb", but not "latest.py".
+priv fn is_test(path: str) -> bool {
+    let words = parts(path)
+    ["test", "tests", "spec", "specs"].any({ w => words.contains(w) })
+}
+
+/// What a file is about: its name, or its folder's if the name only says that it's the main one.
+priv fn subject(path: str) -> Set<str> {
+    let name = (std.path.file_name(path) ?? "").split(".")[0].clone()
+    let main: Vec<str> = ["index", "__init__", "mod"]
+    parts(if main.contains(name) { std.path.file_name(std.path.parent(path) ?? "") ?? "" } else { name })
+}
+
+priv fn within(some: Set<str>, all: Set<str>) -> bool { some.len() > 0 && some.items_view().all({ w => all.contains(w) }) }
+
+/// The test files this work only took lines out of. Not those that were moved or got a longer name,
+/// and not the tests of a file that's gone too, because then there's nothing left to test.
+priv fn removed_tests(edits: Vec<Edit>) -> Vec<str> {
+    let added: Set<str> = Set.new()
+    let new_tests: Vec<Set<str>> = []
+    let gone: Vec<Set<str>> = []
+    let docs: Vec<str> = [".md", ".rst", ".txt"]
+    for e in edits {
+        if is_test(e.file) {
+            for line in e.added { added.insert(line.clone()) }
+            if e.created { new_tests.push(subject(e.file)) }
+        } else if e.deleted && !docs.any({ d => e.file.ends_with(d) }) { gone.push(subject(e.file)) }
+    }
+    let result: Vec<str> = []
+    for e in edits {
+        if !is_test(e.file) || e.removed.is_empty() || !e.added.is_empty() { continue }
+        if e.removed.count({ line => added.contains(line) }) * 2 > e.removed.len() { continue }
+        let about = subject(e.file)
+        if e.deleted && new_tests.any({ t => within(about, t) }) { continue }
+        let words = parts("${e.file}\n${std.text.join(e.removed, "\n")}")
+        if gone.any({ g => within(g, words) }) { continue }
+        result.push(e.file.clone())
+    }
+    result
+}
+
+/// The files of `tree`, with main's version of these. Files that main doesn't have now are left out.
+priv fn put_back(repo: Repo, tree: str, files: Vec<str>) -> str needs { std.sys.Process } fails { Trouble } {
+    let index = "${repo.scratch}/tests.index"
+    git(repo.folder, index, ["read-tree", "$tree"])?
+    let args: Vec<str> = ["--literal-pathspecs", "reset", "-q", "${repo.main}", "--"]
+    args.append_cloned(files)
+    git(repo.folder, index, args)?
+    git(repo.folder, index, ["write-tree"])?
+}
+
+/// Puts back the tests that an agent took out, and runs them on its work. If they fail, that's
+/// noticed and not a problem, because the agent may have been asked to change what they check.
+pub fn notice_removed_tests(repo: Repo, mut report: Report, last: Option<Report>)
+    needs { std.sys.Process, std.sys.Fs, std.sys.Stdio } fails { Trouble, std.sys.IoError } {
+    for a in report.agents.clone() {
+        if a.alone != .Passes || !a.changed_files.any({ f => is_test(f) }) { continue }
+        let files = removed_tests(edits_in(work_in(repo, a.snapshot, [])?))
+        if files.is_empty() { continue }
+        let .Tree(tree) = combine(repo, [a.snapshot.clone()])? else { continue }
+        let with_tests = put_back(repo, tree, files)?
+        if try_files(repo, with_tests, [a.name.clone()], meanwhile(report, last), true)?.answer != .Breaks { continue }
+        report.noticed.push(Notice {
+            kind: .RemovedTest, agents: [a.name.clone()], files: files.clone()
+            reason: "${a.name} took tests out of ${names(files)}. With them back, its work fails, so something they checked has changed."
+            next: "If ${a.name} wasn't asked to change that, it should put the tests back and fix its code."
+        })
+    }
+}
