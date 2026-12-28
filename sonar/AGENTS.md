@@ -180,7 +180,7 @@ After a change, run these from this folder:
 
 ```sh
 blood check
-blood test sonar --release    # includes every way four agents' work can break together
+blood test sonar              # includes every way four agents' work can break together
 blood build sonar.main -o ./sonar
 python3 check_everything.py   # real Git repositories, a fake Rex, and the real one if you have it
 ```

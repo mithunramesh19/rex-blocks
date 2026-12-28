@@ -20,13 +20,12 @@ RUN curl -fsSLO https://pkgs.superlogical.com/rex/install.sh \
 # such as failing to delete a folder that tests made read-only.
 USER ubuntu
 WORKDIR /home/ubuntu
-RUN curl -fsSLO https://raw.githubusercontent.com/anomalyco/blood/v0.0.19/tools/install/install.sh \
-    && sh install.sh --version 0.0.19
+RUN curl -fsSLO https://raw.githubusercontent.com/anomalyco/blood/v0.0.25/tools/install/install.sh \
+    && sh install.sh --version 0.0.25
 ENV PATH="/home/ubuntu/.blood/bin:$PATH"
 
 COPY --chown=ubuntu:ubuntu . sonar/
 WORKDIR sonar
-# --release because Blood 0.0.19's default test build can fail to link on a clean Ubuntu.
 # These run with the container, not in the build, so Docker can't answer with an old result.
 # Printing the versions also stops everything if Rex is missing, as its tests would only be skipped.
-CMD ["sh", "-exc", "rex version; blood --version; git --version; blood check; blood test sonar --release; blood build sonar.main -o ./sonar; python3 check_everything.py -v"]
+CMD ["sh", "-exc", "rex version; blood --version; git --version; blood check; blood test sonar; blood build sonar.main -o ./sonar; python3 check_everything.py -v"]
