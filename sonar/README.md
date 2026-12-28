@@ -107,7 +107,8 @@ A quick visit leaves no trace there, so Sonar also searches Claude Code's own se
 `~/.claude/projects`, for those port numbers. It reads only the last few minutes, and puts nothing from
 them in its report except the port. It counts `curl`, `wget`, `open` and tools that take a web address,
 but not a visit from inside a script or a test. For other coding agents it sees only connections that
-are open when it looks, and two servers on one port.
+are open when it looks, and two servers on one port. The same goes for Claude Code where it doesn't save
+those files, as in the cloud session we tried. Sonar doesn't say so when they're missing.
 
 It can't see a server in a Docker container, or one that was started from outside the agent's folder.
 The open screen looks once a second, but not during a test run. With slow tests, a notice can come late,
