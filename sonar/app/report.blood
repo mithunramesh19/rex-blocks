@@ -49,6 +49,10 @@ pub struct Agent {
 @derive(std.Json, Eq, Copy)
 pub enum Kind { Clash, Conflicts, Fails, CouldNotCheck, Flaky }
 
+/// The part of an agent's work that a problem is about, as a piece of `git diff`.
+@derive(std.Json, Eq)
+pub struct Change { pub agent: str, pub file: str, pub lines: Vec<str> }
+
 /// One thing that's wrong, who it's about and how Sonar knows.
 @derive(std.Json, Eq)
 pub struct Problem {
@@ -62,6 +66,32 @@ pub struct Problem {
     pub conflict_files: Vec<str> = []
     /// The end of the test output.
     pub evidence: Vec<str> = []
+    /// The part of each agent's work in a clash that shares the most names with the test output, or
+    /// with the others' work if Git can't combine it. It's a guess at where to look first.
+    pub changes: Vec<Change> = []
+    /// How Sonar found who's in a clash. See `Scan.tried`. The order is that of the report's agents.
+    pub tried: Vec<str> = []
+}
+
+/// The steps of a scan, in order. Narrowing only happens if everyone's work breaks together.
+/// Following is what comes after the first answer, such as who else a clash is about.
+@derive(std.Json, Eq, Copy)
+pub enum Stage { Main, Alone, Together, Narrowing, Following, Finished }
+
+/// How far the scan has got. The rest of the report can still be the last scan's answer.
+@derive(std.Json, Eq)
+pub struct Scan {
+    pub step: Stage = .Main
+    /// How many agents have been tested alone, out of how many that changed something.
+    pub done: u64 = 0
+    pub of: u64 = 0
+    /// How many of them passed alone.
+    pub passed: u64 = 0
+    /// Everyone in this scan. The report's own agents can still be the last scan's.
+    pub agents: Vec<str> = []
+    /// Each group tested while narrowing down a clash, such as "breaks xx..". There's a character for
+    /// each of `agents`, in order, and an x means that its work was in.
+    pub tried: Vec<str> = []
 }
 
 @derive(std.Json, Eq)
@@ -84,6 +114,8 @@ pub struct Report {
     pub fit: Vec<str> = []
     /// Work in the main folder that isn't committed, so wasn't checked. Empty if there's none.
     pub unchecked: str = ""
+    /// How far the scan has got.
+    pub scan: Scan = Scan {}
     /// Whose work is in the test run happening now. Until it ends, the rest is the last answer.
     pub testing: Vec<str> = []
     pub main: str = ""

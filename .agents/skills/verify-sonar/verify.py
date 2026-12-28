@@ -73,12 +73,12 @@ def verify(scratch, evidence):
         wait_for(lambda: "✕ checkout and pricing" in rex("capture", "-b", screen), "the screen names checkout and pricing as the clash", "1-clash")
         ask_as_pricing(1, [("Clash", ["checkout", "pricing"])], "2-pricing-is-told")
 
-        # The person chooses pricing, and Enter takes them to its pane.
+        # The person chooses pricing, and o takes them to its pane.
         rex("send-key", "-b", screen, "down")
         wait_for(lambda: "› pricing" in rex("capture", "-b", screen), "the down arrow chooses pricing", "3-pricing-chosen")
-        rex("send-key", "-b", screen, "enter")
+        rex("send", "-b", screen, "o")
         wait_for(lambda: json.loads(rex("session", "inspect", "verify", "--json"))["windows"][0]["focused_block_id"] == agent,
-                 "Enter opens the pane pricing works in", "4-pane-opened")
+                 "o opens the pane pricing works in", "4-pane-opened")
         (evidence / "4-pane-opened.json").write_text(rex("session", "inspect", "verify", "--json"))
 
         # pricing brings the old name back beside the new one. The open screen has to notice by itself.
