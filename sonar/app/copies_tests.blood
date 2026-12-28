@@ -1,0 +1,62 @@
+namespace sonar
+
+/// A diff that adds these lines as one new file.
+priv fn adds(file: str, code: str) -> str {
+    let lines = code.lines()
+    "diff --git a/$file b/$file\n--- /dev/null\n+++ b/$file\n@@ -0,0 +1,${lines.len()} @@\n${std.text.join(["+$l" for l in lines], "\n")}"
+}
+
+test "new functions are found in the languages people use, by their first line" {
+    for (line, name) in [
+        ("def total(items):", "total"), ("async def total(items):", "total"), ("func total(items []int) int {", "total"), ("func Map[T any](x T) T {", "Map")
+        ("func (c *Cart) Total() int {", "Total"), ("pub(crate) fn total<T>(x: T) {", "total"), ("export default async function total(x) {", "total")
+        ("export const total = (items: Item[]): number => {", "total"), ("const total = async function (x) {", "total"), ("fun total(x: Int): Int {", "total")
+        ("const LIMIT = 80", ""), ("const total = (1 + 2);", ""), ("const total = async x => x", "total"), ("const rows = data.map((x) => x.id);", ""), ("    def total(self):", "total"), ("return total(x)", ""), ("default(x)", ""), ("def", ""), ("", ""), ("func (", "")
+    ] {
+        let found = functions_in(adds("cart.x", line))
+        assert (if found.is_empty() { "" } else { found[0].name.clone() }) == name
+    }
+}
+test "a function ends where its block does, and tests and written files don't count" {
+    let found = functions_in(adds("a.py", "import x\ndef one(a):\n    # why\n    return a\n\n\ndef two(\n    b,\n):\n    return b\nprint(two(1))"))
+    assert found.len() == 2 && found[0].code == ["def", "one", "(", "a", ")", ":", "return", "a"] && found[1].code.len() == 9
+    for file in ["test_a.py", "pkg/a_test.go", "src/a.test.ts", "tests/a.py", "vendor/a.go", "web/node_modules/a.js", "api/a.pb.go"] { assert !is_own_code(file) }
+    assert is_own_code("src/latest.py")
+    // Methods count one by one. A function inside another doesn't.
+    let methods = functions_in(adds("a.py", "class A:\n    def one(self):\n        def helper(x):\n            return x\n        return helper\n    def two(self):\n        pass"))
+    assert [f.name.clone() for f in methods] == ["one", "two"]
+}
+test "a function is there twice only if one block has both" {
+    assert !has_twice("class A:\n    def close(self):\n        pass\n\nclass B:\n    def close(self):\n        pass", "def close")
+    assert has_twice("class A:\n    def close(self):\n        pass\n\n    def close(self):\n        pass", "def close")
+    assert has_twice("def add():\n  pass\nclass B:\n  def add(self): pass\ndef add():\n  pass", "def add")
+    // A property's getter and setter share a name on purpose.
+    assert !has_twice("class A:\n    @property\n    def total(self): pass\n    @total.setter\n    def total(self, x): pass", "def total")
+}
+test "two methods are the same only on the same type" {
+    let found = functions_in(adds("a.go", "func (a *A) Close() {\n}\nfunc (b *B) Close() {\n}"))
+    assert found[0].name == "Close" && found[1].name == "Close" && found[0].heading != found[1].heading
+}
+test "copies are alike whatever they're called, and other code isn't" {
+    // Two Claude agents wrote these without knowing about each other. Shortened.
+    let one = functions_in(adds("time.ts", "export const formatAge = (at: number): string => {\n    // Clock skew.\n    const s = Math.max(0, dayjs().diff(at, 'second'));\n    const units = [[Math.floor(s / 86400), 'd'], [Math.floor(s / 3600) % 24, 'h'], [s % 60, 's']];\n    return units.filter(([n]) => n > 0).map(([n, unit]) => `$${n}$${unit}`).join(' ');\n};"))
+    let two = functions_in(adds("time.ts", "export const formatCompactAge = (at: number): string => {\n    const s = Math.max(0, dayjs().diff(at, 'second'));\n    const units = [[Math.floor(s / 86400), 'd'], [Math.floor(s / 3600) % 24, 'h'], [s % 60, 's']];\n    return units.filter(([n]) => n > 0).map(([n, unit]) => `$${n}$${unit}`).join(' ');\n};"))
+    let other = functions_in(adds("time.ts", "export const formatDate = (at: number): string => {\n    const d = dayjs.unix(at);\n    if (!d.isValid()) return '';\n    const day = d.format('YYYY-MM-DD');\n    const time = d.format('HH:mm:ss');\n    const zone = d.format('Z').replace(':', '');\n    return [day, time, zone].filter((x) => x.length > 0).join(' ');\n};"))
+    assert alike(one[0], two[0]) && !alike(one[0], other[0])
+    // Anything this short is alike by chance, and a class may need its own.
+    let short = functions_in(adds("a.py", "def close(self):\n    self.file.close()"))
+    let method = functions_in(adds("a.py", "class A:\n    def total(self):\n        return ${std.text.join(["x" for i in 0..50], " + ")}"))
+    assert one[0].is_comparable && !short[0].is_comparable && method[0].code.len() > 50 && !method[0].is_comparable
+    let in_test = functions_in(adds("test_a.py", "def total():\n    return ${std.text.join(["x" for i in 0..50], " + ")}"))
+    assert in_test[0].code.len() > 50 && !in_test[0].is_comparable
+    // A few changed words are fine, but not eleven of sixty. A short one also needs the same name.
+    let words = ["w$i" for i in 0..60]
+    let body = "def total(x):\n    return ${std.text.join(words, " + ")}"
+    let near = functions_in(adds("a.py", body.replace("w7 ", "y7 ")))
+    let far = functions_in(adds("a.py", body.replace("+ w1", "+ y")))
+    let base = functions_in(adds("a.py", body))
+    assert alike(base[0], near[0]) && !alike(base[0], far[0])
+    let small = "def total(x):\n    return ${std.text.join(words.slice(0, 30), " + ")}"
+    let (a, b) = (functions_in(adds("a.py", small)), functions_in(adds("a.py", small.replace("total", "count"))))
+    assert alike(a[0], a[0]) && !alike(a[0], b[0])
+}

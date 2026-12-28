@@ -93,6 +93,8 @@ screen.
 - `RemovedTest`: this agent took tests out of `files`, and its work fails them. If nobody asked you to change
   what they check, put them back and fix your code.
 - `SharedDatabase`: programs of these agents have the same database open. Use one of your own if you can, and never empty or delete the shared one.
+- `SameFunction`: these agents wrote the same function, in `files`. If yours merges later, use the other's and
+  delete your own. If the name is the same but the job isn't, give yours another name.
 - `LostWork`: `files` lost unfinished edits or commits, and `command`, unless it's empty, brings them back. **Ask the person before you run
   it.** `sonar --json` checks once and has nothing to compare with, so only the screen and `sonar watch`
   can notice a loss.
@@ -150,6 +152,23 @@ test command on that. A failure counts if it happens twice and main still passes
 - It doesn't notice a test that was changed or set to be skipped, or one taken out of a file where the agent
   also added a line. That includes Rust tests beside the code they test. It also misses test files over 1 MB.
 - It can't tell whether you asked for the change.
+
+### How it notices the same function
+
+It looks at the functions whose first line an agent's work adds: `def`, `func`, `fn`, `fun`, `function`, or a
+JavaScript value such as `const total = (items) => {`. There are two ways to be noticed.
+
+- **Git keeps two with one name.** Agents add the same name to one file and one block, such as a class. Sonar
+  merges them and looks whether the block then has it twice. Only for Python, Ruby and Lua, where the last one
+  wins without an error. Python's property setters and overloads don't count.
+- **The code is nearly the same.** 85% of all runs of three words or signs match, whatever the names are.
+  That needs 40 words and signs, or 100 if the names differ. Methods, tests, libraries and generated files
+  don't count, and neither does a name that main already uses for a function, because frameworks ask for the
+  same function again and again. If one agent has both, it's building on the other's work, so nothing is
+  said. The same goes when only one is left after a merge.
+
+It misses the same idea written in another way, methods without such a keyword (as in Java, or in a
+JavaScript class), and anything after an agent's first 100 new functions.
 
 ### How it notices a shared port
 
@@ -248,6 +267,7 @@ each other's plan.
 | [filenames.blood](app/filenames.blood) | Notices new files that Git keeps, but that can't live together |
 | [removed.blood](app/removed.blood) | Notices tests that an agent took out and its work fails |
 | [databases.blood](app/databases.blood) | Notices agents that use one database |
+| [copies.blood](app/copies.blood) | Notices agents that wrote the same function |
 | [panes.blood](app/panes.blood) | Asks Rex which pane each agent is in, and whether it needs you |
 | [shared.blood](app/shared.blood) | Notices a switched branch, or a commit that took in everything, in a folder that agents share |
 | [lost.blood](app/lost.blood) | Notices when unfinished work, or the folder it was in, disappears |

@@ -39,6 +39,7 @@ so the agents can fix it before you merge.
 | **This one isn't broken, it's waiting** | It needs another agent's work. Sonar says what to merge first |
 | **A change to main broke this one** | It passed until main got a change that Sonar names, so the agent knows what to read |
 | **These two want the same port** | One may be testing the other's server without knowing |
+| **These two wrote the same function** | Git keeps both and the tests pass, so you'd find out much later. Keep one |
 | **This work just vanished** | While Sonar is open, it notices when an agent's edits are wiped or its folder is deleted. It usually has a command that brings the work back |
 
 When Sonar can't tell, it says so. If your tests hang, or can't run on your computer, it reports that it

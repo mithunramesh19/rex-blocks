@@ -169,6 +169,21 @@ Sonar notices when two new files take the same number in a numbered folder. It a
 differ only in small and capital letters, such as `Icon.png` and `icon.png`, because on most Macs and on
 Windows that's one file. It checks agents against each other and against main.
 
+## When two agents write the same function
+
+`pricing` needs a small helper and writes one. So does `checkout`, a minute later. Git keeps both and the tests
+pass. Now there are two, and one day somebody fixes a bug in only one of them.
+
+It's worse if both have the same name in the same Python file, because then Python quietly uses the last one. It
+happened to two of the agents that built Sonar. Each added a `commit()` to the same test class, and once both
+were joined, five tests broke:
+
+![Before: name-the-merge and new-files work together, and Sonar says nothing. After: a dotted line labelled "same function" joins them, until one gives its function another name.](demo/same-function.gif)
+
+Sonar compares the code, so it also notices a copy with another name in another file. There it stays quiet
+about short functions, methods, tests, and functions that your project already repeats. It can't tell when two agents solve the
+same problem in different ways.
+
 ## When an agent removes a test
 
 `search` takes out the check that a refund can't be more than was paid, and the test for it. Now every test

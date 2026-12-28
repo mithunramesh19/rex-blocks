@@ -194,7 +194,8 @@ priv fn start(args: Vec<str>, scratch: str) -> u8
     noticed.append_move(notice_ports(agents, mut Memory {}))
     noticed.append_move(notice_databases(agents, mut SeenDatabases {}))
     // Failing to notice something mustn't stop the check.
-    noticed.append_cloned(notice_filenames(repo, agents) catch { Trouble { .. } => [] })
+    noticed.append_move(notice_filenames(repo, agents) catch { Trouble { .. } => [] })
+    noticed.append_move(notice_copies(repo, agents) catch { Trouble { .. } => [] })
     let report = check(repo, move agents, .None)?
     noticed.append_cloned(report.noticed)
     notice(mut report, move noticed)
