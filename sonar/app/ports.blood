@@ -91,8 +91,7 @@ priv fn same(a: Shared, b: Shared) -> bool {
 
 /// Adds one, unless these two agents are already known to share this port.
 priv fn add(mut list: Vec<Shared>, move one: Shared) {
-    for s in list { if same(s, one) { return } }
-    list.push(one)
+    if !list.any({ s => same(s, one) }) { list.push(one) }
 }
 
 /// The ports that connect two agents, or that both have a server on.
@@ -126,8 +125,7 @@ priv fn shared_sockets(sockets: Vec<Socket>) -> Vec<Shared> {
 }
 
 priv fn holds(sockets: Vec<Socket>, agent: str, port: str) -> bool {
-    for s in sockets { if s.listening && s.agent == agent && address_and_port(s.name).1 == port { return true } }
-    false
+    sockets.any { s => s.listening && s.agent == agent && address_and_port(s.name).1 == port }
 }
 
 /// Whether `line` has `number` in it, which may have words around it, and not only as part of a longer number.
@@ -165,8 +163,8 @@ priv fn commands(ran: str) -> Vec<Vec<str>> {
         } else if c == "'" || c == "\"" {
             quote = c.clone()
         } else if " \t\n;|&()".contains(c) {
-            if !word.is_empty() { words.push(word.clone()); word = "" }
-            if c != " " && c != "\t" { result.push(words.clone()); words = [] }
+            if !word.is_empty() { words.push(std.mem.take(mut word)) }
+            if c != " " && c != "\t" { result.push(std.mem.take(mut words)) }
         } else {
             word.push(c)
             // What follows is usually text for a file, not something that runs.
@@ -195,15 +193,14 @@ priv fn opened_by(words: Vec<str>) -> Vec<str> {
 }
 
 priv fn without_scheme(address: str) -> str {
-    for scheme in ["http://", "https://"] { if address.starts_with(scheme) { return address[scheme.len()..address.len()].clone() } }
-    address.clone()
+    std.text.strip_prefix(address, "http://") ?? std.text.strip_prefix(address, "https://") ?? address
 }
 
 /// Whether one of these web addresses leads to a server that has `port` at `address`.
 priv fn leads_to(opened: Vec<str>, address: str, port: str) -> bool {
     for (host, only) in [("localhost", ""), ("127.0.0.1", "127.0.0.1"), ("0.0.0.0", "127.0.0.1"), ("[::1]", "[::1]")] {
         if !is_local(address) || !(only == "" || address == "*" || address == only) { continue }
-        for o in opened { if o.starts_with("$host:$port") && has_number(o, "$host:$port") { return true } }
+        if opened.any({ o => o.starts_with("$host:$port") && has_number(o, "$host:$port") }) { return true }
     }
     false
 }
@@ -213,14 +210,13 @@ priv fn leads_to(opened: Vec<str>, address: str, port: str) -> bool {
 /// leaves it out, so then the command has to ask for it, as in "python3 -m http.server 8123".
 priv fn says_taken(line: str, command: str, port: str) -> bool {
     if !line.contains("\"tool_result\"") { return false }
-    for words in [
+    let messages: Vec<str> = [
         // Node, then Go, Docker, Python's asyncio, and tools with a message of their own.
         "address already in use :::$port", "address already in use 0.0.0.0:$port", "address already in use 127.0.0.1:$port", "address already in use ::1:$port"
         ":$port: bind: address already in use", ":$port failed: port is already allocated"
         "$port): address already in use", "$port): [errno", "ort $port is in use", "ort $port is already in use"
-    ] {
-        if has_number(line, words) { return true }
-    }
+    ]
+    if messages.any({ words => has_number(line, words) }) { return true }
     // The number of this error is 98 on Linux and 48 on a Mac.
     (line.contains("[Errno 98] Address already in use") || line.contains("[Errno 48] Address already in use")) && commands(command).any({ words => asks_for(words, port) })
 }
@@ -311,7 +307,7 @@ priv fn started(sockets: Vec<Socket>) -> Vec<(str, u64)> needs { std.sys.Process
     let now = wall_seconds()
     let result: Vec<(str, u64)> = []
     for line in done.output.lines() {
-        let words = [w.clone() for w in line.split(" ") if !w.is_empty()]
+        let words = line.split_whitespace()
         if words.len() == 2 { result.push((words[0].clone(), batatui.sub(now, seconds_in(words[1])))) }
     }
     result
@@ -333,8 +329,7 @@ priv fn held_since(sockets: Vec<Socket>, memory: Memory) -> Vec<(str, u64)> {
 
 /// Whether `list` has `key` with a time that isn't after `at`.
 priv fn by(list: Vec<(str, u64)>, key: str, at: u64) -> bool {
-    for (k, from) in list { if k == key && from <= at { return true } }
-    false
+    list.any { held => held.0 == key && held.1 <= at }
 }
 
 /// Agents that used a port, or were refused it, while another agent's server had it.
@@ -356,15 +351,8 @@ priv fn add_steps(steps: Vec<Step>, sockets: Vec<Socket>, starts: Vec<(str, u64)
 /// Adds what was found now to what was noticed lately, and gives back what's still worth showing.
 /// Once a look finds that a server has stopped, its notice goes.
 priv fn remind(mut recent: Vec<Recent>, found: Vec<Shared>, held: Vec<(str, u64)>, now: u64) -> Vec<Notice> {
-    let next: Vec<Recent> = []
-    for r in recent {
-        let keep = now < r.until
-        for f in found { if same(f, r.shared) { keep = false } }
-        for server in r.shared.servers { if !by(held, server, now) { keep = false } }
-        if keep { next.push(r.clone()) }
-    }
-    for f in found { next.push(Recent { shared: f.clone(), until: now + KEEP_FOR }) }
-    recent = move next
+    recent.retain { r => now < r.until && !found.any({ f => same(f, r.shared) }) && r.shared.servers.all({ server => by(held, server, now) }) }
+    for f in found { recent.push(Recent { shared: f.clone(), until: now + KEEP_FOR }) }
     [r.shared.notice.clone() for r in recent]
 }
 
