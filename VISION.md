@@ -1,38 +1,51 @@
 # Goal
 
-**Proposed on 2026-12-27, waiting for mit's "go":** someone running 3 to 50 coding agents sees whose
-work breaks together before anything is merged, and the agents involved find out too.
+A Rex pane where Sonar scans your running agents live and shows every kind of conflict between them, on
+a Batatui screen worth filming.
 
-This changes only at a review.
+mit set this direction on 2026-12-28. It changes only at a review.
 
 # Now
 
-**Proposed on 2026-12-27, waiting for mit's "go":** ship the first version of Sonar, which checks the
-unfinished work of the agents in one repo on one computer.
+**Proposed on 2026-12-28, waiting for mit's "go":** turn Sonar's first version, which is on main, into
+that demo.
 
-Done when it's merged, it installs on mit's Mac, and it has checked real agents' work there.
-mit chose its pull requests on 2026-12-27, and most are merged. The Mac and the real agents are still to do.
+Done when:
+
+- the last open pull requests are closed out
+- Sonar works on a big repo
+- each kind of conflict is shown and tested
+- a clip is ready to share
+
+Sonar can already show these conflicts:
+
+- Agents' work passes alone and breaks when combined.
+- Git can't merge two agents' work.
+- An agent's work fails by itself, or Git can't merge it with main.
+
+These are still to add. A number is a closed pull request that already tries it. Its branch is kept, but
+it has to be joined with main by hand. The list isn't final.
+
+- Agents share one folder and wipe each other's edits #47 #48
+- An agent on another computer pushed work that clashes #46
+- A forced push removed someone's commits #49
+- A change to main broke an agent's work #45
+- An agent's work fails only because it needs another agent's unfinished work #36
+- Work in separate repos doesn't fit together, such as a backend and its frontend
 
 # Next
 
-Nothing yet. We choose at the review after Sonar ships.
+Nothing yet. We choose at the review after the demo is done.
 
 # Parked
 
-These are ideas, not promises. A number is a closed pull request that already tries the idea. Its
-branch is kept.
+These are ideas, not promises. A number is an open issue about the idea.
 
 **Sonar**
 
-- 2026-12-26 See agents on other computers, through the branches they push (agents work in the cloud too) #46
-- 2026-12-26 Check separate repos together, such as a backend and its frontend (today Sonar sees one repo)
-- 2026-12-26 Warn when agents share one folder, and help get erased work back (they can wipe each other's edits) #47 #48
-- 2026-12-26 Notice commits that a forced push removed (nobody is told today) #49
-- 2026-12-26 Say when an agent is only waiting for another's unfinished work (it isn't broken) #36
-- 2026-12-26 Say when a change to main broke an agent's work (the agent isn't to blame) #45
-- 2026-12-26 Block a merge while there's a clash (a warning is easy to miss)
-- 2026-12-26 Limit how many tests a check may run, and show how long each took (slow tests make slow checks)
-- 2026-12-26 Replay a clash (easier to understand and to show)
+- 2026-12-26 Block a merge while there's a clash (a warning is easy to miss) #42
+- 2026-12-26 Limit how many tests a check may run, and show how long each took (slow tests make slow checks) #43
+- 2026-12-26 Replay a clash (easier to understand and to show) #44
 - 2026-12-27 Alert an agent while it's still working (it finds out before it builds more on top)
 
 **Other tools for Rex**
