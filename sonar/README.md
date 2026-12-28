@@ -86,6 +86,33 @@ Sonar's tab also shows that you're needed when there's a clash, main fails or
 it can't check anyone. One agent
 failing by itself doesn't do that, because it's normal in the middle of the work.
 
+## When two agents want the same port
+
+Say pricing runs a web server on port 8123, and checkout opens `localhost:8123` to try its own page. It
+gets pricing's page, and may "fix" code that was fine. Sonar notices when:
+
+- an agent opened a port where another agent's server is running, or is connected to it
+- an agent was told that a port is taken, and another agent's server has it
+- two agents each have a server on the same port, so `localhost` can reach either one
+
+![Before: checkout opens pricing's page and Sonar says nothing. After: a dotted line labelled "port 8123" joins them, and the list says what happened.](demo/same-port.png)
+
+`next` says who should use another port, and not to stop anyone else's server. Using another agent's
+server can also be on purpose, which is why this never counts as a problem.
+
+Sonar asks `lsof` which programs in your agents' folders use the network. Macs have it. On Linux you may
+have to install it, and without it Sonar notices nothing about ports.
+
+A quick visit leaves no trace there, so Sonar also searches Claude Code's own session files, in
+`~/.claude/projects`, for those port numbers. It reads only the last few minutes, and puts nothing from
+them in its report except the port. It counts `curl`, `wget`, `open` and tools that take a web address,
+but not a visit from inside a script or a test. For other coding agents it sees only connections that
+are open when it looks, and two servers on one port.
+
+It can't see a server in a Docker container, or one that was started from outside the agent's folder.
+The open screen looks once a second, but not during a test run. With slow tests, a notice can come late,
+or stay after the server has stopped.
+
 ## For agents
 
 Run `sonar --json` in your worktree before you say you're done. In your worktree, the exit code is only
@@ -177,6 +204,7 @@ again. You can delete that folder at any time.
 | [clash.blood](app/clash.blood) | Finds the agents that matter (step 4) |
 | [repo.blood](app/repo.blood) | Saves, merges and tests work with Git (steps 1 to 3) |
 | [check.blood](app/check.blood) | Runs the four steps in order, and repeats them when files change |
+| [ports.blood](app/ports.blood) | Notices agents that want the same port |
 | [panes.blood](app/panes.blood) | Asks Rex which pane each agent is in, and whether it needs you |
 | [report.blood](app/report.blood) | The facts, as JSON |
 | [screen.blood](app/screen.blood) | Draws the facts |

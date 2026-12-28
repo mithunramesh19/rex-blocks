@@ -171,6 +171,7 @@ pub fn check(repo: Repo, move agents: Vec<Agent>, last: Option<Report>) -> Repor
     needs { std.sys.Process, std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
     let report = Report {
         verdict: .Testing, summary: "Testing everyone's work together."
+        noticed: if last is .Some(l) { l.noticed.clone() } else { [] }
         main: repo.branch.clone(), test_command: repo.test_command.clone(), agents: move agents
     }
     if last is .Some(l) && l.verdict == .Clear {
@@ -200,6 +201,8 @@ pub fn check(repo: Repo, move agents: Vec<Agent>, last: Option<Report>) -> Repor
     report.problems = sorted
     report.unchecked = unchecked_sentence(repo.uncommitted).trim().clone()
     conclude(mut report)
+    // Nobody has looked again yet, so what was noticed before still stands.
+    if last is .Some(l) { notice(mut report, l.noticed.clone()) }
     report
 }
 
@@ -226,11 +229,13 @@ pub fn watch(folder: str, scratch: str) needs { std.sys.Process, std.sys.Fs, std
     // When to try again if Sonar couldn't check, and how many seconds to wait the time after.
     let retry_at: u64 = 0
     let wait: u64 = 30
+    let memory = Memory {}
     while true {
         let next = try {
             let repo = open_repo(folder, scratch)?
             let agents = find_agents(repo)?
             add_panes(mut agents)
+            notice(mut answer, notice_ports(agents, mut memory))
             let work = "${repo.main} ${repo.branch} ${repo.here} ${repo.uncommitted} ${repo.test_command} ${repo.seconds} ${std.text.join(["${a.name} ${a.folder} ${a.snapshot} ${a.trouble}" for a in agents], " ")}"
             if work != checked || (worth_retrying(answer) && std.sys.Clock.now() >= retry_at) {
                 if work != checked { wait = 30 }

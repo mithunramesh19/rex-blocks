@@ -156,7 +156,10 @@ priv fn start(args: Vec<str>, scratch: str) -> u8
     if !args.contains("--json") { show_screen(std.sys.Process.self_path()?)?; return 0 }
     let agents = find_agents(repo)?
     add_panes(mut agents)
+    // Before the tests, which can take longer than a connection lasts.
+    let noticed = notice_ports(agents, mut Memory {})
     let report = check(repo, move agents, .None)?
+    notice(mut report, move noticed)
     print_answer(report)?
     exit_code(report)
 }

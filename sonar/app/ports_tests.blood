@@ -1,0 +1,133 @@
+namespace sonar
+
+priv fn two_agents() -> Vec<Agent> {
+    [Agent { name: "pricing", folder: "/w/pricing", pane: "block:1" }, Agent { name: "checkout", folder: "/w/checkout", pane: "block:2" }]
+}
+/// What lsof prints for one program: its folder, then each socket and its state.
+priv fn program(folder: str, sockets: Vec<(str, str)>) -> str {
+    let out = "p7\nfcwd\ntDIR\nn$folder\n"
+    for (name, state) in sockets { out.push("f3\ntIPv4\nn$name\nTST=$state\nTQR=0\nTQS=0\n") }
+    out
+}
+priv fn found(programs: Vec<str>) -> Vec<Shared> {
+    let agents = two_agents()
+    shared_sockets(sockets_in(std.text.join(programs, ""), agents))
+}
+priv fn server(folder: str, address: str) -> str { program(folder, [(address.clone(), "LISTEN")]) }
+
+test "an agent connected to another agent's server is noticed, and the server's owner comes first" {
+    let pricing = program("/w/pricing/src", [("*:8123", "LISTEN"), ("127.0.0.1:8123->127.0.0.1:50000", "ESTABLISHED")])
+    let checkout = program("/w/checkout", [("127.0.0.1:50000->127.0.0.1:8123", "ESTABLISHED")])
+    let orders: Vec<Vec<str>> = [[pricing.clone(), checkout.clone()], [checkout.clone(), pricing.clone()]]
+    for order in orders {
+        let got = found(order)
+        assert got.len() == 1
+        assert got[0].notice.agents == ["pricing", "checkout"] && got[0].notice.label == "port 8123"
+        assert got[0].notice.reason.contains("checkout is connected to pricing's server on port 8123")
+    }
+}
+test "ordinary use of the network isn't noticed" {
+    let own: Vec<(str, str)> = [("*:8123", "LISTEN"), ("127.0.0.1:8123->127.0.0.1:50000", "ESTABLISHED"), ("127.0.0.1:50000->127.0.0.1:8123", "ESTABLISHED")]
+    assert found([program("/w/pricing", own), program("/w/checkout", [("10.0.0.2:41000->140.82.1.1:443", "ESTABLISHED")])]).is_empty()
+    // Not an agent's program, though the folder's name starts the same way.
+    assert found([server("/w/pricing", "*:8123"), server("/w/checkout-old", "*:8123"), server("/home", "*:8123")]).is_empty()
+    assert found([server("/w/pricing", "*:8123"), server("/w/checkout", "*:8124")]).is_empty()
+}
+test "two servers on one port matter only if localhost could reach either" {
+    for (a, b) in [("*:80", "*:80"), ("*:80", "127.0.0.1:80"), ("127.0.0.1:80", "*:80"), ("[::1]:80", "127.0.0.1:80")] {
+        let got = found([server("/w/pricing", a), server("/w/checkout", b)])
+        assert got.len() == 1 && got[0].notice.next.contains("different ports")
+    }
+    // A cluster on one computer often gives each member an address of its own.
+    for (a, b) in [("127.0.0.2:80", "127.0.0.1:80"), ("127.0.0.2:80", "*:80"), ("10.0.0.2:80", "10.0.0.2:80")] {
+        assert found([server("/w/pricing", a), server("/w/checkout", b)]).is_empty()
+    }
+    // A server that copies itself to share the work holds the same socket several times.
+    assert found([server("/w/pricing", "*:80"), server("/w/pricing", "*:80"), server("/w/checkout", "*:80")]).len() == 1
+}
+/// A line as Claude Code writes it, from an agent in checkout's folder.
+priv fn wrote(kind: str, body: str) -> str {
+    "{\"type\":\"x\",\"message\":{\"role\":\"x\",\"content\":[{\"type\":\"$kind\",$body}]},\"timestamp\":\"1970-01-01T00:16:40.123Z\",\"cwd\":\"/w/checkout/src\",\"new\":[1]}"
+}
+priv fn ran(command: str) -> str { wrote("tool_use", "\"name\":\"Bash\",\"input\":{\"command\":\"$command\",\"timeout\":5}") }
+/// What's noticed in these lines while pricing's server, which started at `start`, has port 8123.
+priv fn found_at(lines: str, address: str, start: u64, held: u64, since: u64) -> Vec<Shared> {
+    let result: Vec<Shared> = []
+    let agents = two_agents()
+    add_steps(steps_in(lines, agents), sockets_in(server("/w/pricing", "$address:8123"), agents), [("7", start)], [("pricing 8123", held)], since, mut result)
+    result
+}
+priv fn found_in(lines: str, start: u64) -> Vec<Shared> { found_at(lines, "*", start, 0, 900) }
+
+test "an agent that opened another agent's port is noticed" {
+    for line in [ran("curl -s http://localhost:8123/cart | head"), ran("curl 127.0.0.1:8123"), ran("npm start & sleep 1; curl -s \\\"http://localhost:8123/?a=1&b=2\\\""), ran("curl -s \\\\\\n  localhost:8123")
+        ran("if ! timeout 5 curl localhost:8123; then exit 1; fi"), ran("page=$$(A=1 curl localhost:8123)"), wrote("tool_use", "\"name\":\"browser\",\"input\":{\"url\":\"http://localhost:8123\"}")] {
+        let got = found_in(line, 1000)
+        assert got.len() == 1 && got[0].notice.agents == ["pricing", "checkout"] && got[0].notice.reason.contains("opened localhost:8123")
+        // pricing's server wasn't there yet, or hadn't taken the port, or this was too long ago.
+        assert found_in(line, 1001).is_empty()
+        assert found_at(line, "*", 1, 1001, 900).is_empty()
+        assert found_at(line, "*", 1, 0, 1001).is_empty()
+    }
+    // Asking twice is still one thing to say.
+    assert found_in("${ran("curl localhost:8123")}\n${ran("curl localhost:8123")}", 1).len() == 1
+}
+test "an agent that only mentions the port, or means another computer's, isn't noticed" {
+    for line in [ran("curl localhost:81234"), ran("curl example.com:8123"), ran("sleep 8123"), ran("git commit -m 'docs: try; curl localhost:8123'"), ran("grep -rn localhost:8123 src")
+        ran("docker exec web curl localhost:8123"), ran("docker exec web sh -c 'cd /; curl localhost:8123'"), ran("docker run -p 127.0.0.1:8123:80 nginx"), ran("cat > a.md <<EOF\\ncurl localhost:8123\\nEOF")
+        ran("curl -H 'Origin: http://localhost:8123' example.com"), wrote("text", "\"text\":\"curl localhost:8123\""), "{\"cwd\":\"/w/checkout\"", ""] {
+        assert found_in(line, 1).is_empty()
+    }
+}
+test "a visit counts only if the server answers at that address" {
+    for (address, visit, count) in [("127.0.0.2", "localhost", 0u64), ("[::1]", "127.0.0.1", 0), ("[::1]", "localhost", 1), ("127.0.0.1", "0.0.0.0", 1), ("127.0.0.1", "[::1]", 0)] {
+        assert found_at(ran("curl $visit:8123"), address, 1, 0, 900).len() == count
+    }
+}
+test "an agent with a server of its own on the port isn't said to have opened the other one" {
+    let agents = two_agents()
+    let sockets = sockets_in("${server("/w/pricing", "*:8123")}${server("/w/checkout", "127.0.0.2:8123")}", agents)
+    let result: Vec<Shared> = []
+    add_steps(steps_in(ran("curl localhost:8123"), agents), sockets, [("7", 1)], [("pricing 8123", 0)], 900, mut result)
+    assert result.is_empty()
+}
+test "an agent whose server couldn't have the port is noticed" {
+    for said in ["Error: listen EADDRINUSE: address already in use :::8123", "listen tcp :8123: bind: address already in use", "bind on address ('127.0.0.1', 8123): address already in use"
+        "Bind for 0.0.0.0:8123 failed: port is already allocated", "Port 8123 is in use, trying another one..."] {
+        let got = found_in(wrote("tool_result", "\"content\":\"Exit code 1\\n$said\",\"is_error\":true"), 1)
+        assert got.len() == 1 && got[0].notice.reason.contains("was told that port 8123 is taken")
+        // An agent that only talks about it wasn't told.
+        assert found_in(wrote("text", "\"text\":\"$said\""), 1).is_empty()
+    }
+    for said in ["Serving on port 8123", "const PORT = 8123; if (e.code === 'EADDRINUSE') exit()", "Port 18123 is in use", "bind on address ('127.0.0.1', 18123): address already in use"
+        "proxy to http://localhost:8123\\nError: listen EADDRINUSE: address already in use :::5000"] {
+        assert found_in(wrote("tool_result", "\"content\":\"$said\""), 1).is_empty()
+    }
+}
+test "ps's four ways to write how long a program has run" {
+    assert [seconds_in(t) for t in ["00:07", "02:03", "01:02:03", "2-01:02:03"]] == [7u64, 123, 3723, 176523]
+}
+test "a server has its port only from when Sonar could first have seen it" {
+    let sockets = sockets_in("${server("/w/pricing", "*:1")}${server("/w/checkout", "*:2")}", two_agents())
+    assert held_since(sockets, Memory {}) == [("pricing 1", 0u64), ("checkout 2", 0)]
+    assert held_since(sockets, Memory { looked: 50, held: [("pricing 1", 7)] }) == [("pricing 1", 7u64), ("checkout 2", 50)]
+}
+test "nothing is skipped after a long check" {
+    assert [look_from(Memory { looked }, 1000) for looked in [0u64, 999, 300]] == [1000 - LOOK_BACK, 1000 - LOOK_BACK, 300]
+}
+test "what was noticed stays for a while, but not once the port is free" {
+    let pricing = program("/w/pricing", [("*:8123", "LISTEN"), ("127.0.0.1:8123->127.0.0.1:50000", "ESTABLISHED")])
+    let checkout = program("/w/checkout", [("127.0.0.1:50000->127.0.0.1:8123", "ESTABLISHED")])
+    let recent: Vec<Recent> = []
+    let held: Vec<(str, u64)> = [("pricing 8123", 0)]
+    assert remind(mut recent, found([pricing.clone(), checkout.clone()]), held, 100).len() == 1
+    assert remind(mut recent, [], held, 100 + KEEP_FOR - 1).len() == 1
+    assert remind(mut recent, [], held, 100 + KEEP_FOR).is_empty()
+    // checkout then starts a server there too, and lsof lists it first. That's the one thing to say now.
+    assert remind(mut recent, found([pricing, checkout]), held, 200).len() == 1
+    let both: Vec<(str, u64)> = [("pricing 8123", 0), ("checkout 8123", 0)]
+    let got = remind(mut recent, found([server("/w/checkout", "*:8123"), server("/w/pricing", "*:8123")]), both, 201)
+    assert got.len() == 1 && got[0].next.contains("different ports")
+    // It's no longer true once either one stops.
+    assert remind(mut recent, [], held, 202).is_empty()
+}
