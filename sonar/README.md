@@ -87,6 +87,8 @@ failing by itself doesn't do that, because it's normal in the middle of the work
 
 ## Merge in the right order
 
+![Four agents' work in Kubernetes. Two of them fail alone because they need work that isn't merged yet. Sonar numbers the four merges, and master passes after each one.](demo/merge-order.gif)
+
 "They work together" is about the end result. Main can still break on the way there. Say `a` renames a
 function, `b` calls the old name, and `c` keeps the old name working. All three fit, but main breaks if `b`
 is merged right after `a`. To have Sonar find an order that works:
@@ -238,8 +240,8 @@ which Docker uses on Apple silicon Macs, but nobody has tried them here.
 - **If everyone's work hangs when combined, it doesn't look for who's responsible.** Each step of that
   search could hang too.
 - **An agent is in one clash at a time.** Fix that one and any other it's in appears.
-- **It can miss that an agent is waiting.** It shows as failing if the work it needs is in a clash or
-  broken, or if it also breaks with someone else. So do two agents that need each other, while anyone
+- **It can miss that an agent is waiting.** It shows as failing if the work it needs isn't there yet, is in
+  a clash or is broken, or if it also breaks with someone else. So do two agents that need each other, while anyone
   else is broken.
 - **It only sees this repo's worktrees.** Agents that share a folder count as one, and separate clones
   are missed.
