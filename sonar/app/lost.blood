@@ -87,10 +87,38 @@ priv fn notice_edits(repo: Repo, mut losses: Losses, folders: Vec<Agent>, now: u
         if at < losses.seen.len() {
             losses.seen[at].at = now
             losses.seen[at].name = agent.name.clone()
-            for n in losses.seen[at].notices { if git_status(repo.folder, "", ["cat-file", "-e", "${n.copy}"])?.ok { notices.push(n.notice.clone()) } }
+            for n in losses.seen[at].notices { if git_status(repo.folder, "", ["cat-file", "-e", "${n.copy}"])?.ok { notices.push(say_who_has_it(repo, n, agent, folders)?) } }
         }
     }
     notices
+}
+
+/// All worktrees share one list of stashes. So `git stash pop` can put one agent's edits in another's
+/// folder, and then the notice names both.
+priv fn say_who_has_it(repo: Repo, lost: Kept, agent: Agent, folders: Vec<Agent>) -> Notice needs { std.sys.Process } fails { Trouble } {
+    let notice = lost.notice.clone()
+    for other in folders {
+        if other.folder == agent.folder || other.snapshot.is_empty() { continue }
+        let in_main = other.folder == repo.folder
+        // Rules out most agents without asking Git. The main folder has no such list.
+        if !in_main && ![f.clone() for f in notice.files if !other.changed_files.contains(f)].is_empty() { continue }
+        let started = git(repo.folder, "", ["merge-base", "${repo.main}", "${other.snapshot}"])?
+        // Someone who started from a commit that already had them didn't get them from here.
+        if !has_edits(repo, other.snapshot, lost)? || has_edits(repo, started, lost)? { continue }
+        if !in_main { notice.agents.push(other.name.clone()); notice.label = "moved" }
+        notice.reason = "${notice.reason} ${if in_main { "The main folder" } else { "${other.name}'s folder" }} has them now, as if a git stash was popped in the wrong place."
+        notice.next = "${notice.next} Then take them out of ${if in_main { "the main folder" } else { other.name }}, and leave its own changes alone."
+        break
+    }
+    notice
+}
+
+/// Whether `commit` already has the lost edits. Other changes in the same files don't matter.
+priv fn has_edits(repo: Repo, commit: str, lost: Kept) -> bool needs { std.sys.Process } fails { Trouble } {
+    let merge = git_status(repo.folder, "", ["merge-tree", "--write-tree", "--no-messages", "--merge-base=${lost.copy}^", "$commit", "${lost.copy}"])?
+    if merge.output.is_empty() { fail Trouble { message: "Git couldn't compare two commits." } }
+    let differ = changed_files(repo, "AMTD", commit, merge.output.lines()[0])?
+    [f.clone() for f in differ if lost.notice.files.contains(printable(f))].is_empty()
 }
 
 /// What one folder has unfinished now, and what it had on the last look that has gone.
