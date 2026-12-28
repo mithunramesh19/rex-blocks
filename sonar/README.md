@@ -143,7 +143,12 @@ Commits get lost too. If someone runs `git reset --hard HEAD~1` in an agent's fo
 that commit any more, Sonar gives its title and a command that puts it back on the branch. If the branch
 has gone another way since, it gives only the commit's ID.
 
+It also says so when main moves back, for example after a reset in the main folder. The merged work is
+usually still on its agent's branch, but anyone who starts from main now starts without it.
+
 ![Before: search's commit was dropped and Sonar only says all clear. After: it names the commit, with the command that brings it back.](demo/dropped-commit.png)
+
+![Before: main lost merged work and Sonar only says all clear. After: it says which commit main is missing, with the command that puts it back.](demo/main-moved-back.png)
 
 - It can't tell who removed them, and also speaks up when an agent undoes its own edits.
 - If someone has changed those files since, the command does nothing and prints nothing. If the folder had

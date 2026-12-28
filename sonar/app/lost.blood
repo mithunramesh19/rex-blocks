@@ -33,9 +33,13 @@ priv struct Edited {
 }
 
 /// What Sonar remembers between looks.
-pub struct Losses { seen: Vec<Unfinished> = [], deleted: Vec<Unfinished> = [], dropped: Vec<Dropped> = [] }
+pub struct Losses {
+    seen: Vec<Unfinished> = [], deleted: Vec<Unfinished> = [], dropped: Vec<Dropped> = []
+    /// The main folder's branch on the last look, and the commit it was on.
+    branch: str = "", main: str = ""
+}
 
-/// Commits that a reset took away. `tip` is the newest one.
+/// Commits that are missing from a branch. `tip` is the newest one.
 pub struct Dropped { folder: str, tip: str }
 
 /// Everything that has gone missing. `now` is from before the folders were read.
@@ -49,6 +53,7 @@ pub fn notice_losses(repo: Repo, mut losses: Losses, folders: Vec<Agent>, now: u
         if found is .Some(n) { notices.push(n.clone()); still.push(old.clone()) }
     }
     losses.deleted = still
+    find_moved_back(repo, mut losses)?
     let missing: Vec<Dropped> = []
     for d in losses.dropped {
         for f in folders {
@@ -153,6 +158,8 @@ priv fn committed_since(repo: Repo, agent: Agent, log: Vec<str>) -> Vec<str> nee
 
 /// Finds commits that someone took off this folder's branch with `git reset`.
 priv fn find_dropped(repo: Repo, mut losses: Losses, old: Unfinished, now: Unfinished) needs { std.sys.Process } fails { Trouble } {
+    // The main folder is find_moved_back's job.
+    if now.folder == repo.folder { return }
     let log = folder_log(now.folder)?
     // Each line says where the folder went. The line below it, which is older, says where it was before.
     for i in 0..batatui.sub(log.len(), batatui.max(old.moves, 1)) {
@@ -161,31 +168,49 @@ priv fn find_dropped(repo: Repo, mut losses: Losses, old: Unfinished, now: Unfin
         let target = log[i].split(" ")[0]
         // After a softer reset the work is still in the folder, or it has been committed another way.
         let kept = changed_files(repo, "AMTD", target, now.snapshot)?
-        let gone = [f.clone() for f in dropped_files(repo, tip)? if !kept.contains(f)]
+        let gone = [f.clone() for f in dropped_files(repo, now.folder, tip)? if !kept.contains(f)]
         // If those files were still being edited on the last look, there's a notice about them already.
         let noticed: Vec<str> = []
         for n in now.notices { for f in n.notice.files { noticed.push(f.clone()) } }
         if [f.clone() for f in gone if !noticed.contains(printable(f))].is_empty() { continue }
-        if ![d.tip.clone() for d in losses.dropped if d.tip == tip && d.folder == now.folder].is_empty() { continue }
-        losses.dropped.push(Dropped { folder: now.folder.clone(), tip: tip.clone() })
+        keep_dropped(mut losses, now.folder, tip)
     }
 }
 
-/// What `git log` says about the commits up to `tip` that no branch, tag or folder has any more.
-/// Merges don't count, because what they brought in is somewhere else.
-priv fn only_in(repo: Repo, tip: str, format: Vec<str>) -> str needs { std.sys.Process } fails { Trouble } {
+/// Notices when main no longer has what was merged into it. The agents' own branches usually still
+/// do, so nothing is gone, but the next agent starts without it.
+priv fn find_moved_back(repo: Repo, mut losses: Losses) needs { std.sys.Process } fails { Trouble } {
+    let before = losses.main.clone()
+    let same_branch = losses.branch == repo.branch
+    losses.main = repo.main.clone()
+    losses.branch = repo.branch.clone()
+    if !same_branch || before == repo.main { return }
+    // Commits can also be replaced, such as by --amend. Then main has the same files in new commits.
+    let shared = git_status(repo.folder, "", ["merge-base", "$before", "${repo.main}"])?.output.trim().clone()
+    let kept = if shared.is_empty() { [] } else { changed_files(repo, "AMTD", shared, repo.main)? }
+    if ![f.clone() for f in dropped_files(repo, repo.folder, before)? if !kept.contains(f)].is_empty() { keep_dropped(mut losses, repo.folder, before) }
+}
+
+priv fn keep_dropped(mut losses: Losses, folder: str, tip: str) {
+    for d in losses.dropped { if d.tip == tip && d.folder == folder { return } }
+    losses.dropped.push(Dropped { folder: folder.clone(), tip: tip.clone() })
+}
+
+/// What `git log` says about the commits up to `tip` that no branch, tag or folder has any more. For
+/// the main folder, it's the ones main doesn't have. Merges don't count, only what they brought in.
+priv fn only_in(repo: Repo, folder: str, tip: str, format: Vec<str>) -> str needs { std.sys.Process } fails { Trouble } {
     let args: Vec<str> = ["log", "-z", "--no-merges"]
     for f in format { args.push(f.clone()) }
-    for a in ["$tip", "--not", "--all"] { args.push(a.clone()) }
+    for a in ["$tip", "--not", if folder == repo.folder { repo.main.clone() } else { "--all" }] { args.push(a.clone()) }
     let log = git_status(repo.folder, "", args)?
     if !log.ok { fail Trouble { message: "Git couldn't list the dropped commits." } }
     log.output.clone()
 }
 
 /// The files that those commits changed.
-priv fn dropped_files(repo: Repo, tip: str) -> Vec<str> needs { std.sys.Process } fails { Trouble } {
+priv fn dropped_files(repo: Repo, folder: str, tip: str) -> Vec<str> needs { std.sys.Process } fails { Trouble } {
     let files: Vec<str> = []
-    for f in only_in(repo, tip, ["--format=", "--name-only", "--no-renames"])?.split("\0") {
+    for f in only_in(repo, folder, tip, ["--format=", "--name-only", "--no-renames"])?.split("\0") {
         if !f.is_empty() && !files.contains(f) { files.push(f.clone()) }
     }
     files
@@ -193,7 +218,7 @@ priv fn dropped_files(repo: Repo, tip: str) -> Vec<str> needs { std.sys.Process 
 
 /// A notice about dropped commits, or nothing if a branch has them again or their work is back.
 priv fn describe_dropped(repo: Repo, old: Dropped, agent: Agent) -> Option<Notice> needs { std.sys.Process } fails { Trouble } {
-    let titles = [t.clone() for t in only_in(repo, old.tip, ["--format=%s"])?.split("\0") if !t.is_empty()]
+    let titles = [t.clone() for t in only_in(repo, old.folder, old.tip, ["--format=%s"])?.split("\0") if !t.is_empty()]
     if titles.is_empty() || adds_nothing(repo, repo.main, old.tip)? || adds_nothing(repo, agent.snapshot, old.tip)? { return .None }
     let folder = shell_quoted(agent.folder)
     let tip = old.tip[0..12]
@@ -201,12 +226,13 @@ priv fn describe_dropped(repo: Repo, old: Dropped, agent: Agent) -> Option<Notic
     let command = "git -C $folder merge --ff-only $tip"
     if printable(command) != command || !git_status(repo.folder, "", ["merge-base", "--is-ancestor", "${agent.snapshot}^", "${old.tip}"])?.ok { command = "" }
     let in_main = agent.folder == repo.folder
-    let count = titles.len()
+    let (are, them) = if titles.len() == 1 { ("1 commit is", "it") } else { ("${titles.len()} commits are", "them") }
+    let list = names([printable(t) for t in titles])
     .Some(Notice {
         kind: .LostWork, agents: if in_main { [] } else { [agent.name.clone()] }
-        reason: "${if count == 1 { "1 commit is" } else { "$count commits are" }} gone from ${if in_main { "the main folder" } else { agent.name }}, and no branch has ${if count == 1 { "it" } else { "them" }}: ${names([printable(t) for t in titles])}. Sonar can't tell who ran git reset, or whether they meant to."
-        files: [printable(f) for f in dropped_files(repo, old.tip)?]
-        next: if command.is_empty() { "Git still has ${if count == 1 { "it" } else { "them" }}, up to commit $tip." } else { "If nobody meant that, this notice's command brings ${if count == 1 { "it" } else { "them" }} back." }
+        reason: if in_main { "${repo.branch} moved back, so $are missing from it: $list. Sonar can't tell who moved it, or whether they meant to." } else { "$are gone from ${agent.name}, and no branch has $them: $list. Sonar can't tell who ran git reset, or whether they meant to." }
+        files: [printable(f) for f in dropped_files(repo, old.folder, old.tip)?]
+        next: if command.is_empty() { "Git still has $them, up to commit $tip." } else { "If nobody meant that, this notice's command brings $them back." }
         command
     })
 }

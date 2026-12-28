@@ -1236,6 +1236,38 @@ class Shop(InShop):
                     self.sh(f"echo 1 > new{i}.txt", "pricing")
                     self.assertEqual(until(lambda r: f"new{i}.txt" in str(r))["noticed"], [])
 
+    def test_notices_when_main_moves_back(self):
+        # Merged work stays on its own branch, so only main can tell that it's missing.
+        self.sh("git commit -qam 'Ignore capitals'; git -C ../main merge -q --no-ff search -m 'Merge search'", "search")
+        tip = self.sh("git rev-parse HEAD").strip()
+        with self.answers() as until:
+            until(lambda r: True)
+            self.sh("git reset -q --hard HEAD~1")
+            [notice] = until(lambda r: r["noticed"])["noticed"]
+            self.assertEqual((notice["kind"], notice["agents"], notice["files"]), ("LostWork", [], ["search.py", "test_shop.py"]))
+            self.assertIn("main moved back, so 1 commit is missing from it: Ignore capitals", notice["reason"])
+            self.sh(notice["command"])
+            self.assertEqual(self.sh("git rev-parse HEAD").strip(), tip)
+            until(lambda r: not r["noticed"])
+            # Main can also be pointed somewhere else without a reset in its folder.
+            self.sh("git update-ref refs/heads/main main~1; git -C ../main checkout -q -f main", "pricing")
+            until(lambda r: r["noticed"])
+
+    def test_rewriting_main_without_losing_work_is_fine(self):
+        self.sh("echo x > notes.txt; git add .; git commit -qm Notes")
+        with self.answers() as until:
+            until(lambda r: True)
+            for i, (title, change) in enumerate({
+                "amended": "echo better > notes.txt; git commit -qa --amend -m 'Better notes'",
+                "squashed": "echo y > more.txt; git add .; git commit -qm More; git reset -q --soft HEAD~2; git commit -qm 'All notes'",
+                "looking at an old commit": "git switch -q --detach HEAD~1",
+            }.items()):
+                with self.subTest(title):
+                    self.sh(change)
+                    time.sleep(2.5)  # long enough for a look
+                    self.sh(f"echo 1 > new{i}.txt", "pricing")
+                    self.assertEqual(until(lambda r: f"new{i}.txt" in str(r))["noticed"], [])
+
     def test_offers_no_command_that_would_fork_a_branch(self):
         self.sh("git commit -qam 'Ignore capitals'; git -C ../main commit -q --allow-empty -m News; git merge -q main -m 'Merge main'", "search")
         commit, tip = self.sh("git rev-parse HEAD~1 HEAD", "search").split()
