@@ -495,6 +495,7 @@ pub fn watch(folder: str, scratch: str) needs { std.sys.Process, std.sys.Fs, std
     let databases = SeenDatabases {}
     let filenames: Vec<Notice> = []
     let origin = Origin {}
+    let erased: Vec<Notice> = []
     let copies: Vec<Notice> = []
     while true {
         let started = std.sys.Clock.now()
@@ -512,6 +513,8 @@ pub fn watch(folder: str, scratch: str) needs { std.sys.Process, std.sys.Fs, std
             // If Git can't answer now, what was noticed earlier still stands.
             shared = add_mix_ups(repo, mut losses, folders, shared, now) catch { Trouble { .. } => shared.clone() }
             lost = notice_losses(repo, mut losses, folders, now) catch { Trouble { .. } => lost.clone() }
+            erased = notice_forced_pushes(repo, mut origin, losses, agents) catch { Trouble { .. } => erased.clone() }
+            // Last, because everything above looks at this repo's own folder and main.
             shared.append_move(join_repos(mut repo, mut agents)?)
             let work = "${repo.main} ${repo.branch} ${repo.here} ${repo.uncommitted} ${repo.test_command} ${repo.seconds} ${repo.order} ${none_match(repo, origin)} ${std.text.join(["${a.name} ${a.folder} ${a.snapshot} ${a.trouble}" for a in agents], " ")}"
             // Names can only change with the work, unlike ports.
@@ -520,6 +523,7 @@ pub fn watch(folder: str, scratch: str) needs { std.sys.Process, std.sys.Fs, std
                 copies = notice_copies(repo, agents) catch { Trouble { .. } => copies.clone() }
             }
             let noticed = lost.clone()
+            noticed.append_cloned(erased)
             noticed.append_move(shared)
             noticed.append_cloned(filenames)
             noticed.append_cloned(copies)

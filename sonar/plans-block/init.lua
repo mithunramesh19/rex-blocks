@@ -124,9 +124,10 @@ local function check(block, _, caller)
     you = you, problems = rex.json.array(mine), fit = rex.json.array(report.fit),
     seconds_ago = os.time() - block.state.heard_at,
     finished = report.scan and report.scan.step == "Finished", main_commit = report.main_commit, tested = rex.json.array(tested),
-    next = next .. " This is about your files as they were in Sonar's last scan. Its screen scans again by "
-      .. "itself after a change, so ask here again instead of running sonar --json. Only run that if your change "
-      .. "still isn't in the answer a few minutes later.",
+    -- The advice is written for sonar --json, which this answer saves the agent from running.
+    next = next:gsub("([Rr])un sonar %-%-json again", { r = "ask here again", R = "Ask here again" }),
+    note = "This is about your files as they were in Sonar's last scan. Its screen scans again by itself after a "
+      .. "change. Only run sonar --json if your change still isn't in the answer a few minutes later.",
   }
 end
 

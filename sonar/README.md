@@ -3,11 +3,10 @@
 New here? Start with [the overview](../README.md). It shows what Sonar does and how to build it.
 This page is for setting it up on your own repo and reading what it shows.
 
-[Set it up](#set-it-up) · [Read the screen](#read-the-screen) · [When main moves on](#when-main-moves-on) ·
+[Set it up](#set-it-up) · [Read the screen](#read-the-screen) ·
+[Two repos](#check-two-repos-together) · [Work on another computer](#when-an-agent-works-on-another-computer) · [When main moves on](#when-main-moves-on) ·
 [Lock files](#when-only-a-lock-file-conflicts) · [Merge in the right order](#merge-in-the-right-order) ·
-[Same port](#when-two-agents-want-the-same-port) · [New files](#when-two-new-files-cant-live-together) ·
-[Removed tests](#when-an-agent-removes-a-test) · [Shared folder](#when-two-agents-share-a-folder) ·
-[One database](#when-agents-use-one-database) · [Get lost work back](#get-lost-work-back) ·
+[Worth a look](#when-something-is-worth-a-look) · [Get lost work back](#get-lost-work-back) ·
 [Stop clashes before they start](#stop-clashes-before-they-start) · [What it can miss](#what-it-can-miss)
 
 ## Set it up
@@ -57,7 +56,7 @@ see the list, make the window wider.
 | `1`, `2`, `3` green | The order to merge in, [if you turned that on](#merge-in-the-right-order) | You |
 | `?` purple | Sonar couldn't check. The tests hung, were stopped or can't start even on main, or Git couldn't read a folder | You |
 | `~` grey | It failed once, then passed on the same files. It counts as passing | Nobody yet |
-| `◇` pale | Worth a look, but nothing is proven wrong. A dotted line joins the agents it's about | You decide |
+| `◇` pale | [Worth a look](#when-something-is-worth-a-look), but nothing is proven wrong. A dotted line joins the agents it's about | You decide |
 
 Choose an agent with ↑ and ↓, or click it. Enter or a second click opens a clash, with both changes side by
 side, and Enter again goes back. In Rex, `o` jumps to the agent's pane. For an agent that isn't in a clash,
@@ -160,7 +159,31 @@ It's off by default because it means about one more test run for each agent, and
 finding the order again. While it's off, "all clear"
 only promises that the end result works.
 
-## When two agents want the same port
+## When something is worth a look
+
+Some trouble breaks no test. Sonar shows it with a pale `◇`. It never counts as a problem, because someone may
+have meant it.
+
+| What Sonar noticed | What can go wrong | What you can do |
+| --- | --- | --- |
+| Two agents want the same port | One tests its work against the other's server | Have one of them move. Sonar says which |
+| Two agents share a folder | They erase each other's work, or commit it half done | Give each its own worktree |
+| Two new files can't live together | Two database migrations have the same number | Rename one |
+| Two agents write the same function | A bug gets fixed in only one of them | Keep one, or give them different names |
+| An agent removes a test | What the test promised is gone, and every test passes | Ask for it back, unless you wanted that |
+| Agents use one database | One changes the tables, and the other gets strange errors | Give each its own, unless they're meant to share |
+
+Sonar needs `lsof` to notice ports and databases. Macs have it, and on Linux you may have to install it.
+
+> [!IMPORTANT]
+> A quick visit to a port leaves no trace on your computer, so Sonar also searches Claude Code's session files
+> from the last few minutes, in `~/.claude/projects`. Those hold your conversations. Sonar looks for port
+> numbers, and nothing else from those files ends up in its report.
+
+Open a line to see an example, and what Sonar can't notice:
+
+<details>
+<summary><b>Two agents want the same port</b></summary>
 
 Say `pricing` runs its web server on port 8123. `checkout` opens `localhost:8123` to try its own page, gets
 pricing's page instead, and starts "fixing" code that was fine.
@@ -171,17 +194,13 @@ Sonar notices when an agent uses another agent's server, when it's told that its
 agents run servers on the same port. It says who should move. Someone may have meant it, so this never
 counts as a problem.
 
-You need `lsof` for this. Macs have it, and on Linux you may have to install it.
-
-> [!IMPORTANT]
-> A quick visit leaves no trace on your computer, so Sonar also searches Claude Code's session files from
-> the last few minutes, in `~/.claude/projects`. Those hold your conversations. Sonar looks for port
-> numbers, and nothing else from those files ends up in its report.
-
 It doesn't see servers inside Docker, or visits made by a script. With coding agents other than Claude Code,
 it only sees connections that are open at that moment, and two servers on one port.
 
-## When two agents share a folder
+</details>
+
+<details>
+<summary><b>Two agents share a folder</b></summary>
 
 Two agents in one folder can erase each other's work, or commit it half done. If you run them in Rex, Sonar
 notices as soon as the second one starts there, before anything goes wrong.
@@ -204,7 +223,10 @@ shows both versions, so you can settle it.
 It counts the panes where an agent tells Rex how it's doing, as Claude Code does. Subagents don't have a pane
 of their own, so Sonar can't see those.
 
-## When two new files can't live together
+</details>
+
+<details>
+<summary><b>Two new files can't live together</b></summary>
 
 `pricing` and `checkout` both add a database migration, and both take the next number, 0002. Git keeps both
 files and the tests pass. The trouble starts when someone runs the migrations.
@@ -215,7 +237,10 @@ Sonar notices when two new files take the same number in a numbered folder. It a
 differ only in small and capital letters, such as `Icon.png` and `icon.png`, because on most Macs and on
 Windows that's one file. It checks agents against each other and against main.
 
-## When two agents write the same function
+</details>
+
+<details>
+<summary><b>Two agents write the same function</b></summary>
 
 `pricing` needs a small helper and writes one. So does `checkout`, a minute later. Git keeps both and the tests
 pass. Now there are two, and one day somebody fixes a bug in only one of them.
@@ -230,7 +255,10 @@ Sonar compares the code, so it also notices a copy with another name in another 
 about short functions, methods, tests, and functions that your project already repeats. It can't tell when two agents solve the
 same problem in different ways.
 
-## When an agent removes a test
+</details>
+
+<details>
+<summary><b>An agent removes a test</b></summary>
 
 `search` takes out the check that a refund can't be more than was paid, and the test for it. Now every test
 passes, and nobody sees that the promise is gone.
@@ -240,7 +268,10 @@ passes, and nobody sees that the promise is gone.
 Sonar puts such tests back in its own copy and runs them. If they fail, it tells you. That can be fine, for
 example if you asked for the change, so it's something to look at and not a problem.
 
-## When agents use one database
+</details>
+
+<details>
+<summary><b>Agents use one database</b></summary>
 
 `checkout` tries out a change to the tables, and `pricing`'s server suddenly gets strange errors. Both of
 them use the same database on your computer, and nobody told them.
@@ -249,6 +280,8 @@ them use the same database on your computer, and nobody told them.
 
 Sonar notices when programs of two agents have the same SQLite file or PostgreSQL database open. Give each
 agent a database of its own, or leave it if they're meant to share. It can't see other kinds of databases yet.
+
+</details>
 
 ## Get lost work back
 
@@ -276,6 +309,11 @@ you its title and a command that puts it back.
 It also speaks up when main moves back and merged work goes missing from it.
 
 ![Before: main lost merged work and Sonar only says all clear. After: it says which commit main is missing, with the command that puts it back.](demo/main-moved-back.png)
+
+If you check [pushed branches](#when-an-agent-works-on-another-computer) too, it also notices when a forced push
+wipes out what another computer had pushed.
+
+![Before: a forced push removed Add checkout from claude/checkout and Sonar only says all clear. After: it names the commit, with a command that puts it on a new branch.](demo/forced-push.png)
 
 Sonar never runs these commands itself. The first kind does nothing if someone has changed those files
 since, so it can't overwrite newer work. If the folder had already moved on when Sonar noticed, you get

@@ -17,6 +17,12 @@ pub struct Origin {
     /// takes a few Git commands for each branch, too many to repeat on every look.
     agents: Vec<Agent> = []
     follows_from: str = ""
+    /// The commit that origin's own main branch is at, or empty.
+    main: str = ""
+    /// The places that branches moved away from, and what that was last checked against. See
+    /// `notice_forced_pushes`.
+    moved: Vec<Move> = []
+    moves_checked: str = ""
 }
 
 /// Seconds between two questions to origin while Sonar keeps watching. After a failure it waits longer,
@@ -33,28 +39,36 @@ priv fn ask_git(repo: Repo, seconds: u64, args: Vec<str>) -> str needs { std.sys
     done.output.clone()
 }
 
-/// Which of the branches in `sonar.branches` are on origin. Downloads the commits that aren't here yet.
+/// Asks where the branches in `sonar.branches` and origin's main are. Downloads the commits that aren't
+/// here yet.
 ///
 /// It moves no branch and leaves origin/... as it was. Moving that would tell
 /// `git push --force-with-lease` that someone here has seen work that nobody has looked at.
-priv fn read_origin(repo: Repo) -> Vec<Branch> needs { std.sys.Process } fails { Trouble } {
-    let question: Vec<str> = ["ls-remote", "origin"]
+priv fn read_origin(repo: Repo, mut origin: Origin) needs { std.sys.Process } fails { Trouble } {
+    let question: Vec<str> = ["ls-remote", "origin", "HEAD"]
     for pattern in repo.branches { question.push("refs/heads/$pattern") }
     let found: Vec<Branch> = []
+    let main = ""
     let missing: Vec<str> = []
     for line in ask_git(repo, 15, question)?.lines() {
-        let parts = line.split("	refs/heads/")
+        if line.ends_with("\tHEAD") { main = line.split("\t")[0].clone(); continue }
+        let parts = line.split("\trefs/heads/")
         if parts.len() != 2 { continue }
         if !has_commit(repo, parts[0]) { missing.push(parts[0].clone()) }
         found.push(Branch { name: parts[1].clone(), commit: parts[0].clone() })
     }
-    if missing.is_empty() { return found }
-    // Git would save a small download file by file, starting with the commit. If it were cut off, the
-    // commit would seem to be here. This way it keeps everything or nothing.
-    let download: Vec<str> = ["-c", "fetch.unpackLimit=1", "fetch", "--quiet", "--no-tags", "--no-write-fetch-head", "--no-recurse-submodules", "--no-auto-maintenance", "origin"]
-    download.append_move(missing)
-    ask_git(repo, 60, download)?
-    found
+    // What was merged into main isn't lost, even if nobody has pulled it here yet.
+    if !main.is_empty() && !has_commit(repo, main) { missing.push(main.clone()) }
+    if !missing.is_empty() {
+        // Git would save a small download file by file, starting with the commit. If it were cut off, the
+        // commit would seem to be here. This way it keeps everything or nothing.
+        let download: Vec<str> = ["-c", "fetch.unpackLimit=1", "fetch", "--quiet", "--no-tags", "--no-write-fetch-head", "--no-recurse-submodules", "--no-auto-maintenance", "origin"]
+        download.append_move(missing)
+        ask_git(repo, 60, download)?
+    }
+    note_moves(mut origin, found)
+    origin.branches = found
+    origin.main = main
 }
 
 pub fn Origin.ask_again(mut o: Origin) { if o.trouble.is_empty() { o.ask_at = 0 } }
@@ -65,7 +79,7 @@ pub fn ask_origin(repo: Repo, mut origin: Origin) needs { std.sys.Process, std.s
     if repo.branches.is_empty() { origin = Origin {}; return }
     if std.sys.Clock.now() < origin.ask_at { return }
     origin.trouble = ""
-    origin.branches = read_origin(repo) catch { Trouble { message, .. } => { origin.trouble = message; origin.branches.clone() } }
+    read_origin(repo, mut origin) catch { Trouble { message, .. } => { origin.trouble = message } }
     let pause = if origin.trouble.is_empty() { PAUSE } else { PAUSE_AFTER_TROUBLE }
     origin.ask_at = std.sys.Clock.now() + pause * 1000000000
 }
