@@ -141,5 +141,5 @@ test "the change that's blamed is always in the span, for every possible history
 test "looking back through a long history stops, and the span still has the change in it" {
     let looks: u64 = 0
     let span = find_step(5000) { _ => looks += 1; .Broken }
-    assert looks == 100 && span.from == 0 && span.to == 4899
+    assert looks == 20 && span.from == 0 && span.to == 4979
 }

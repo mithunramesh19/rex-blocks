@@ -15,12 +15,12 @@ pub struct Span { pub from: u64, pub to: u64 }
 /// blame a change that was undone since. A step without an answer leaves a gap, and then the span has
 /// more than one step in it.
 ///
-/// shortcut: it looks at 100 steps, because each takes Git a moment. If main has moved on further, the
-/// span is wider than it has to be, and still right.
+/// shortcut: it looks at 20 steps, because Git needs about 20 ms for each, for each failing agent in each
+/// check. Further back the span is wider than it has to be, and still right. Remember spans if that matters.
 pub fn find_step(count: u64, fit: u64 -> Fit fails E) -> Span fails E {
     let span = Span { from: count - 2, to: count - 1 }
     let gap = false
-    let looks: u64 = 100
+    let looks: u64 = 20
     while span.from > 0 {
         if looks == 0 { span.from = 0; break }
         looks -= 1
@@ -37,7 +37,8 @@ pub fn find_step(count: u64, fit: u64 -> Fit fails E) -> Span fails E {
 /// Whether work that conflicts, or that fails, does so on this version of main, going by results Sonar already has.
 priv fn known_fit(then: Repo, agent: Agent) -> Fit needs { std.sys.Process, std.sys.Fs } fails { Trouble } {
     match combine(then, [agent.snapshot.clone()])? {
-        .Conflict(_) => .Broken
+        // Work that fails now merged cleanly now, so an old conflict is a different problem.
+        .Conflict(_) => if agent.alone == .Conflicts { .Broken } else { .Unknown }
         // For work that conflicts now, the question is only when that began.
         .Tree(tree) => if agent.alone == .Conflicts { .Fine } else { match remembered(then, tree) {
             .Some(old) if old.passed && !old.flaky => .Fine
@@ -48,8 +49,8 @@ priv fn known_fit(then: Repo, agent: Agent) -> Fit needs { std.sys.Process, std.
 }
 
 /// Looks for the change to main behind each agent that fails alone or conflicts with main. Tests can
-/// be slow, so it runs them only on the version of main where the agent started: once for each agent,
-/// each time its work changes.
+/// be slow, so it runs them only on the version of main where the agent started. Unless they give no
+/// answer, that's once for each version of the agent's work.
 pub fn blame_main(repo: Repo, mut report: Report, last: Option<Report>)
     needs { std.sys.Process, std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
     for i in 0..report.problems.len() {
@@ -74,7 +75,11 @@ priv fn find_cause(repo: Repo, mut report: Report, problem: u64, agent: Agent, l
     then.main = steps[0].clone()
     let conflicts = agent.alone == .Conflicts
     // Work can't conflict with the version it started from.
-    if !conflicts && try_group(then, report.agents, [agent.name.clone()], meanwhile(report, last), false)?.answer != .Works { return }
+    if !conflicts {
+        let start = try_group(then, report.agents, [agent.name.clone()], meanwhile(report, last), false)?
+        // Work that sometimes fails can fail now without any change to main.
+        if start.answer != .Works || start.flaky { return }
+    }
     let span = find_step(steps.len()) { i => then.main = steps[i].clone(); known_fit(then, agent)? }?
     let title = title_of(repo, steps[span.to])?
     let count = span.to - span.from

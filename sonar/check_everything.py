@@ -496,19 +496,46 @@ class Shop(InShop):
         self.assertEqual(self.broken_by(), {})
         self.assertIn("search fails without anyone else's work.", self.sonar(code=1)["summary"])
 
-    def test_one_failure_does_not_make_it_sure_about_a_change(self):
-        """checkout failed once on an older main and nobody repeated it. That can't rule out a later change."""
-        self.commit("First")
+    def test_a_shaky_result_does_not_make_it_sure_about_a_change(self):
+        """On an older main, checkout failed once and nobody repeated it, or it failed and then passed."""
         self.fix_the_clash()
         self.set_tests("test ! -f checkout.py || test ! -f stop")
-        self.sonar()
-        # Every result about checkout on this main becomes a single failure that nobody repeated.
+        for shaky in ({"passed": False, "code": 1}, {"passed": True, "flaky": True}):
+            with self.subTest(shaky=shaky):
+                self.commit("First", "first", str(shaky))
+                self.sonar()
+                for file in pathlib.Path(self.shop, "main/.git/sonar").glob("*.json"):
+                    files = self.sh(f"git ls-tree --name-only {file.stem}").split()
+                    if "checkout.py" in files and "first" in files:
+                        file.write_text(json.dumps({**json.loads(file.read_text()), "confirmed": False, **shaky}))
+                self.commit("Stop", "stop")
+                self.assertEqual(self.broken_by()["checkout"], ["Stop", "First"])
+                self.sh("git reset -q --hard HEAD~2")
+
+    def test_an_old_conflict_is_not_the_change_that_broke_the_tests(self):
+        self.use_marker_agents("a")
+        self.commit("Start", "f", "one\n")
+        self.sh("git merge -q --ff-only main", "a")
+        pathlib.Path(self.shop, "a/f").write_text("two\n")
+        self.set_tests("test ! -f a || test ! -f stop")
+        self.commit("Reword f", "f", "three\n")
+        pathlib.Path(self.shop, "main/f").write_text("one\n")
+        self.commit("Put f back and stop", "stop")
+        self.assertEqual(self.broken_by(), {"a": ["Put f back and stop", "Reword f"]})
+
+    def test_does_not_blame_main_for_work_that_was_flaky_before(self):
+        self.use_marker_agents("a")
+        self.fail_runs(2)  # main passes, then a fails and passes
+        self.assertEqual(self.kinds(self.sonar()), [("Flaky", ["a"])])
+        self.commit("Edit the notes", "notes")
+        runs = len(pathlib.Path(self.root, "count").read_text().split())
+        # Next main passes and a fails twice. That's a new command, so carry the old results over.
+        self.fail_runs(2, runs + 2, runs + 3)
+        command = self.sh("git config sonar.test").strip()
         for file in pathlib.Path(self.shop, "main/.git/sonar").glob("*.json"):
-            if self.sh(f"git ls-tree --name-only {file.stem}").split().count("checkout.py"):
-                saved = json.loads(file.read_text())
-                file.write_text(json.dumps({**saved, "passed": False, "confirmed": False, "code": 1}))
-        self.commit("Stop", "stop")
-        self.assertEqual(self.broken_by()["checkout"], ["Stop", "First"])
+            file.write_text(json.dumps({**json.loads(file.read_text()), "test_command": command}))
+        report = self.sonar(code=1)
+        self.assertEqual([(p["kind"], p["broken_by"]) for p in report["problems"]], [("Fails", "")])
 
     def test_keeps_the_verdict_when_it_cannot_look_back(self):
         self.merge_pricing()

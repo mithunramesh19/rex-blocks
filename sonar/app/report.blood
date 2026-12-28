@@ -195,7 +195,7 @@ pub fn conclude(mut r: Report) {
     }
     let conflicts = involved(r.problems, .Conflicts)
     let fails = involved(r.problems, .Fails)
-    let moved = [p.agents[0].clone() for p in r.problems if !p.broken_by.is_empty()]
+    let moved = [p.agents[0].clone() for p in r.problems if p.kind == .Fails && !p.broken_by.is_empty()]
     let own = [a.clone() for a in fails if !moved.contains(a)]
     // Someone in a clash was checked, even if Sonar couldn't find out who else is in it.
     let clashing = involved(r.problems, .Clash)
@@ -260,7 +260,7 @@ priv fn advice(r: Report) -> str {
         return LEAVE_IT
     }
     if !p.broken_by.is_empty() {
-        return "A change to ${r.main} broke your work. Read it with: git log -p --first-parent ${p.broken_by}. Then bring the latest ${r.main} into your branch, fix your side, and run sonar --json again."
+        return "A change to ${r.main} broke your work. Read it with: git log -p --first-parent ${p.broken_by}. Then commit your work, merge ${r.main} into your branch, fix your side, commit that too, and run sonar --json again."
     }
     match p.kind {
         .Clash => {
@@ -273,7 +273,7 @@ priv fn advice(r: Report) -> str {
             }
             "Read what ${names(others)} changed, fix your side in your own folder, then run sonar --json again."
         }
-        .Conflicts => "Bring the latest ${r.main} into your branch, then run sonar --json again."
+        .Conflicts => "Commit your work, merge ${r.main} into your branch and commit the merge, then run sonar --json again."
         .Fails => "Your work fails the tests by itself. Fix it in your own folder, then run sonar --json again."
         _ => "Your tests failed once and then passed on the same files. Sonar counted that as passing."
     }
