@@ -1153,29 +1153,31 @@ class Shop(InShop):
         git.write_text(f"""#!{sys.executable}
 import subprocess, sys, time
 start = time.time()
-if "write-tree" in sys.argv: time.sleep(0.5)
+if "write-tree" in sys.argv: time.sleep(0.3)
 code = subprocess.run([{shutil.which("git")!r}, *sys.argv[1:]]).returncode
 open({str(log)!r}, "a").write(f"{{start}} {{time.time()}}\\n")
 sys.exit(code)
 """)
         git.chmod(0o755)
         self.env["PATH"] = f"{self.root}/slow:{self.env['PATH']}"
-        with self.watch() as report:
+        def looks():
+            """When each look started and ended. Calls less than 0.9 seconds apart belong to one look."""
+            found = []
+            for start, end in sorted(tuple(map(float, line.split())) for line in log.read_text().splitlines()):
+                if found and start - found[-1][1] < 0.9:
+                    found[-1][1] = max(found[-1][1], end)
+                else:
+                    found.append([start, end])
+            return found
+        with self.watch(limit=200) as report:
             while report()["verdict"] != "Clear":
                 pass
             log.write_text("")
-            time.sleep(30)
+            # The third look may still be going, but the two rests before it are over.
+            self.wait_until(lambda: len(looks()) > 2, "Sonar didn't look three times", seconds=120)
+            seen = looks()
         self.wait_until(lambda: not self.running(self.root + "/slow/git"), "The slow Git is still running")
-        calls = sorted(tuple(map(float, line.split())) for line in log.read_text().splitlines())
-        # Calls less than 0.9 seconds apart belong to one look. Each rest is compared with the look before it.
-        looks = [list(calls[0])]
-        for start, end in calls[1:]:
-            if start - looks[-1][1] < 0.9:
-                looks[-1][1] = max(looks[-1][1], end)
-            else:
-                looks.append([start, end])
-        self.assertGreater(len(looks), 2)
-        for (start, end), (next_start, _) in zip(looks, looks[1:]):
+        for (start, end), (next_start, _) in zip(seen, seen[1:]):
             self.assertGreaterEqual(next_start - end, 2 * (end - start))
 
     def test_watch_notices_a_moved_folder_without_testing_again(self):
