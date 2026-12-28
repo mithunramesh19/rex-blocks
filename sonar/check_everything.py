@@ -1232,6 +1232,16 @@ class Shop(InShop):
             self.assertEqual(file.read_text(), work)
             until(lambda r: not r["noticed"])
 
+    def test_an_agent_that_started_without_a_line_did_not_get_its_removal_from_someone_else(self):
+        # main adds a line after pricing started. search takes it out again, so both are without it.
+        self.sh("git stash -q; cd ../main; echo '# new' >> search.py; git commit -qam New; cd ../search; git merge -q main; sed -i '$d' search.py", "search")
+        self.sh("echo '# pricing' | cat - search.py > new; mv new search.py; git commit -qam Mine", "pricing")
+        with self.answers() as until:
+            until(lambda r: True)
+            self.sh("git checkout -q .", "search")
+            [notice] = until(lambda r: r["noticed"])["noticed"]
+            self.assertEqual((notice["agents"], notice["files"]), (["search"], ["search.py"]))
+
     def test_watch_says_when_a_stash_was_popped_in_the_main_folder(self):
         with self.answers() as until:
             until(lambda r: True)
