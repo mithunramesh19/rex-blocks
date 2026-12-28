@@ -7,7 +7,7 @@ FROM ubuntu:24.04@sha256:541f4bc68ba6724c7bbf055e3f8e9fd1be134f690a5521a22e79042
 
 # Ubuntu removes old package versions, so pinning these would break the build within weeks.
 RUN apt-get update && apt-get install -y --no-install-recommends \
-    ca-certificates clang curl git python3
+    ca-certificates clang curl git lsof procps python3
 
 # Rex's installer can only pick a channel, so apt then moves Rex to the version we tested. If the
 # build stops here, that version may be gone from the channel: choose a newer one and check again.

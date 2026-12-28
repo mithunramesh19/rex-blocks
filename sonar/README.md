@@ -79,6 +79,9 @@ as all clear, and never blames an agent for it.
 | `?` purple | No answer: the tests hung, were killed or couldn't start, or Git couldn't read a folder | You |
 | `~` grey | Failed, then passed on the same files. Counted as passing | Nobody yet |
 
+A pale `◇` under **Noticed** isn't a failure. It's something that may matter, though nothing proved that
+any code is wrong. A dotted line joins the agents it's about.
+
 Before it blames an agent, Sonar runs the failing tests again, then runs main's. If main has stopped
 passing too, the cause is your computer (Docker isn't running, say), so you get one message instead of
 one for each agent.
@@ -89,6 +92,34 @@ The list shows the worst problem first. Choose an agent with ↑ and ↓ to open
 Sonar's tab also shows that you're needed when there's a clash, main fails or
 it can't check anyone. One agent
 failing by itself doesn't do that, because it's normal in the middle of the work.
+
+## When two agents want the same port
+
+Say pricing runs a web server on port 8123, and checkout opens `localhost:8123` to try its own page. It
+gets pricing's page, and may "fix" code that was fine. Sonar notices when:
+
+- an agent opened a port where another agent's server is running, or is connected to it
+- an agent was told that a port is taken, and another agent's server has it
+- two agents each have a server on the same port, so `localhost` can reach either one
+
+![Before: checkout opens pricing's page and Sonar says nothing. After: a dotted line labelled "port 8123" joins them, and the list says what happened.](demo/same-port.png)
+
+`next` says who should use another port, and not to stop anyone else's server. Using another agent's
+server can also be on purpose, which is why this never counts as a problem.
+
+Sonar asks `lsof` which programs in your agents' folders use the network. Macs have it. On Linux you may
+have to install it, and without it Sonar notices nothing about ports.
+
+A quick visit leaves no trace there, so Sonar also searches Claude Code's own session files, in
+`~/.claude/projects`, for those port numbers. It reads only the last few minutes, and puts nothing from
+them in its report except the port. It counts `curl`, `wget`, `open` and tools that take a web address,
+but not a visit from inside a script or a test. For other coding agents it sees only connections that
+are open when it looks, and two servers on one port. The same goes for Claude Code where it doesn't save
+those files, as in the cloud session we tried. Sonar doesn't say so when they're missing.
+
+It can't see a server in a Docker container, or one that was started from outside the agent's folder.
+The open screen looks once a second, but not during a test run. With slow tests, a notice can come late,
+or stay after the server has stopped.
 
 ## For agents
 
@@ -105,6 +136,7 @@ it.** In the main folder, the exit code is about everyone: 0 only if nothing is 
 | `verdict` | For everyone: `Clear`, `Clash`, `NotReady`, `MainBroken` or `CouldNotCheck` |
 | `summary` | Everything in a sentence or two |
 | `problems` | Each has a `kind`, the `agents` it's about, a `reason`, and `evidence` (the end of the test output, without Go's and TAP's lines about what passed) or `conflict_files`. A clash also has `changes`: the part of each agent's work that looks most related, which is a good place to start reading but only a guess. And it has `tried`: each group Sonar tested to find it, with an x for each agent whose work was in, in the order of the report's `agents`. In a clash where one agent breaks with each of the others, `center` has its name. The kinds are `Clash`, `Conflicts` (with main), `Fails` (alone), `CouldNotCheck` and `Flaky`. No `agents` means it's about main or the computer. If main is flaky, `agents` has main's name |
+| `noticed` | What else Sonar saw. Each has a `kind`, the `agents` it's about, a `reason`, and what to do in `next`. Nothing here is proven wrong, so it never changes the verdict or the exit code |
 | `fit` | The agents whose work passes when it's all combined. It can include agents that only break with a `center` |
 | `scan` | How far this check has got: its `step` (`Main`, `Alone`, `Together`, `Narrowing`, `Following`, `Finished`) and how many agents are `done` and `passed` alone, `of` those that changed something. While it's narrowing, `tried` has the groups tested so far, with an x for each of `scan.agents` whose work was in |
 | `agents` | Each agent's `folder`, `changed_files`, and how its work does `alone` |
@@ -181,6 +213,7 @@ again. You can delete that folder at any time.
 | [clash.blood](app/clash.blood) | Finds the agents that matter (step 4) |
 | [repo.blood](app/repo.blood) | Saves, merges and tests work with Git (steps 1 to 3) |
 | [check.blood](app/check.blood) | Runs the four steps in order, and repeats them when files change |
+| [ports.blood](app/ports.blood) | Notices agents that want the same port |
 | [panes.blood](app/panes.blood) | Asks Rex which pane each agent is in, and whether it needs you |
 | [report.blood](app/report.blood) | The facts, as JSON |
 | [changes.blood](app/changes.blood) | Picks the lines of each agent's work that a clash is about |

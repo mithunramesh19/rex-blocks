@@ -335,3 +335,36 @@ test "an agent without lines to show still has its place" {
     let screen = close_up(report, "a1", 120, 34)
     assert screen.contains("› a1") && screen.contains("Changed logo.png.") && screen.contains("THE TESTS SAY")
 }
+
+/// The sample, where checkout also reaches pricing's server.
+priv fn noted() -> Report {
+    let report = sample()
+    report.you = "checkout"
+    notice(mut report, [Notice { kind: .SamePort, agents: ["pricing", "checkout"], reason: "checkout uses pricing's server.", next: "Use another port.", label: "port 8123" }])
+    report
+}
+test "what Sonar noticed is shown, but changes neither the verdict nor the exit code" {
+    let plain = sample()
+    plain.you = "checkout"
+    let report = noted()
+    assert (report.verdict, report.summary.clone(), report.fit.clone(), exit_code(report)) == (plain.verdict, plain.summary.clone(), plain.fit.clone(), exit_code(plain))
+    assert report.next.contains("what pricing changed") && report.next.ends_with(" Use another port.")
+    let screen = shown(report, "checkout", 120, 34)
+    for words in ["1 noticed", "Noticed", "◇ pricing and checkout", "checkout uses pricing's server.", " port 8123 ", "break together"] { assert screen.contains(words) }
+    // Noticing the same thing again doesn't repeat the advice, and it goes once there's nothing left.
+    notice(mut report, report.noticed.clone())
+    assert report.next.split("Use another port.").len() == 2
+    notice(mut report, [])
+    assert !report.next.contains("Use another port.") && !shown(report, "checkout", 120, 34).contains("oticed")
+}
+test "only the agents it's about are told, and an agent's notice opens with it" {
+    let report = noted()
+    report.agents.push(Agent { name: "search", folder: "/c", alone: .Passes })
+    report.you = "search"
+    notice(mut report, report.noticed.clone())
+    assert !report.next.contains("another port")
+    let screen = shown(report, "search", 60, 30)
+    assert screen.contains("◇ pricing and checkout") && !screen.contains("uses pricing's server")
+    report.problems = []
+    assert in_order(report) == ["checkout", "pricing", "search"]
+}

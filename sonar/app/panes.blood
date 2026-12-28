@@ -24,7 +24,7 @@ priv fn ask(args: Vec<str>) -> str needs { std.sys.Process } {
 pub fn is_inside(path: str, folder: str) -> bool { path == folder || path.starts_with("$folder/") }
 
 /// Which agent works in `path`. One worktree can be inside another, so the deepest folder wins.
-priv fn agent_at(path: str, agents: Vec<Agent>) -> Option<u64> {
+pub fn agent_at(path: str, agents: Vec<Agent>) -> Option<u64> {
     let best: Option<u64> = .None
     let depth: u64 = 0
     for i in 0..agents.len() {

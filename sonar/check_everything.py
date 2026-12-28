@@ -2,7 +2,7 @@
 
     blood build sonar.main -o ./sonar && python3 check_everything.py
 """
-import concurrent.futures, contextlib, json, os, pathlib, pty, shutil, signal, subprocess, tempfile, threading, time, unittest
+import concurrent.futures, contextlib, json, os, pathlib, pty, shutil, signal, socket, subprocess, tempfile, threading, time, unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SONAR = HERE + "/sonar"
@@ -122,7 +122,7 @@ class InShop(unittest.TestCase):
         self.temporary = self.root + "/tmp"
         os.mkdir(self.temporary)
         self.env = {**os.environ, "HOME": self.root, "TMPDIR": self.temporary}
-        for name in ("REX_BLOCK", "REX_SESSION"):
+        for name in ("REX_BLOCK", "REX_SESSION", "CLAUDE_CONFIG_DIR"):
             self.env.pop(name, None)
 
     def tearDown(self):
@@ -975,6 +975,94 @@ class Shop(InShop):
                 self.assertEqual(ours.returncode, theirs.returncode)
                 if ours.stdout:
                     self.assert_same(json.loads(ours.stdout), json.loads(theirs.stdout))
+
+    def serve(self, agent, port):
+        """Starts a web server in an agent's folder and waits until it answers."""
+        command = ["python3", "-m", "http.server", str(port), "--bind", "127.0.0.1"]
+        server = subprocess.Popen(command, cwd=f"{self.shop}/{agent}", stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        self.addCleanup(server.wait)
+        self.addCleanup(server.kill)
+        def answers():
+            with contextlib.suppress(OSError):
+                socket.create_connection(("127.0.0.1", port)).close()
+                return True
+        self.wait_until(answers, "the server never started")
+        return server
+
+    def free_port(self):
+        with socket.socket() as s:
+            s.bind(("127.0.0.1", 0))
+            return s.getsockname()[1]
+
+    def test_notices_an_agent_using_another_agents_server(self):
+        self.fix_the_clash()
+        port = self.free_port()
+        server = self.serve("pricing", port)
+        self.assertEqual(self.sonar()["noticed"], [])
+        # checkout keeps a connection open, as a browser does. It gets pricing's files, not its own.
+        visit = f"import http.client; c = http.client.HTTPConnection('127.0.0.1', {port}); c.connect(); print(flush=True); __import__('sys').stdin.read()"
+        visitor = subprocess.Popen(["python3", "-c", visit], cwd=self.shop + "/checkout", stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+        self.addCleanup(visitor.communicate)
+        visitor.stdout.readline()
+        for you in ("checkout", "pricing", "search"):
+            report = self.sonar(you)
+            self.assertEqual((report["verdict"], [(n["kind"], n["agents"]) for n in report["noticed"]]), ("Clear", [("SamePort", ["pricing", "checkout"])]))
+            self.assertEqual("another port" in report["next"], you != "search")
+        with self.watch() as report:
+            while not report()["noticed"]:
+                pass
+            server.kill()
+            while report()["noticed"]:
+                pass
+
+    def write_step(self, agent, kind, **block):
+        """Adds a line to the agent's session file, with the parts of Claude Code 2.1.358's lines that Sonar reads."""
+        folder = f"{self.shop}/{agent}"
+        path = pathlib.Path(self.root, ".claude/projects", folder.replace("/", "-"), "session.jsonl")
+        if not path.parent.exists():
+            # Some people keep this folder somewhere else, with a link to it.
+            os.makedirs(self.root + "/elsewhere", exist_ok=True)
+            os.makedirs(self.root + "/.claude", exist_ok=True)
+            if not os.path.lexists(self.root + "/.claude/projects"):
+                os.symlink(self.root + "/elsewhere", self.root + "/.claude/projects")
+            path.parent.mkdir()
+        now = time.strftime("%Y-%m-%dT%H:%M:%S.000Z", time.gmtime())
+        with path.open("a") as f:
+            f.write(json.dumps({"message": {"content": [{"type": kind, **block}]}, "timestamp": now, "cwd": folder}, separators=(",", ":")) + "\n")
+
+    def test_notices_what_an_agent_ran_on_another_agents_port(self):
+        self.fix_the_clash()
+        port = self.free_port()
+        visit = {"name": "Bash", "input": {"command": f"curl -s localhost:{port}/"}}
+        self.write_step("checkout", "tool_use", **visit)
+        time.sleep(2.1)  # ps counts whole seconds
+        self.serve("pricing", port)
+        self.assertEqual(self.sonar()["noticed"], [], "checkout's visit was before pricing's server started")
+        self.write_step("pricing", "tool_use", **visit)
+        self.assertEqual(self.sonar()["noticed"], [], "that's pricing's own server")
+        with self.watch() as report:
+            while report()["verdict"] != "Clear":
+                pass
+            self.write_step("search", "tool_result", content=f"Error: listen EADDRINUSE: address already in use :::{port}")
+            seen = report()["noticed"]
+            self.assertEqual([(n["agents"], n["label"]) for n in seen], [(["pricing", "search"], f"port {port}")])
+            self.write_step("checkout", "tool_use", **visit)
+            self.assertEqual({n["agents"][1] for n in report()["noticed"]}, {"search", "checkout"})
+        rex = FakeRex(self)
+        rex.open(self.shop + "/main")
+        rex.start_sonar()
+        self.wait_until(lambda: f"port {port}" in rex.screen(), "the screen never showed the port")
+        rex.close_sonar()
+
+    def test_works_without_lsof(self):
+        os.mkdir(self.root + "/no-lsof")
+        path = pathlib.Path(self.root, "no-lsof/lsof")
+        path.write_text("#!/bin/sh\nexit 127\n")
+        path.chmod(0o755)
+        self.env["PATH"] = f"{path.parent}:{self.env['PATH']}"
+        self.serve("pricing", self.free_port())
+        report = self.sonar(code=1)
+        self.assertEqual((report["verdict"], report["noticed"]), ("Clash", []))
 
     def panes(self, rex):
         """The pane and status Sonar gives checkout and pricing, after checking it still finds the clash."""

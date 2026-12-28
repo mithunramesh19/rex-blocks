@@ -94,6 +94,25 @@ pub struct Scan {
     pub tried: Vec<str> = []
 }
 
+@derive(std.Json, Eq, Copy)
+pub enum Sign { LostWork, SamePort }
+
+/// Something Sonar saw that may matter, though Git and the tests didn't prove anything broken, and
+/// someone may have meant it. So it never changes the verdict, the exit code or who fits.
+@derive(std.Json, Eq)
+pub struct Notice {
+    pub kind: Sign
+    pub agents: Vec<str>
+    pub reason: str
+    /// What the agents named should do. `Report.next` repeats it for the agent asking.
+    pub next: str = ""
+    /// A few words for the line drawn between two agents, or empty.
+    pub label: str = ""
+    pub files: Vec<str> = []
+    /// A command a person can copy to undo it. Sonar never runs it.
+    pub command: str = ""
+}
+
 @derive(std.Json, Eq)
 pub struct Report {
     pub verdict: Verdict
@@ -109,6 +128,8 @@ pub struct Report {
     /// What Sonar found, worst first. An agent is in one clash, so there may be another one
     /// behind it. The exception is a clash with a `center`: its other agents can be in more than one.
     pub problems: Vec<Problem> = []
+    /// What Sonar noticed besides the problems.
+    pub noticed: Vec<Notice> = []
     /// The agents whose work passes the tests when it's all combined. It wasn't tested with anyone
     /// who isn't in this list, or it breaks with them: see `problems`.
     pub fit: Vec<str> = []
@@ -222,6 +243,13 @@ priv fn advice(r: Report) -> str {
         .Fails => "Your work fails the tests by itself. Fix it in your own folder, then run sonar --json again."
         _ => "Your tests failed once and then passed on the same files. Sonar counted that as passing."
     }
+}
+
+/// Puts what was just noticed in the report, in place of what was noticed before.
+pub fn notice(mut r: Report, move found: Vec<Notice>) {
+    r.next = advice(r)
+    for n in found { if n.agents.contains(r.you) && !n.next.is_empty() { r.next.push(" ${n.next}") } }
+    r.noticed = move found
 }
 
 /// 0 all clear, 1 something breaks, 2 couldn't check. For an agent, it's only about its own work,

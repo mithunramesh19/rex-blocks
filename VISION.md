@@ -23,6 +23,7 @@ Sonar can already show these conflicts:
 - Git can't merge two agents' work.
 - One agent's work breaks with each of several others'.
 - An agent's work fails by itself, or Git can't merge it with main.
+- Agents want the same port, so one tries out another's work.
 
 These are still to add. A number is a closed pull request that already tries it. Its branch is kept, but
 it has to be joined with main by hand. The list isn't final.
