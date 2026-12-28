@@ -36,8 +36,11 @@ cd /tmp/shop/main
 $sonar
 ```
 
-You should see `checkout` and `pricing` clash. Choose one with ↑ and ↓. In Rex, Enter opens the pane
+You should see `checkout` and `pricing` clash. Choose one with ↑ and ↓. Enter looks closer: both
+changes side by side, what the tests said, and how Sonar found who breaks it. In Rex, `o` opens the pane
 where that agent is working.
+
+![Both changes side by side: checkout imports total, and pricing has renamed it. Below, the tests' ImportError and the groups Sonar tested.](demo/look-closer.png)
 
 ## Use it on your own repo
 
@@ -57,6 +60,9 @@ say main is broken, and keep saying so until you run `sonar --fresh`.
 git config sonar.test 'docker rm -f shop-test; docker run --rm --name shop-test -p 5433:5432 my-tests'
 ```
 
+For Go, add `-trimpath` to `go test`. Without it, Go builds your packages and runs their tests again each time
+Sonar starts.
+
 Then run `sonar` in the repo. When an agent saves a file, it checks again as soon as the current
 check ends.
 
@@ -68,11 +74,15 @@ as all clear, and never blames an agent for it.
 | On screen | What it means | Who acts |
 | --- | --- | --- |
 | `✕` red | These agents pass alone and break together, or main fails | You, or the agents named |
+| `≠` orange | One agent's work breaks with each of several others' | You, or that agent |
 | `!` yellow | One agent fails by itself, or conflicts with main | That agent |
 | `!` yellow, "needs others" | Fails alone and passes with work others haven't merged yet. The reason says what to merge first | You, by merging that first |
 | `1`, `2`, `3` green | With [merge order](#merge-in-the-right-order) on: the order to merge in | You |
 | `?` purple | No answer: the tests hung, were killed or couldn't start, or Git couldn't read a folder | You |
 | `~` grey | Failed, then passed on the same files. Counted as passing | Nobody yet |
+
+A pale `◇` under **Noticed** isn't a failure. It's something that may matter, though nothing proved that
+any code is wrong. A dotted line joins the agents it's about.
 
 Before it blames an agent, Sonar runs the failing tests again, then runs main's. If main has stopped
 passing too, the cause is your computer (Docker isn't running, say), so you get one message instead of
@@ -84,6 +94,61 @@ The list shows the worst problem first. Choose an agent with ↑ and ↓ to open
 Sonar's tab also shows that you're needed when there's a clash, main fails or
 it can't check anyone. One agent
 failing by itself doesn't do that, because it's normal in the middle of the work.
+
+## When two agents want the same port
+
+Say pricing runs a web server on port 8123, and checkout opens `localhost:8123` to try its own page. It
+gets pricing's page, and may "fix" code that was fine. Sonar notices when:
+
+- an agent opened a port where another agent's server is running, or is connected to it
+- an agent was told that a port is taken, and another agent's server has it
+- two agents each have a server on the same port, so `localhost` can reach either one
+
+![Before: checkout opens pricing's page and Sonar says nothing. After: a dotted line labelled "port 8123" joins them, and the list says what happened.](demo/same-port.png)
+
+`next` says who should use another port, and not to stop anyone else's server. Using another agent's
+server can also be on purpose, which is why this never counts as a problem.
+
+Sonar asks `lsof` which programs in your agents' folders use the network. Macs have it. On Linux you may
+have to install it, and without it Sonar notices nothing about ports.
+
+A quick visit leaves no trace there, so Sonar also searches Claude Code's own session files, in
+`~/.claude/projects`, for those port numbers. It reads only the last few minutes, and puts nothing from
+them in its report except the port. It counts `curl`, `wget`, `open` and tools that take a web address,
+but not a visit from inside a script or a test. For other coding agents it sees only connections that
+are open when it looks, and two servers on one port. The same goes for Claude Code where it doesn't save
+those files, as in the cloud session we tried. Sonar doesn't say so when they're missing.
+
+It can't see a server in a Docker container, or one that was started from outside the agent's folder.
+The open screen looks once a second, but not during a test run. With slow tests, a notice can come late,
+or stay after the server has stopped.
+
+## Get lost work back
+
+If someone runs `git checkout .`, `git stash` or `git reset --hard` in an agent's folder, its unfinished
+edits vanish, and nothing fails. While Sonar's screen is open it notices. Under **Noticed** it says whose
+edits are gone, from which files, and gives a command that brings them back. It doesn't run the command.
+
+![Before: search's edits were wiped and Sonar only says all clear. After: it says which files lost edits, with the command that brings them back.](demo/lost-edits.png)
+
+The same goes for a whole folder deleted with unfinished work in it, say with `git worktree remove --force`
+or `rm -rf`. The command makes the folder again with the work in it, new files included. It starts on no
+branch, because the branch may have moved on or be in use elsewhere, so `next` says how to switch back if
+that's possible. Ignored files, edits inside submodules and what was staged don't come back.
+If several folders are gone, choose one with ↑ and ↓ to see its command.
+
+![Before: search's folder was deleted and Sonar only says all clear. After: it says which unfinished work went with it, with the command that brings the folder back.](demo/deleted-folder.png)
+
+- It can't tell who removed them, and also speaks up when an agent undoes its own edits.
+- If someone has changed those files since, the command does nothing and prints nothing. If the folder had
+  already moved on when Sonar noticed, you get the saved commit's ID and no command.
+- It works on whole files. If a file goes back to an earlier edit, such as the staged one, Sonar says nothing.
+- It looks about once a second, but not during a check. It misses an edit that came and went in between.
+- In a folder that still exists, it ignores new and renamed files that aren't committed, because agents delete their own all the time.
+- Sonar says nothing about a deleted folder if the files the agent edited were committed since the last look,
+  leaving out branches other agents are on, or if the worktree is locked. Otherwise the notice stays until the work is back or in main, or until you
+  restart Sonar.
+- Git keeps the saved copy for about two weeks, unless someone runs `git gc --prune=now`.
 
 ## Merge in the right order
 
@@ -115,14 +180,16 @@ it.** In the main folder, the exit code is about everyone: 0 only if nothing is 
 | --- | --- |
 | `you` | Your name in this report, from the folder you're in. Empty in the main folder |
 | `next` | What to do about your work |
-| `not_tested_with` | If your work passes: the agents it hasn't been tested with, because they have a problem of their own. You may still clash with them |
+| `not_tested_with` | If your work passes: the agents it hasn't passed together with, because they have a problem to fix first. You may still clash with them |
 | `verdict` | For everyone: `Clear`, `Clash`, `NotReady`, `MainBroken` or `CouldNotCheck` |
 | `summary` | Everything in a sentence or two |
-| `problems` | Each has a `kind`, the `agents` it's about, a `reason`, and `evidence` (the end of the test output) or `conflict_files`. The kinds are `Clash`, `Conflicts` (with main), `Fails` (alone), `Waits`, `CouldNotCheck` and `Flaky`. `Waits` means they fail alone and pass with the work of the agents in `needs`, or with each other's if `needs` is empty. `merge_first` puts `needs` in an order that keeps main passing. If that's empty, `needs` and `agents` have to land together. So do two or more `agents`. No `agents` means it's about main or the computer. If main is flaky, `agents` has main's name |
-| `fit` | The agents whose work passes when it's all combined |
+| `problems` | Each has a `kind`, the `agents` it's about, a `reason`, and `evidence` (the end of the test output, without Go's and TAP's lines about what passed) or `conflict_files`. A clash also has `changes`: the part of each agent's work that looks most related, which is a good place to start reading but only a guess. And it has `tried`: each group Sonar tested to find it, with an x for each agent whose work was in, in the order of the report's `agents`. In a clash where one agent breaks with each of the others, `center` has its name. The kinds are `Clash`, `Conflicts` (with main), `Fails` (alone), `Waits`, `CouldNotCheck` and `Flaky`. `Waits` means they fail alone and pass with the work of the agents in `needs`, or with each other's if `needs` is empty. `merge_first` puts `needs` in an order that keeps main passing. If that's empty, `needs` and `agents` have to land together. So do two or more `agents`. No `agents` means it's about main or the computer. If main is flaky, `agents` has main's name |
+| `noticed` | What else Sonar saw. Each has a `kind`, the `agents` it's about, a `reason`, and what to do in `next`. For `LostWork`, `files` are the ones that lost edits and `command` brings them back, but ask the person before you run it. `sonar --json` checks once, so only `sonar watch` can notice a loss. Nothing here is proven wrong, so it never changes the verdict or the exit code |
+| `fit` | The agents whose work passes when it's all combined. It can include agents that only break with a `center` |
 | `merge_order` | If `sonar.order` is on: `fit` in steps, with main passing after each one |
 | `wrong_order` | The first order Sonar saw break main, twice in a row. Empty if it didn't come across one |
 | `order_stopped` | Sonar had to stop, so `merge_order` isn't complete |
+| `scan` | How far this check has got: its `step` (`Main`, `Alone`, `Together`, `Narrowing`, `Following`, `Finished`) and how many agents are `done` and `passed` alone, `of` those that changed something. While it's narrowing, `tried` has the groups tested so far, with an x for each of `scan.agents` whose work was in |
 | `agents` | Each agent's `folder`, `changed_files`, and how its work does `alone` |
 
 If you're in a clash, read the other agent's changed files in its `folder`. Fix the problem in your
@@ -200,8 +267,11 @@ again. You can delete that folder at any time.
 | [order.blood](app/order.blood) | Finds who's waiting for whom, and the order to merge in (step 5) |
 | [repo.blood](app/repo.blood) | Saves, merges and tests work with Git (steps 1 to 3) |
 | [check.blood](app/check.blood) | Runs the five steps in order, and repeats them when files change |
+| [ports.blood](app/ports.blood) | Notices agents that want the same port |
 | [panes.blood](app/panes.blood) | Asks Rex which pane each agent is in, and whether it needs you |
+| [lost.blood](app/lost.blood) | Notices when unfinished work, or the folder it was in, disappears |
 | [report.blood](app/report.blood) | The facts, as JSON |
+| [changes.blood](app/changes.blood) | Picks the lines of each agent's work that a clash is about |
 | [screen.blood](app/screen.blood) | Draws the facts |
 | [plans-block/init.lua](plans-block/init.lua) | The plans block. It's separate from the program and runs inside Rex |
 | [main.blood](app/main.blood) | Starts one of the three modes |
@@ -239,9 +309,11 @@ which Docker uses on Apple silicon Macs, but nobody has tried them here.
   An agent whose tests hang costs that wait in every check.
 - **If everyone's work hangs when combined, it doesn't look for who's responsible.** Each step of that
   search could hang too.
-- **An agent is in one clash at a time.** Fix that one and any other it's in appears.
-- **It can miss that an agent is waiting.** It shows as failing if the work it needs isn't there yet, is in
-  a clash or is broken, or if it also breaks with someone else. So do two agents that need each other, while anyone
+- **It doesn't list every clash at once.** Fix the ones it names and any other appears. If one agent breaks
+  with several others, one by one, they're all named together. What can still be missing is a clash that
+  needs three or more agents, and one with an agent that's already in another clash.
+- **It can miss that an agent is waiting.** It shows as failing if the work it needs isn't there yet, is
+  set aside because of a clash or is broken, or if it also breaks with someone else. So do two agents that need each other, while anyone
   else is broken.
 - **It only sees this repo's worktrees.** Agents that share a folder count as one, and separate clones
   are missed.
@@ -250,8 +322,12 @@ which Docker uses on Apple silicon Macs, but nobody has tried them here.
 - **It has to write to the repo's `.git`.** An agent in a sandbox that forbids this can't run it.
 - **Agents that fail alone cost more test runs,** to see whether they're only waiting: usually three for
   one that's really broken, and at most about 20 plus 5 for each agent in the repo.
-- **Every check starts from a clean copy,** so slow installs make slow checks. In our trials, three
-  agents took 5 test runs when all was clear and 8 when two clashed. Eight agents took 10 and 14.
+- **Every test run starts from a clean copy,** so slow installs make slow checks. In our trials, three
+  agents took 5 test runs when all was clear and 13 when two clashed. Eight agents took 10 and 29, and
+  43 when one of them broke with four others.
+- **Tests that write files where they run get a new copy for every run.** Otherwise the next run uses the
+  same folder and Git only writes the files that differ, which is much faster in a big repo. A program
+  that your tests start with `setsid` and leave running could still write to it.
 - **Submodules are left empty,** and so are repos inside the repo.
 - **Saved work stays in the repo's Git storage** until `git gc` removes it, once it's two weeks old. That
   includes new files Git isn't ignoring. It's on no branch, so an ordinary push doesn't send it.
