@@ -6,7 +6,7 @@ This page is for setting it up on your own repo and reading what it shows.
 [Set it up](#set-it-up) · [Read the screen](#read-the-screen) · [When main moves on](#when-main-moves-on) ·
 [Lock files](#when-only-a-lock-file-conflicts) · [Merge in the right order](#merge-in-the-right-order) ·
 [Same port](#when-two-agents-want-the-same-port) · [New files](#when-two-new-files-cant-live-together) ·
-[Get lost work back](#get-lost-work-back) ·
+[Shared folder](#when-two-agents-share-a-folder) · [Get lost work back](#get-lost-work-back) ·
 [Stop clashes before they start](#stop-clashes-before-they-start) · [What it can miss](#what-it-can-miss)
 
 ## Set it up
@@ -135,6 +135,16 @@ You need `lsof` for this. Macs have it, and on Linux you may have to install it.
 
 It doesn't see servers inside Docker, or visits made by a script. With coding agents other than Claude Code,
 it only sees connections that are open at that moment, and two servers on one port.
+
+## When two agents share a folder
+
+Two agents in one folder can erase each other's work, or commit it half done. If you run them in Rex, Sonar
+notices as soon as the second one starts there, before anything goes wrong.
+
+![Before: a second agent starts in search's folder and Sonar only says all clear. After: Sonar says that 2 agents work there, and to give each its own worktree.](demo/shared-folder.png)
+
+It counts the panes where an agent tells Rex how it's doing, as Claude Code does. Subagents don't have a pane
+of their own, so Sonar can't see those.
 
 ## When two new files can't live together
 

@@ -381,7 +381,7 @@ pub fn watch(folder: str, scratch: str) needs { std.sys.Process, std.sys.Fs, std
             let repo = open_repo(folder, scratch)?
             let now = wall_seconds()
             let agents = find_agents(repo)?
-            add_panes(mut agents)
+            let shared = add_panes(repo, mut agents)
             let folders = agents.clone()
             // main's own edits aren't tested, but agents working in its folder can still lose them. An
             // empty snapshot means that Git couldn't save it, and that mustn't stop the check.
@@ -392,6 +392,7 @@ pub fn watch(folder: str, scratch: str) needs { std.sys.Process, std.sys.Fs, std
             // Names can only change with the work, unlike ports.
             if work != checked { filenames = notice_filenames(repo, agents) catch { Trouble { .. } => filenames.clone() } }
             let noticed = lost.clone()
+            noticed.append_move(shared)
             noticed.append_cloned(filenames)
             noticed.append_move(notice_ports(agents, mut memory))
             // Before a check, which shows the last answer's notices while it runs.

@@ -78,6 +78,9 @@ Each has a `kind`, the `agents` it's about (none means the main folder), a `reas
 screen.
 
 - `SamePort`: two agents want the same port. Move your own server, and never stop someone else's.
+- `SharedFolder`: more than one agent works in this folder. Move to a worktree of your own before you change files. Sonar
+  counts Rex panes that report a status, as Claude Code's do. It can't see subagents, because they share a
+  pane, or agents outside Rex.
 - `SameNumber` and `SameName`: new `files` that Git keeps side by side, but that take one number or are one
   file on a Mac. Rename your own.
 - `LostWork`: `files` lost unfinished edits or commits, and `command`, unless it's empty, brings them back. **Ask the person before you run
