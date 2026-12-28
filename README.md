@@ -88,10 +88,10 @@ why:
 Sonar has been built and run on one Mac so far. It showed a clash in a Rex pane there, but we
 haven't finished testing, so expect rough edges:
 
-- Some of our tests fail there, and we don't know why yet. Most of those are about dropped commits, so don't
-  rely on what Sonar says about them.
-- The [plans block](sonar/README.md#stop-clashes-before-they-start) isn't confirmed to work. It needs the Rex
-  1.1 preview, and that Mac had Rex 1.0.1.
+- The tests for the [plans block](sonar/README.md#stop-clashes-before-they-start) fail there. That's probably
+  because it needs the Rex 1.1 preview, and that Mac had Rex 1.0.1.
+- A few other tests fail, and we don't know why yet. Most are about dropped commits, so don't rely on what
+  Sonar says about those.
 - More than half of the tests that run Sonar from start to finish haven't been tried there yet.
 
 You need macOS 15 or later, Apple silicon and Xcode's Command Line Tools (`xcode-select --install`), which
