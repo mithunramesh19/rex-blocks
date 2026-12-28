@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="-128 -128 256 256" fill="none" stroke-width="17" stroke-linecap="round" role="img" aria-label="Sonar">
+  <!-- The S is two agents, each sending out a ping. The red dot is where their work meets. -->
+  <rect x="-128" y="-128" width="256" height="256" rx="56" fill="#080e12"/>
+  <g transform="scale(1.12)">
+  <mask id="gap" maskUnits="userSpaceOnUse" x="-60" y="-100" width="120" height="200">
+    <path fill="#fff" d="M-60-100h120v200h-120z"/>
+    <circle r="23" fill="#000"/>
+  </mask>
+  <path mask="url(#gap)" stroke="#48dc9c" d="M37.1-61.7A42 42 0 1 0 0 0A42 42 0 1 1-37.1 61.7"/>
+  <g fill="#48dc9c"><circle cy="-42" r="11.5"/><circle cy="42" r="11.5"/></g>
+  <circle r="16" fill="#ff5860"/>
+  </g>
+</svg>

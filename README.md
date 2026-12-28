@@ -1,4 +1,9 @@
-# Sonar for Rex
+<h1 align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="sonar/logo/sonar-dark.svg">
+    <img src="sonar/logo/sonar-light.svg" alt="Sonar" width="340">
+  </picture>
+</h1>
 
 **Catch the bug that only exists when two agents’ changes meet.**
 
