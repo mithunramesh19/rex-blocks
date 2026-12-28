@@ -127,24 +127,28 @@ have to install it, and without it Sonar notices nothing about ports.
 A quick visit leaves no trace there, so Sonar also searches Claude Code's own session files, in
 `~/.claude/projects`, for those port numbers. It reads only the last few minutes, and puts nothing from
 them in its report except the port. It counts `curl`, `wget`, `open` and tools that take a web address,
-but not a visit from inside a script or a test. For other coding agents it sees only connections that
+but not a visit from inside a script or a test. Python doesn't say which port was taken, so then the
+command has to. Subagents that share a session count for the worktree their command starts with
+(`cd /its/worktree && ...`). For other coding agents it sees only connections that
 are open when it looks, and two servers on one port. The same goes for Claude Code where it doesn't save
 those files, as in the cloud session we tried. Sonar doesn't say so when they're missing.
 
 It can't see a server in a Docker container, or one that was started from outside the agent's folder.
-The screen and `sonar watch` look once a second, but not during a test run. With slow tests, a notice can come late,
+The screen and `sonar watch` don't look during a test run. After each look they rest twice as long as it took,
+for at least 1 second and at most 30. That's about once a second in a small repo, and every 7 seconds with 12
+agents on Kubernetes. With slow tests, a notice can come late,
 or stay after the server has stopped.
 
 ### How it notices lost work
 
-The screen and `sonar watch` compare each folder with how it looked a second ago. Every look saves the folder
+The screen and `sonar watch` compare each folder with how it was at the last look. Every look saves the folder
 as a commit, so there's a copy to restore from.
 
 - It can't tell who removed the work, and also speaks up when an agent undoes its own edits.
 - If someone has changed those files since, the command does nothing and prints nothing. If the folder had
   already moved on when Sonar noticed, you get the saved commit's ID and no command.
 - It works on whole files. If a file goes back to an earlier edit, such as the staged one, Sonar says nothing.
-- It looks about once a second, but not during a check. It misses an edit that came and went in between.
+- It rests between looks, longer in a big repo, and doesn't look during a check. It misses an edit that came and went in between.
 - In a folder that still exists, it ignores new and renamed files that aren't committed, because agents delete their own all the time.
 - Sonar says nothing about a deleted folder if the files the agent edited were committed since the last look,
   leaving out branches other agents are on, or if the worktree is locked. Otherwise the notice stays until the work is back or in main, or until you

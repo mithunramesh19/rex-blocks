@@ -182,10 +182,11 @@ Sonar never runs these commands itself. The first kind does nothing if someone h
 since, so it can't overwrite newer work. If the folder had already moved on when Sonar noticed, you get
 the ID of the saved commit in place of a command.
 
-It isn't a backup. Sonar looks about once a second, but not during a check, so it can miss an edit that came
-and went quickly. It says nothing about new files that are deleted from a folder that still exists, because
-agents do that all the time. And it can't tell who removed something, so it also speaks up when an agent
-undoes its own edits. Git keeps the saved copies for about two weeks.
+It isn't a backup. Sonar looks about once a second, less often in a big repo, and
+not during a check, so it can miss an edit that came and went quickly. It says nothing about new files
+that are deleted from a folder that still exists, because agents do that all the time. And it can't tell
+who removed something, so it also speaks up when an agent undoes its own edits. Git keeps the saved
+copies for about two weeks.
 
 ## Stop clashes before they start
 
