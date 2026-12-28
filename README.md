@@ -58,7 +58,7 @@ couldn't check. It never calls that all clear, and never blames an agent for it.
 ## Try it
 
 You need Git 2.38, Clang 18 and Python 3, or later versions. Sonar is built from source, and so far it has
-only run on Linux with an Intel or AMD processor. Nobody has tried it on a Mac yet.
+only run on Linux with an Intel or AMD processor. 
 
 ```sh
 # Blood, the language Sonar is written in
