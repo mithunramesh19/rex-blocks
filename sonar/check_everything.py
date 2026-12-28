@@ -549,6 +549,45 @@ class Shop(InShop):
         self.assertEqual(self.kinds(report), [("Fails", ["checkout"])])
         self.assertIn("couldn't tell whether main broke it", report["problems"][0]["reason"])
 
+    @unittest.skipUnless(shutil.which("npm"), "npm isn't installed")
+    def test_a_conflict_only_in_a_lock_file_is_settled_by_doing_what_it_says(self):
+        """Two agents each add a package. The packages are folders here, so npm needs no network."""
+        self.env["NODE_DISABLE_COMPILE_CACHE"] = "1"  # npm would leave a folder behind
+        self.use_marker_agents("a", "b")
+        def add(agent, line, package):
+            self.edit(agent, "package.json", line, f'"{package}": "file:packages/{package}",\n{line}')
+            self.sh("npm install --package-lock-only --ignore-scripts --no-audit --no-fund", agent)
+        for package in ("one", "two", "zed"):
+            folder = pathlib.Path(self.shop, "main/packages", package)
+            folder.mkdir(parents=True)
+            (folder / "package.json").write_text(json.dumps({"name": package, "version": "1.0.0"}))
+        # Far enough apart for Git to merge package.json. npm sorts the lock file, where they're neighbors.
+        blank = "\n" * 5
+        pathlib.Path(self.shop, "main/package.json").write_text(
+            '{"name": "shop", "version": "1.0.0", "dependencies": {\n"zed": "file:packages/zed"\n},' + blank + '"optionalDependencies": {\n"zed": "file:packages/zed"\n}}\n')
+        self.sh("npm install --package-lock-only --ignore-scripts --no-audit --no-fund; git add . && git commit -qm Packages")
+        for agent in ("a", "b"):
+            self.sh("git merge -q --ff-only main", agent)
+        add("a", '"zed": "file:packages/zed"\n},', "one")
+        add("b", '"zed": "file:packages/zed"\n}}', "two")
+        self.set_tests("npm ci --ignore-scripts --no-audit --no-fund --offline")
+        report = self.sonar("b", code=2)
+        [clash] = report["problems"]
+        self.assertEqual((clash["agents"], clash["conflict_files"]), (["a", "b"], ["package-lock.json"]))
+        self.assertIn("whoever merges second makes it again", clash["reason"])
+        self.assertIn("Once a's work is in main", report["next"])
+        pathlib.Path(self.shop, "main/.gitignore").write_text("node_modules\n__pycache__\n")
+        self.sh("git add . && git commit -qm Ignore")
+        for agent in ("a", "b"):
+            self.sh(f"git add . && git commit -qm {agent}", agent)
+        self.sh("git merge -q --no-edit a")
+        # Now b does exactly what it's told.
+        command = self.sonar("b", code=1)["next"].split("top folder: ")[1].split(" . If")[0]
+        self.sh(command, "b")
+        self.assertEqual(self.sonar("b")["verdict"], "Clear")
+        packages = json.loads(pathlib.Path(self.shop, "b/package-lock.json").read_text())["packages"]
+        self.assertTrue({"packages/one", "packages/two"} <= set(packages))
+
     def test_tells_apart_agents_whose_folders_share_a_name(self):
         self.sh("git worktree add -q --detach ../x/shop; git worktree add -q --detach ../y/shop")
         self.fix_the_clash()

@@ -184,6 +184,53 @@ pub fn how_they_break(count: u64) -> str {
 /// Everyone else in the problem.
 pub fn others_in(p: Problem, name: str) -> Vec<str> { [a.clone() for a in p.agents if a != name] }
 
+/// Whether an agent can put this in a command as it is, without quotes.
+priv fn is_plain(name: str) -> bool {
+    for c in name.chars() {
+        // a to z, @ and A to Z, then "-./" and digits, then "_".
+        if !(c >= 97 && c <= 122) && !(c >= 64 && c <= 90) && !(c >= 45 && c <= 57) && c != 95 { return false }
+    }
+    !name.is_empty()
+}
+
+/// The command that writes this file from the project's list of packages, or "" if there's none.
+/// Each was tried on a real conflict between two branches that each added a package. composer.lock
+/// isn't here because `composer update --lock` left a package out, and go.sum because go.mod, which
+/// people write, conflicts with it.
+priv fn writes_it(file: str) -> str {
+    match file {
+        "package-lock.json" => "npm install", "yarn.lock" => "yarn install"
+        "pnpm-lock.yaml" => "pnpm install --no-frozen-lockfile", "bun.lock" => "bun install"
+        "Cargo.lock" => "cargo check", "uv.lock" => "uv lock"
+        "poetry.lock" => "poetry lock", "Gemfile.lock" => "bundle lock", _ => ""
+    }
+}
+
+/// A command that merges main and settles a conflict that's only in files a tool writes, or "" if any
+/// other file is in it. It starts from main's version, because the tool then adds what's missing.
+pub fn how_to_rewrite(files: Vec<str>, main: str) -> str {
+    if files.is_empty() || !is_plain(main) { return "" }
+    let steps: Vec<str> = []
+    for f in files {
+        let folders = f.split("/")
+        let command = writes_it(folders[folders.len() - 1])
+        if command.is_empty() || !is_plain(f) { return "" }
+        steps.push(if folders.len() == 1 { command } else { "(cd ./${std.text.join(without(folders, folders.len() - 1), "/")} && $command)" })
+    }
+    let all = std.text.join(files, " ")
+    "git merge $main; git checkout --theirs -- $all && ${std.text.join(steps, " && ")} && git add -- $all && git commit --no-edit"
+}
+
+/// The command for the agent asking, or "" if a clash it's in is about more than files a tool writes.
+/// In a clash with a center, some can break in the tests and others only in Git. Then there's evidence.
+priv fn your_rewrite(r: Report, p: Problem) -> str {
+    if p.kind != .Clash && p.kind != .Conflicts { return "" }
+    for clash in r.problems {
+        if clash.kind == .Clash && clash.agents.contains(r.you) && (!clash.evidence.is_empty() || how_to_rewrite(clash.conflict_files, r.main).is_empty()) { return "" }
+    }
+    how_to_rewrite(p.conflict_files, r.main)
+}
+
 /// Fills in the verdict, the summary and the advice from the problems.
 pub fn conclude(mut r: Report) {
     let parts: Vec<str> = []
@@ -259,20 +306,24 @@ priv fn advice(r: Report) -> str {
     if p.agents.is_empty() || p.kind == .CouldNotCheck {
         return LEAVE_IT
     }
+    // With a center, everyone else only has to look at it. Someone can break with two centers.
+    let others: Vec<str> = []
+    for clash in r.problems {
+        if clash.kind != .Clash || !clash.agents.contains(r.you) { continue }
+        let around = !clash.center.is_empty() && clash.center != r.you
+        for a in others_in(clash, r.you) { if (!around || a == clash.center) && !others.contains(a) { others.push(a.clone()) } }
+    }
+    let rewrite = your_rewrite(r, p)
+    if !rewrite.is_empty() {
+        let why = if p.kind == .Conflicts { "Your work and ${r.main} both changed a file that a tool writes, so don't merge it by hand. Commit your work, then" }
+            else { "Sonar can't test your work with ${names(others)}'s, because you both changed a file that a tool writes. Don't merge it by hand. Once ${names(others)}'s work is in ${r.main}, commit yours, then" }
+        return "$why run this in your repo's top folder: $rewrite . If you made an update only in that file, make it again. Then run sonar --json again."
+    }
     if !p.broken_by.is_empty() {
         return "A change to ${r.main} broke your work. Read it with: git log -p --first-parent ${p.broken_by}. Then commit your work, merge ${r.main} into your branch, fix your side, commit that too, and run sonar --json again."
     }
     match p.kind {
-        .Clash => {
-            // With a center, everyone else only has to look at it. Someone can break with two centers.
-            let others: Vec<str> = []
-            for clash in r.problems {
-                if clash.kind != .Clash || !clash.agents.contains(r.you) { continue }
-                let around = !clash.center.is_empty() && clash.center != r.you
-                for a in others_in(clash, r.you) { if (!around || a == clash.center) && !others.contains(a) { others.push(a.clone()) } }
-            }
-            "Read what ${names(others)} changed, fix your side in your own folder, then run sonar --json again."
-        }
+        .Clash => "Read what ${names(others)} changed, fix your side in your own folder, then run sonar --json again."
         .Conflicts => "Commit your work, merge ${r.main} into your branch and commit the merge, then run sonar --json again."
         .Fails => "Your work fails the tests by itself. Fix it in your own folder, then run sonar --json again."
         _ => "Your tests failed once and then passed on the same files. Sonar counted that as passing."
@@ -293,7 +344,7 @@ pub fn exit_code(r: Report) -> u8 {
     if !r.not_tested_with.is_empty() { return 2 }
     let .Some(p) = yours(r) else { return 0 }
     if p.agents.is_empty() { return 2 }
-    match p.kind { .Clash | .Conflicts | .Fails => 1, .Waits | .CouldNotCheck => 2, .Flaky => 0 }
+    match p.kind { .Clash if !your_rewrite(r, p).is_empty() => 2, .Clash | .Conflicts | .Fails => 1, .Waits | .CouldNotCheck => 2, .Flaky => 0 }
 }
 
 /// What Sonar's own tab in Rex says. "blocked" means that a person is needed. An agent failing by
