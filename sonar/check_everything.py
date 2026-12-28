@@ -2916,6 +2916,71 @@ class Plans(InShop):
         self.wait_until(lambda: self.plan("pricing", None, "check")["problems"] == [], "the block kept the old answer")
         self.rex.close_sonar()
 
+    def status_line(self, agent, **env):
+        """What Claude Code would show in this agent's folder: the color, the words and the scan's age."""
+        env = {**self.env, "REX_BLOCK": self.rex.first, **env}  # which Rex sets in a pane
+        done = subprocess.run([sys.executable, HERE + "/plans-block/status_line.py"], cwd=f"{self.shop}/{agent}", env=env, capture_output=True, text=True)
+        self.assertEqual(done.stderr, "")
+        if not done.stdout:
+            return None, "", ""
+        color, words, age = re.fullmatch("\033\\[([^m]*)m(.*?)(?: \\(scan (.*) ago\\))?\033\\[0m\n", done.stdout).groups()
+        return {"1;38;2;255;88;96": "red", "1;38;2;72;220;156": "green", "38;2;255;196;96": "yellow"}[color], words, age
+
+    def test_shows_each_agent_its_answer_on_claude_codes_status_line(self):
+        def shows(agent, color, words):
+            self.wait_until(lambda: self.status_line(agent)[:2] == (color, words), f"{agent}'s line never said: {words}")
+        shows("pricing", "yellow", "◌ Sonar: no scan of this folder")
+        self.sh("git worktree add -q -b idle ../idle main")
+        self.rex.start_sonar()
+        shows("pricing", "red", "✕ Sonar: breaks with checkout")
+        shows("search", "green", "✓ Sonar: no clash so far")
+        shows("idle", "yellow", "◌ Sonar: nothing changed yet")
+        shows("main", "yellow", "◌ Sonar: no scan of this folder")
+        self.assertRegex(self.status_line("pricing")[2], r"^\d+ s$")
+        self.assertEqual(self.status_line("..")[1], "")  # not a repo
+        self.assertEqual(self.status_line("pricing", REX_BLOCK="")[1], "")  # not in a Rex pane
+        self.fix_the_clash()
+        shows("search", "green", "✓ Sonar: fits with everyone")
+        self.edit("search", "test_shop.py", "13", "14")
+        self.wait_until(lambda: self.status_line("search")[1].startswith("! Sonar: Fails without anyone else's work"), "the line hid a failure")
+        self.assertEqual(self.status_line("search")[0], "yellow")
+        self.rex.close_sonar()
+
+    def test_the_status_line_reads_every_kind_of_answer(self):
+        # Sonar's own report about three agents, with one part changed at a time.
+        real = self.sonar("checkout", 1)
+        clash = next(p for p in real["problems"] if p["kind"] == "Clash")
+        names = [a["name"] for a in real["agents"]]
+
+        def line(agent, problems, next="", fit=()):
+            report = {**real, "problems": problems, "fit": list(fit)}
+            said = {"report": report, "next": [next] * len(names)}
+            subprocess.run(["rex", "block", "call", "-s", "shop", "-b", "plans", "hear", "-"], input=json.dumps(said), cwd=self.shop + "/main", env=self.env, check=True, capture_output=True, text=True)
+            return self.status_line(agent)[:2]
+        # Everyone breaks with checkout, and not with each other.
+        around = {**clash, "agents": ["checkout", "pricing", "search"], "center": "checkout"}
+        self.assertEqual(line("pricing", [around]), ("red", "✕ Sonar: breaks with checkout"))
+        self.assertEqual(line("checkout", [around]), ("red", "✕ Sonar: breaks with pricing, search"))
+        flaky = {**clash, "kind": "Flaky", "agents": ["pricing"], "center": ""}
+        self.assertEqual(line("pricing", [flaky], fit=["pricing"]), ("green", "✓ Sonar: no clash so far"))
+        self.assertEqual(line("pricing", [flaky, clash]), ("red", "✕ Sonar: breaks with checkout"))
+        # No agents means that it's about main, and so about everyone.
+        broken = {**clash, "kind": "Fails", "agents": [], "center": "", "reason": "main\033[2J is\nbroken"}
+        self.assertEqual(line("pricing", [broken], fit=["pricing"]), ("yellow", "! Sonar: main[2J isbroken"))
+        self.assertEqual(line("search", []), ("yellow", "◌ Sonar: not tested yet"))
+
+    def test_the_status_line_goes_blank_when_rex_hangs(self):
+        # Claude Code asks every 5 seconds, and keeps an old line if the answer takes longer.
+        server = json.loads(self.rex.rex("server", "status", "--json"))["pid"]
+        os.kill(server, signal.SIGSTOP)
+        try:
+            start = time.monotonic()
+            self.assertEqual(self.status_line("pricing")[1], "")
+            self.assertLess(time.monotonic() - start, 4)
+        finally:
+            os.kill(server, signal.SIGCONT)
+        self.assertEqual(self.status_line("pricing")[1], "◌ Sonar: no scan of this folder")
+
     def test_a_clash_is_told_early_and_not_again_when_someone_else_saves(self):
         # checkout breaks with pricing and with search. blue and red fit, so there's more to test after the proof.
         for name in ("blue", "red"):
