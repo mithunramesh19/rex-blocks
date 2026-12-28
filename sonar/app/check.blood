@@ -6,6 +6,16 @@ namespace sonar
 @derive(Eq, Copy)
 pub enum Answer { Works, Breaks, Unknown }
 
+/// Ends a search as soon as one of its steps has no answer. Going on would blame someone it shouldn't.
+@derive(Copy)
+pub struct NoAnswer {}
+
+/// Whether this is the `expected` answer. Fails if there's no answer at all.
+pub fn Answer.proves(a: Answer, expected: Answer) -> bool fails { NoAnswer } {
+    if a == .Unknown { fail NoAnswer {} }
+    a == expected
+}
+
 /// How main plus some agents' work did.
 pub struct Outcome { pub answer: Answer, reason: str = "", pub conflict_files: Vec<str> = [], evidence: Vec<str> = [], pub flaky: bool = false }
 
@@ -155,19 +165,19 @@ priv fn find_problems(repo: Repo, mut report: Report, last: Option<Report>)
         }
         report.scan.step = .Narrowing
         note_try(mut report, ready, true)
-        // One step without an answer would make the search blame someone it shouldn't.
-        let stuck = false
-        let clash = smallest_clash(ready) { group =>
-            if stuck { false } else {
-                let answer = try_group(repo, report.agents, group, meanwhile(report, last), false)?.answer
-                if answer == .Unknown { stuck = true } else { note_try(mut report, group, answer == .Breaks) }
-                answer == .Breaks
+        let clash = try {
+            smallest_clash(ready) { group =>
+                let breaks = try_group(repo, report.agents, group, meanwhile(report, last), false)?.answer.proves(.Breaks)?
+                note_try(mut report, group, breaks)
+                breaks
+            }?
+        } catch {
+            NoAnswer {} => {
+                report.problems.push(Problem { kind: .CouldNotCheck, agents: ready.clone(), evidence: together.evidence.clone()
+                    reason: "They break together, but the tests were cut short while Sonar looked for who's responsible." })
+                return
             }
-        }?
-        if stuck {
-            report.problems.push(Problem { kind: .CouldNotCheck, agents: ready.clone(), evidence: together.evidence.clone()
-                reason: "They break together, but the tests were cut short while Sonar looked for who's responsible." })
-            return
+            _ => ?
         }
         let proof = try_group(repo, report.agents, clash, meanwhile(report, last), true)?
         if proof.answer != .Breaks {
@@ -200,7 +210,8 @@ priv fn name_everyone(repo: Repo, mut report: Report, last: Option<Report>)
         let fit = report.fit.clone()
         let center = ""
         let partners: Vec<str> = []
-        // No answer isn't a reason to blame anyone, so the search ends there.
+        // No answer isn't a reason to blame anyone, so the search ends there. It doesn't fail with
+        // NoAnswer, because that would lose the partners found so far.
         let stuck = false
         for one in pair {
             if stuck { break }
