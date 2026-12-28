@@ -1,0 +1,74 @@
+// Notices when agents that share a folder get in each other's way: one switches the branch under the
+// other's unfinished work, or commits it along with its own. With only one agent in a folder both are
+// ordinary steps, so Sonar speaks up only while two or more work there.
+namespace sonar
+
+/// What happened in one folder. It has either the branch that the folder left, or the commit.
+pub struct MixUp { folder: str, left: str = "", commit: str = "", files: Vec<str> }
+
+/// Adds what went wrong to the notices about folders that agents share. It has to run before Sonar
+/// remembers this look, because it compares with the last one.
+pub fn add_mix_ups(repo: Repo, mut losses: Losses, folders: Vec<Agent>, shared: Vec<Notice>) -> Vec<Notice> needs { std.sys.Process, std.sys.Fs } fails { Trouble } {
+    let notices: Vec<Notice> = []
+    let left: Vec<MixUp> = []
+    for n in shared {
+        let name = if n.agents.is_empty() { "" } else { n.agents[0].clone() }
+        let .Some(i) = folders.find_index({ f => f.name == name }) else { continue }
+        let known = losses.mixed.find_index { m => m.folder == folders[i].folder }
+        let old: Option<MixUp> = if known is .Some(k) { .Some(losses.mixed[k].clone()) } else { .None }
+        let latest = if folders[i].snapshot.is_empty() || is_mid_merge(folders[i].folder)? { old } else { mix_up_in(repo, losses, folders[i], old)? }
+        if latest is .Some(m) {
+            notices.push(describe_mix_up(repo, m, n)?)
+            left.push(m.clone())
+        } else { notices.push(n.clone()) }
+    }
+    losses.mixed = left
+    notices
+}
+
+/// What just happened in this folder, or what happened earlier if that still stands.
+priv fn mix_up_in(repo: Repo, losses: Losses, agent: Agent, old: Option<MixUp>) -> Option<MixUp> needs { std.sys.Process } fails { Trouble } {
+    let head = git(repo.folder, "", ["rev-parse", "${agent.snapshot}^"])?
+    let unfinished = changed_files(repo, "AMTD", head, agent.snapshot)?
+    let in_main = agent.folder == repo.folder
+    let branch = if in_main { repo.branch.clone() } else { agent.name.clone() }
+    // Switched back, which isn't another mix-up.
+    if old is .Some(o) && o.left == branch { return .None }
+    if losses.seen.find_index({ s => s.folder == agent.folder }) is .Some(i) {
+        let last = losses.seen[i].clone()
+        let before = changed_files(repo, "AMTD", "${last.snapshot}^", last.snapshot)?
+        let was = if in_main { losses.branch.clone() } else { last.name.clone() }
+        let carried = [f.clone() for f in unfinished if before.contains(f)]
+        // A branch that isn't there any more was only renamed.
+        if was != branch && !carried.is_empty() && git_status(repo.folder, "", ["show-ref", "--verify", "--quiet", "refs/heads/$was"])?.ok {
+            return .Some(MixUp { folder: agent.folder.clone(), left: was, files: carried })
+        }
+        let start = git(repo.folder, "", ["rev-parse", "${last.snapshot}^"])?
+        // Someone who adds only their own files leaves the other's behind. This commit left nothing.
+        if head != start && was == branch && unfinished.is_empty() && is_ancestor(repo, start, head)? {
+            let files = changed_files(repo, "AMTD", "$head^", head)?
+            if files.len() > 1 && files.any({ f => before.contains(f) }) { return .Some(MixUp { folder: agent.folder.clone(), commit: head, files }) }
+        }
+    }
+    let .Some(m) = old else { return .None }
+    if !m.commit.is_empty() { return if m.commit == head { .Some(m.clone()) } else { .None } }
+    let files = [f.clone() for f in m.files if unfinished.contains(f)]
+    if files.is_empty() { .None } else { .Some(MixUp { folder: m.folder.clone(), left: m.left.clone(), files }) }
+}
+
+/// The notice for a shared folder, with what happened there.
+priv fn describe_mix_up(repo: Repo, m: MixUp, shared: Notice) -> Notice needs { std.sys.Process } fails { Trouble } {
+    let n = shared.clone()
+    n.files = [printable(f) for f in m.files]
+    if m.commit.is_empty() {
+        n.reason = "${n.reason} Someone switched away from branch ${m.left} while ${names(n.files)} had unfinished changes, so the next commit won't be on it."
+        n.command = "git -C ${shell_quoted(m.folder)} switch ${shell_quoted(m.left)}"
+        if printable(n.command) != n.command { n.command = "" }
+        n.next = "If nobody meant that, switch back to it. ${n.next}"
+    } else {
+        let title = git(repo.folder, "", ["log", "-1", "--format=%h (%s)", "${m.commit}"])?
+        n.reason = "${n.reason} Commit ${printable(title)} took in everything unfinished there: ${names(n.files)}."
+        n.next = "If that isn't all one agent's work, git reset --soft HEAD~1 takes the commit back and keeps the files. ${n.next}"
+    }
+    n
+}

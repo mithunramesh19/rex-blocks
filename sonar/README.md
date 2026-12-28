@@ -140,6 +140,14 @@ notices as soon as the second one starts there, before anything goes wrong.
 
 ![Before: a second agent starts in search's folder and Sonar only says all clear. After: Sonar says that 2 agents work there, and to give each its own worktree.](demo/shared-folder.png)
 
+If they get in each other's way after all, it says how. An agent that switches the branch does it for both, so
+the other one's next commit lands in the wrong place.
+
+![Before: someone switches the branch in search's folder and Sonar only says that 2 agents work there. After: it says which unfinished files were moved off branch search, with the command that switches back.](demo/branch-switched.png)
+
+And after `git add -A`, a commit can take in the other agent's half-done files. Then Sonar names the commit and
+says how to take it back without losing anything.
+
 It counts the panes where an agent tells Rex how it's doing, as Claude Code does. Subagents don't have a pane
 of their own, so Sonar can't see those.
 
