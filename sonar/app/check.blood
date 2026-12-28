@@ -6,6 +6,16 @@ namespace sonar
 @derive(Eq, Copy)
 pub enum Answer { Works, Breaks, Unknown }
 
+/// Ends a search as soon as one of its steps has no answer. Going on would blame someone it shouldn't.
+@derive(Copy)
+pub struct NoAnswer {}
+
+/// Whether this is the `expected` answer. Fails if there's no answer at all.
+pub fn Answer.proves(a: Answer, expected: Answer) -> bool fails { NoAnswer } {
+    if a == .Unknown { fail NoAnswer {} }
+    a == expected
+}
+
 /// How main plus some agents' work did.
 pub struct Outcome { pub answer: Answer, reason: str = "", pub conflict_files: Vec<str> = [], evidence: Vec<str> = [], pub flaky: bool = false }
 
@@ -41,21 +51,22 @@ pub fn try_group(repo: Repo, agents: Vec<Agent>, group: Vec<str>, last: Option<R
         .Conflict(files) => { return Outcome { answer: .Breaks, conflict_files: files } }
         .Tree(t) => t
     }
-    if settled(repo, tree, sure) is .Some(old) { return from_result(old) }
+    let reuse: Reuse = if sure { .Confirmed } else { .Any }
+    if settled(repo, tree, reuse) is .Some(old) { return from_result(old) }
     if last is .Some(l) {
         let now = l.clone()
         now.testing = if group.is_empty() { [repo.branch.clone()] } else { group.clone() }
         send(now)?
     }
     // Another Sonar may have settled this while we waited for our turn.
-    let tested = test_in_turn(repo, tree, sure, false)?
+    let tested = test_in_turn(repo, tree, reuse)?
     if tested.passed || tested.confirmed { return from_result(tested) }
     let why = no_answer(tested.code, repo.seconds)
     let couldnt_start = tested.code == 126 || tested.code == 127
     if !sure { return Outcome { answer: if why.is_empty() { .Breaks } else { .Unknown } } }
     // A second try costs the same again, so skip it when the first ran out of time.
     if tested.code != 124 {
-        let again = test_in_turn(repo, tree, sure, true)?
+        let again = test_in_turn(repo, tree, .Never)?
         if again.passed {
             again.flaky = true
             again.evidence = tested.evidence.clone()
@@ -72,7 +83,7 @@ pub fn try_group(repo: Repo, agents: Vec<Agent>, group: Vec<str>, last: Option<R
         return Outcome { answer: if why.is_empty() { .Breaks } else { .Unknown }, reason: why, evidence: tested.evidence.clone() }
     }
     let .Tree(main) = combine(repo, [])? else { fail Trouble { message: "Git couldn't read ${repo.branch}." } }
-    let control = test_in_turn(repo, main, true, true)?
+    let control = test_in_turn(repo, main, .Never)?
     if !control.passed {
         fail Trouble { message: "${repo.branch} passed these tests before and now it doesn't, so something on this computer changed.", evidence: control.evidence.clone() }
     }
@@ -120,7 +131,7 @@ priv fn find_problems(repo: Repo, mut report: Report, last: Option<Report>)
     }
     let ready: Vec<str> = []
     report.scan.step = .Alone
-    report.scan.of = [a.name.clone() for a in report.agents if a.alone != .NoChanges].len()
+    report.scan.of = report.agents.count { a => a.alone != .NoChanges }
     for i in 0..report.agents.len() {
         let name = report.agents[i].name.clone()
         if report.agents[i].alone == .NoChanges { continue }
@@ -138,7 +149,7 @@ priv fn find_problems(repo: Repo, mut report: Report, last: Option<Report>)
             continue
         } else if alone.answer == .Unknown { (.CouldNotCheck, .CouldNotCheck, alone.reason.clone()) }
         else if alone.conflict_files.is_empty() { (.Fails, .Fails, "Fails without anyone else's work, twice in a row.") }
-        else { (.Conflicts, .Conflicts, "Git can't combine it with ${repo.branch} because of ${names(alone.conflict_files)}.") }
+        else { (.Conflicts, .Conflicts, "Git can't combine it with ${repo.branch} because of ${names(alone.conflict_files)}.${only_generated(alone.conflict_files)}") }
         report.agents[i].alone = state
         report.problems.push(Problem { kind, agents: [name], reason, conflict_files: alone.conflict_files.clone(), evidence: alone.evidence.clone() })
     }
@@ -155,19 +166,19 @@ priv fn find_problems(repo: Repo, mut report: Report, last: Option<Report>)
         }
         report.scan.step = .Narrowing
         note_try(mut report, ready, true)
-        // One step without an answer would make the search blame someone it shouldn't.
-        let stuck = false
-        let clash = smallest_clash(ready) { group =>
-            if stuck { false } else {
-                let answer = try_group(repo, report.agents, group, meanwhile(report, last), false)?.answer
-                if answer == .Unknown { stuck = true } else { note_try(mut report, group, answer == .Breaks) }
-                answer == .Breaks
+        let clash = try {
+            smallest_clash(ready) { group =>
+                let breaks = try_group(repo, report.agents, group, meanwhile(report, last), false)?.answer.proves(.Breaks)?
+                note_try(mut report, group, breaks)
+                breaks
+            }?
+        } catch {
+            NoAnswer {} => {
+                report.problems.push(Problem { kind: .CouldNotCheck, agents: ready.clone(), evidence: together.evidence.clone()
+                    reason: "They break together, but the tests were cut short while Sonar looked for who's responsible." })
+                return
             }
-        }?
-        if stuck {
-            report.problems.push(Problem { kind: .CouldNotCheck, agents: ready.clone(), evidence: together.evidence.clone()
-                reason: "They break together, but the tests were cut short while Sonar looked for who's responsible." })
-            return
+            _ => ?
         }
         let proof = try_group(repo, report.agents, clash, meanwhile(report, last), true)?
         if proof.answer != .Breaks {
@@ -176,7 +187,7 @@ priv fn find_problems(repo: Repo, mut report: Report, last: Option<Report>)
             return
         }
         let reason = if proof.conflict_files.is_empty() { "Each passes alone, but they ${how_they_break(clash.len())}, twice in a row." }
-            else { "Git can't combine them because of ${names(proof.conflict_files)}." }
+            else { "Git can't combine them because of ${names(proof.conflict_files)}.${only_generated(proof.conflict_files)}" }
         let changes = changes_in(repo, report.agents, clash, proof) catch { Trouble { .. } => [] }  // only a hint, so never a reason to give up
         report.problems.push(Problem { kind: .Clash, agents: clash.clone(), reason, changes, conflict_files: proof.conflict_files.clone(), evidence: proof.evidence.clone(), tried: report.scan.tried.clone() })
         ready = [a.clone() for a in ready if !clash.contains(a)]
@@ -200,7 +211,8 @@ priv fn name_everyone(repo: Repo, mut report: Report, last: Option<Report>)
         let fit = report.fit.clone()
         let center = ""
         let partners: Vec<str> = []
-        // No answer isn't a reason to blame anyone, so the search ends there.
+        // No answer isn't a reason to blame anyone, so the search ends there. It doesn't fail with
+        // NoAnswer, because that would lose the partners found so far.
         let stuck = false
         for one in pair {
             if stuck { break }
@@ -240,14 +252,14 @@ priv fn name_everyone(repo: Repo, mut report: Report, last: Option<Report>)
             if !tried.contains(line) { tried.push(line) }
             // Everyone's part is about the center, and the center's part is about the first of them.
             for c in changes_in(repo, report.agents, two, proof) catch { Trouble { .. } => [] } {
-                if c.agent != center || ![d.agent.clone() for d in changes].contains(center) { changes.push(c.clone()) }
+                if c.agent != center || !changes.any({ d => d.agent == center }) { changes.push(c.clone()) }
             }
             for file in proof.conflict_files { if !files.contains(file) { files.push(file.clone()) } }
         }
         // The first two are already proven, so more than one means that somebody was added.
         if by_git.len() + by_tests.len() < 2 { continue }
         let reasons: Vec<str> = []
-        if !by_git.is_empty() { reasons.push("Git can't combine $center with ${names(by_git)} because of ${names(files)}.") }
+        if !by_git.is_empty() { reasons.push("Git can't combine $center with ${names(by_git)} because of ${names(files)}.${only_generated(files)}") }
         if !by_tests.is_empty() { reasons.push("Each passes alone. The tests fail when $center is combined with ${if by_tests.len() > 1 { "each of " } else { "" }}${names(by_tests)}, twice in a row.") }
         report.problems[i].reason = std.text.join(reasons, " ")
         report.problems[i].conflict_files = files
@@ -274,6 +286,10 @@ priv fn changes_in(repo: Repo, agents: Vec<Agent>, clash: Vec<str>, proof: Outco
         if part_about(work[i].0, work[i].1, others, std.text.join(proof.evidence, "\n"), !proof.conflict_files.is_empty()) is .Some(change) { result.push(change) }
     }
     result
+}
+
+priv fn only_generated(files: Vec<str>) -> str {
+    if how_to_rewrite(files, "main").is_empty() { "" } else { " Only a tool writes that, so whoever merges second makes it again." }
 }
 
 priv fn note_flaky(mut report: Report, group: Vec<str>, seen: Outcome) {
@@ -313,13 +329,9 @@ pub fn check(repo: Repo, move agents: Vec<Agent>, last: Option<Report>) -> Repor
                 if report.agents[i].alone != .NoChanges && report.agents[i].alone != .CouldNotCheck { report.agents[i].alone = .Untested }
             }
         }
-        std.sys.IoError { kind, path } => fail std.sys.IoError { kind, path }
+        _ => ?
     }
-    let sorted: Vec<Problem> = []
-    for kind in [Kind.Clash, .Conflicts, .Fails, .Waits, .CouldNotCheck, .Flaky] {
-        for p in report.problems { if p.kind == kind { sorted.push(p.clone()) } }
-    }
-    report.problems = sorted
+    report.problems.sort_by_key { p => p.kind }
     // The clash and the report have these now, so agents don't have to read them twice.
     report.scan.step = .Finished
     report.scan.tried = []
@@ -333,8 +345,7 @@ pub fn check(repo: Repo, move agents: Vec<Agent>, last: Option<Report>) -> Repor
 
 /// Is part of the answer about this computer? Then it can change without any file changing.
 pub fn worth_retrying(r: Report) -> bool {
-    for p in r.problems { if p.kind == .CouldNotCheck || p.agents.is_empty() { return true } }
-    false
+    r.problems.any { p => p.kind == .CouldNotCheck || p.agents.is_empty() }
 }
 
 /// The wait after this one, in seconds. It doubles, up to 10 minutes.
@@ -371,7 +382,7 @@ pub fn watch(folder: str, scratch: str) needs { std.sys.Process, std.sys.Fs, std
             // If Git can't answer now, what was noticed earlier still stands.
             lost = notice_losses(repo, mut losses, folders, now) catch { Trouble { .. } => lost.clone() }
             let noticed = lost.clone()
-            for n in notice_ports(agents, mut memory) { noticed.push(n.clone()) }
+            noticed.append_move(notice_ports(agents, mut memory))
             // Before a check, which shows the last answer's notices while it runs.
             notice(mut answer, noticed)
             let work = "${repo.main} ${repo.branch} ${repo.here} ${repo.uncommitted} ${repo.test_command} ${repo.seconds} ${repo.order} ${std.text.join(["${a.name} ${a.folder} ${a.snapshot} ${a.trouble}" for a in agents], " ")}"
@@ -398,7 +409,7 @@ pub fn watch(folder: str, scratch: str) needs { std.sys.Process, std.sys.Fs, std
                 stuck.noticed = answer.noticed.clone()
                 stuck
             }
-            std.sys.IoError { kind, path } => fail std.sys.IoError { kind, path }
+            _ => ?
         }
         if unsaid || next != shown {
             send(next)?

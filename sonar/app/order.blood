@@ -22,7 +22,6 @@ pub fn find_steps(everyone: Vec<str>, ask: Vec<str> -> Answer fails E) -> Order 
     let merged: Vec<str> = []
     let waiting = everyone.clone()
     let not_first: Vec<str> = []
-    let stuck = false
     while !waiting.is_empty() {
         let next: Vec<str> = []
         for name in waiting {
@@ -39,15 +38,8 @@ pub fn find_steps(everyone: Vec<str>, ask: Vec<str> -> Answer fails E) -> Order 
         if next.is_empty() {
             // Merging in a new order can bring a Git conflict, so don't count on the rest passing.
             if ask(added(merged, waiting))? != .Works { return order }
-            next = smallest_clash(waiting) { some =>
-                if stuck || some.is_empty() { false } else {
-                    let answer = ask(added(merged, some))?
-                    if answer == .Unknown { stuck = true }
-                    answer == .Works
-                }
-            }?
-            // Without this, a group that's only large because time ran out would look necessary.
-            if stuck { return order }
+            let .Some(few) = fewest_next(merged, waiting, ask)? else { return order }
+            next = few
         }
         merged = added(merged, next)
         waiting = [n.clone() for n in waiting if !next.contains(n)]
@@ -57,10 +49,20 @@ pub fn find_steps(everyone: Vec<str>, ask: Vec<str> -> Answer fails E) -> Order 
     order
 }
 
+/// The fewest of `waiting` who can go next together, or nothing if there was no answer.
+priv fn fewest_next(merged: Vec<str>, waiting: Vec<str>, ask: Vec<str> -> Answer fails E) -> Option<Vec<str>> fails E {
+    try {
+        .Some(smallest_clash(waiting) { some => !some.is_empty() && ask(added(merged, some))?.proves(.Works)? }?)
+    } catch {
+        NoAnswer {} => .None
+        _ => ?
+    }
+}
+
 /// Both lists as one.
 priv fn added(a: Vec<str>, b: Vec<str>) -> Vec<str> {
     let result = a.clone()
-    for name in b { result.push(name.clone()) }
+    result.append_cloned(b)
     result
 }
 
@@ -85,25 +87,24 @@ priv fn try_within(repo: Repo, report: Report, last: Option<Report>, group: Vec<
 priv fn fewest(repo: Repo, report: Report, last: Option<Report>, before: Vec<str>, pool: Vec<str>, after: Vec<str>, mut left: u64) -> Option<Vec<str>>
     needs { std.sys.Process, std.sys.Fs, std.sys.Stdio } fails { Trouble, std.sys.IoError } {
     loop {
-        let stuck = false
-        let found = smallest_clash(pool) { some =>
-            if stuck || (some.is_empty() && after.is_empty()) { false } else {
-                let answer = try_within(repo, report, last, added(added(before, some), after), false, mut left)?
-                if answer == .Unknown { stuck = true }
-                answer == .Works
-            }
-        }?
-        if stuck { return .None }
-        let proven = true
-        for i in 0..found.len() {
+        let found = try {
+            smallest_clash(pool) { some =>
+                let group = added(some, after)
+                !group.is_empty() && try_within(repo, report, last, added(before, group), false, mut left)?.proves(.Works)?
+            }?
+        } catch {
+            NoAnswer {} => { return .None }
+            _ => ?
+        }
+        let proven = for i in 0..found.len() {
             let rest = without(found, i)
             // One agent failing alone is proven already.
             if rest.is_empty() && after.len() < 2 { continue }
             let answer = try_within(repo, report, last, added(added(before, rest), after), true, mut left)?
             if answer == .Unknown { return .None }
             // The first failure was bad luck. The pass is remembered, so the next search uses it.
-            if answer == .Works { proven = false; break }
-        }
+            if answer == .Works { break false }
+        } else { true }
         if proven { return .Some(found) }
     }
 }
@@ -178,7 +179,7 @@ priv fn waiting_for(repo: Repo, report: Report, last: Option<Report>, who: Vec<s
 
 priv fn in_one_list(steps: Vec<Vec<str>>) -> Vec<str> {
     let result: Vec<str> = []
-    for step in steps { result = added(result, step) }
+    for step in steps { result.append_cloned(step) }
     result
 }
 

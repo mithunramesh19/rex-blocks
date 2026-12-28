@@ -4,7 +4,7 @@ New here? Start with [the overview](../README.md). It shows what Sonar does and 
 This page is for setting it up on your own repo and reading what it shows.
 
 [Set it up](#set-it-up) · [Read the screen](#read-the-screen) · [When main moves on](#when-main-moves-on) ·
-[Merge in the right order](#merge-in-the-right-order) · [Same port](#when-two-agents-want-the-same-port) · [Get lost work back](#get-lost-work-back) ·
+[Lock files](#when-only-a-lock-file-conflicts) · [Merge in the right order](#merge-in-the-right-order) · [Same port](#when-two-agents-want-the-same-port) · [Get lost work back](#get-lost-work-back) ·
 [Stop clashes before they start](#stop-clashes-before-they-start) · [What it can miss](#what-it-can-miss)
 
 ## Set it up
@@ -83,6 +83,16 @@ Sonar tests the work again on the main it started from. If it passed there, Sona
 broke it, and tells the agent what to read and what to do.
 
 It names one change if it was running, or was run, after each merge. Otherwise it says which few it could be.
+
+## When only a lock file conflicts
+
+![Two agents each added a package to Vitess, and Git can't merge package-lock.json. table-sizes is merged first. The other agent runs the command Sonar gave it, and everything is clear.](demo/lock-file.gif)
+
+Two agents each add a package. Their code gets along, but both changed `package-lock.json`, and Git can't merge
+that. Nobody should fix it by hand, because npm writes that file.
+
+Sonar tells whoever merges second to let the tool write it again, and gives the command for that. It
+knows the lock files of npm, yarn, pnpm, Bun, Cargo, uv, Poetry and Bundler.
 
 ## Merge in the right order
 

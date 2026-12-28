@@ -494,3 +494,23 @@ test "an agent that main broke is told what to read, and isn't said to have fail
     let screen = shown(report, "checkout", 120, 34)
     assert screen.contains("! broken by main") && screen.contains("! search") && screen.contains("Passed until main got")
 }
+test "a conflict only in files that a tool writes comes with the way to write them again" {
+    assert how_to_rewrite(["package-lock.json"], "main") == "git merge main; git checkout --theirs -- package-lock.json && npm install && git add -- package-lock.json && git commit --no-edit"
+    assert how_to_rewrite(["web/yarn.lock", "api/v1/Cargo.lock"], "main").contains("&& (cd ./web && yarn install) && (cd ./api/v1 && cargo check) &&")
+    assert how_to_rewrite(["yarn.lock"], "$$(b)").is_empty()
+    for file in ["package.json", "my-package-lock.json", "go.sum", "a b/yarn.lock", "a;b/yarn.lock", "$$(b)/yarn.lock"] {
+        assert how_to_rewrite(["yarn.lock", "$file"], "main").is_empty()
+    }
+    assert how_to_rewrite([], "main").is_empty()
+    let clash = Problem { kind: .Clash, agents: ["a", "b"], conflict_files: ["yarn.lock"], reason: "" }
+    let report = asked_by("a", [clash])
+    assert exit_code(report) == 2 && report.next.contains("Once b's work is in main") && exit_code(asked_by("", report.problems)) == 1
+    // With c the tests fail, and with d another file conflicts. Neither is settled by writing yarn.lock again.
+    let mixed = Problem { kind: .Clash, agents: ["a", "b", "c"], center: "a", conflict_files: ["yarn.lock"], evidence: ["FAILED"], reason: "" }
+    let other = Problem { kind: .Clash, agents: ["a", "d"], conflict_files: ["app.py"], reason: "" }
+    for now in [asked_by("a", [mixed]), asked_by("a", [report.problems[0].clone(), other])] {
+        assert exit_code(now) == 1 && now.next.contains("fix your side")
+    }
+    let main = Problem { kind: .Conflicts, agents: ["a"], conflict_files: ["yarn.lock"], broken_by: "abc..def", reason: "" }
+    assert exit_code(asked_by("a", [main.clone()])) == 1 && asked_by("a", [main]).next.contains("yarn install")
+}

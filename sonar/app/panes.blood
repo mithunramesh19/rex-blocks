@@ -16,7 +16,7 @@ namespace sonar
 priv fn ask(args: Vec<str>) -> str needs { std.sys.Process } {
     // REX_BLOCK would limit the search to the session Sonar runs in.
     let all: Vec<str> = ["-u", "REX_BLOCK", "rex", "--autostart=false"]
-    for a in args { all.push(a.clone()) }
+    all.append_cloned(args)
     let answer = run_for(3, "env", move all, "", false) catch { Trouble { .. } => { return "{}" } }
     if answer.ok { answer.output.clone() } else { "{}" }
 }
@@ -36,12 +36,10 @@ pub fn agent_at(path: str, agents: Vec<Agent>) -> Option<u64> {
 
 priv fn all_blocks() -> Vec<RexBlock> needs { std.sys.Process } {
     let blocks: Vec<RexBlock> = []
-    let no_sessions = SessionList {}
-    let list = std.json.decode<SessionList>(ask(["ls", "--json"])) catch { std.json.Bad { .. } => no_sessions }
+    let list = std.json.decode<SessionList>(ask(["ls", "--json"])) ?? SessionList {}
     for session in list.sessions {
-        let none = BlockList {}
-        let more = std.json.decode<BlockList>(ask(["block", "ls", "-s", "${session.session_id}", "--json"])) catch { std.json.Bad { .. } => none }
-        for block in more.blocks { blocks.push(block.clone()) }
+        let more = std.json.decode<BlockList>(ask(["block", "ls", "-s", "${session.session_id}", "--json"])) ?? BlockList {}
+        blocks.append_cloned(more.blocks)
     }
     blocks
 }
@@ -53,12 +51,10 @@ pub fn add_panes(mut agents: Vec<Agent>) needs { std.sys.Process } {
         // Rex 1.0 doesn't say what kind of block it is. Its other blocks have no process to answer with.
         if !block.ui.is_empty() && !block.ui.contains("terminal") { continue }
         let id = block.block_id
-        let unknown = Processes {}
-        let running = std.json.decode<Processes>(ask(["block", "call", "-b", "$id", "process"])) catch { std.json.Bad { .. } => unknown }
+        let running = std.json.decode<Processes>(ask(["block", "call", "-b", "$id", "process"])) ?? Processes {}
         let process = running.foreground.clone() ?? running.child.clone() ?? RexProcess {}
         let .Some(i) = agent_at(process.cwd, agents) else { continue }
-        let silent = StatusList {}
-        let said = std.json.decode<StatusList>(ask(["block", "call", "-b", "$id", "program_status"])) catch { std.json.Bad { .. } => silent }
+        let said = std.json.decode<StatusList>(ask(["block", "call", "-b", "$id", "program_status"])) ?? StatusList {}
         // Sonar's own screen, opened in this agent's folder.
         if !said.records.is_empty() && said.records[0].app == "sonar" { continue }
         let status = if said.records.is_empty() { "" } else { printable(said.records[0].state) }

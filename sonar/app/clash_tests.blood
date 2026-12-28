@@ -86,7 +86,7 @@ test "main passes after every step of the merge order, for every way four agents
 test "when any order works, it costs one test run for each agent" {
     let everyone = ["agent $i" for i in 0..50u64]
     let runs: u64 = 0
-    let order = find_steps(everyone) { group => runs += 1; .Works }
+    let order = find_steps(everyone) { _ => runs += 1; .Works }
     assert runs == 50 && order.steps.len() == 50 && order.wrong.is_empty()
 }
 test "a search that has to stop keeps only the steps it tested, and says so" {
@@ -98,6 +98,21 @@ test "a search that has to stop keeps only the steps it tested, and says so" {
         assert order.stopped && order.wrong.is_empty()
         for i in 0..order.steps.len() { assert order.steps[i] == ["${49 - i}"] }
     }
+}
+test "a search that's cut short never guesses who has to go in together" {
+    // a and b only work together, and c only works after them.
+    let finished: u64 = 0
+    for tries in 0..20u64 {
+        let runs: u64 = 0
+        let order = find_steps(["a", "b", "c"]) { g =>
+            if runs == tries { .Unknown } else { runs += 1; says(g.contains("a") && g.contains("b")) }
+        }
+        let all_of_it = order.steps == [["a", "b"], ["c"]]
+        assert order.stopped != all_of_it
+        assert all_of_it || order.steps.is_empty() || order.steps == [["a", "b"]]
+        if all_of_it { finished += 1 }
+    }
+    assert finished > 0
 }
 priv fn says(works: bool) -> Answer { if works { .Works } else { .Breaks } }
 /// Whether everyone from the lowest number up to 49 is there.
