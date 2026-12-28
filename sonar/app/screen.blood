@@ -11,6 +11,8 @@ priv const WAIT: batatui.Color = .Rgb(255, 196, 92)
 priv const BAD: batatui.Color = .Rgb(255, 88, 96)
 priv const AGAINST: batatui.Color = .Rgb(255, 140, 66)
 priv const UNSURE: batatui.Color = .Rgb(196, 160, 255)
+/// A spark that runs along a clash's lines.
+priv const HOT: batatui.Color = .Rgb(255, 232, 224)
 /// For what Sonar noticed but nothing proved wrong. Pale, so that it never looks like a verdict.
 priv const NOTED: batatui.Color = .Rgb(168, 204, 232)
 /// With more agents than this, only the ones worth looking at get their name on the sonar.
@@ -61,19 +63,25 @@ priv fn status_words(agent: Agent) -> str {
     match agent.status { "" => "open", "blocked" => "needs you", other => other.clone() }
 }
 
+/// How far along its line a spark is, out of `steps`. In between, it rests for as long as it ran.
+priv fn spark_at(tick: u64, steps: u64) -> u64 { tick % (steps * 2) }
+
 /// A curved line between two agents: thick for a clash, dotted for something noticed. It bends so
-/// that it misses main, and to the other side if `a` and `b` are swapped. Gives back its middle.
-priv fn draw_curve(mut canvas: batatui.Canvas, a: batatui.Point, b: batatui.Point, color: batatui.Color, dotted: bool) -> batatui.Point {
+/// that it misses main, and to the other side if `a` and `b` are swapped. In a clash, a spark leaves
+/// each agent and they meet in the middle. Gives back that middle.
+priv fn draw_curve(mut canvas: batatui.Canvas, a: batatui.Point, b: batatui.Point, color: batatui.Color, dotted: bool, tick: u64) -> batatui.Point {
     let bend = batatui.point((a.x + b.x) / 2.0 + (a.y - b.y) * 0.3, (a.y + b.y) / 2.0 + (b.x - a.x) * 0.3)
     let middle = a
     let from = a
+    let spark = spark_at(tick, 12)
     for i in 1..=24u64 {
         let t = i.to_f64() / 24.0
         let s = 1.0 - t
         let to = batatui.point(s * s * a.x + 2.0 * s * t * bend.x + t * t * b.x, s * s * a.y + 2.0 * s * t * bend.y + t * t * b.y)
         let shifts: Vec<f64> = if !dotted { [-0.012, 0.0, 0.012] } else if i % 2 == 0 { [0.0] } else { [] }
+        let shade = if !dotted && spark < 12 && (i == spark + 1 || i == 24 - spark) { HOT } else { color }
         for shift in shifts {
-            canvas.segment(batatui.point(from.x + shift, from.y), batatui.point(to.x + shift, to.y), color, .None)
+            canvas.segment(batatui.point(from.x + shift, from.y), batatui.point(to.x + shift, to.y), shade, .None)
         }
         if i == 12 { middle = to }
         from = to
@@ -83,7 +91,7 @@ priv fn draw_curve(mut canvas: batatui.Canvas, a: batatui.Point, b: batatui.Poin
 
 /// Dashed lines from one agent to each agent it breaks with. The others aren't joined, because
 /// nothing here says that they break with each other. Gives back the label.
-priv fn draw_against_many(mut canvas: batatui.Canvas, report: Report, p: Problem, places: Vec<batatui.Point>) -> str {
+priv fn draw_against_many(mut canvas: batatui.Canvas, report: Report, p: Problem, places: Vec<batatui.Point>, tick: u64) -> str {
     let from = batatui.point(0.0, 0.0)
     for i in 0..places.len() { if report.agents[i].name == p.center { from = places[i] } }
     for i in 0..places.len() {
@@ -92,7 +100,7 @@ priv fn draw_against_many(mut canvas: batatui.Canvas, report: Report, p: Problem
         for dash in 0..12u64 { for shift in [-0.012f64, 0.0, 0.012] {
             let start = (dash * 2).to_f64()
             canvas.segment(batatui.point(from.x + step.x * start + shift, from.y + step.y * start),
-                batatui.point(from.x + step.x * (start + 1.0) + shift, from.y + step.y * (start + 1.0)), AGAINST, .None)
+                batatui.point(from.x + step.x * (start + 1.0) + shift, from.y + step.y * (start + 1.0)), if dash == spark_at(tick, 12) { HOT } else { AGAINST }, .None)
         } }
     }
     " ${short_name(p.center)} against ${p.agents.len() - 1} "
@@ -171,6 +179,13 @@ priv fn draw_sonar(report: Report, selected: str, tick: u64, area: batatui.Rect,
         let agent = report.agents[i]
         if report.testing.contains(agent.name) {
             canvas.segment(center, places[i], WAIT, .None)
+            // Rings spread from the agents in the test run, as from something a sonar hits.
+            if report.testing.len() <= ROOM_FOR_NAMES {
+                let age = tick % 16
+                let fade = 16 - age
+                canvas.circle(places[i], 0.05 + age.to_f64() * 0.014,
+                    .Rgb((16 + fade * 14).to_u8(), (20 + fade * 10).to_u8(), (22 + fade * 4).to_u8()))
+            }
         } else if report.fit.contains(agent.name) {
             canvas.segment(center, places[i], .Rgb(36, 110, 82), .None)
         }
@@ -180,25 +195,31 @@ priv fn draw_sonar(report: Report, selected: str, tick: u64, area: batatui.Rect,
     // Drawn before the clashes, so that a red line is never covered.
     for n in report.noticed {
         let ends = [places[i] for i in 0..count if n.agents.contains(report.agents[i].name)]
-        if ends.len() == 2 { notes.push((draw_curve(mut canvas, ends[1], ends[0], NOTED, true), n.label.clone())) }
+        if ends.len() == 2 { notes.push((draw_curve(mut canvas, ends[1], ends[0], NOTED, true, tick), n.label.clone())) }
     }
     let groups: u64 = 0
     for p in report.problems {
         if p.kind != .Clash { continue }
         if !p.center.is_empty() {
             groups += 1
-            labels.push((center, groups, draw_against_many(mut canvas, report, p, places), AGAINST))
+            labels.push((center, groups, draw_against_many(mut canvas, report, p, places, tick), AGAINST))
             continue
         }
         let clashing = [places[i] for i in 0..count if p.agents.contains(report.agents[i].name)]
         if clashing.len() == 2 {
-            labels.push((draw_curve(mut canvas, clashing[0], clashing[1], BAD, false), 0, " break together ", BAD))
+            labels.push((draw_curve(mut canvas, clashing[0], clashing[1], BAD, false, tick), 0, " break together ", BAD))
             continue
         }
         // A line between two of three agents would say that those two break, and they don't.
         // So a larger group meets at main instead.
         for a in clashing {
             for shift in [-0.012f64, 0.0, 0.012] { canvas.segment(batatui.point(shift, 0.0), batatui.point(a.x + shift, a.y), BAD, .None) }
+            let spark = spark_at(tick, 12)
+            if spark < 12 {
+                let near = (12 - spark).to_f64() / 12.0
+                let far = (11 - spark).to_f64() / 12.0
+                canvas.segment(batatui.point(a.x * near, a.y * near), batatui.point(a.x * far, a.y * far), HOT, .None)
+            }
         }
         groups += 1
         labels.push((center, groups, " break as a group of ${clashing.len()} ", BAD))

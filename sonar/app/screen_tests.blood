@@ -93,6 +93,33 @@ test "clicking a clash around one agent chooses that agent, who is in no other c
     let row = rows.find_index { line => line.contains("d against") } ?? 0
     assert agent_under(spots, 100, row) == .Some("d")
 }
+test "motion never hides a word" {
+    for one in [sample(), crowd()] {
+        let report = one.clone()
+        report.testing = ["checkout", "agent-3"]
+        for tick in 0..48u64 {
+            let frame = batatui.Terminal {}.frame(batatui.rect(0, 0, 120, 34))
+            let _ = draw(report, "checkout", tick, 0, mut frame.buffer)
+            let screen = frame.buffer.plain()
+            for p in report.problems { for name in p.agents { assert screen.contains(name) } }
+            if report.agents.len() == 2 { assert screen.contains(" break together ") }
+        }
+    }
+}
+priv fn cells_of(report: Report, tick: u64, color: batatui.Color) -> u64 {
+    let frame = batatui.Terminal {}.frame(batatui.rect(0, 0, 120, 34))
+    let _ = draw(report, "", tick, 0, mut frame.buffer)
+    frame.buffer.cells.count { c => c.style.fg == color }
+}
+test "sparks run along a clash and then rest, and rings spread from an agent being tested" {
+    let report = sample()
+    assert cells_of(report, 2, HOT) > 0 && cells_of(report, 14, HOT) == 0
+    // The first ring's color, right after it starts.
+    let ring = batatui.Color.Rgb(240, 180, 86)
+    assert cells_of(report, 0, ring) == 0
+    report.testing = ["checkout"]
+    assert cells_of(report, 0, ring) > 0
+}
 test "a narrow pane keeps the facts and drops the sonar" {
     let screen = shown(sample(), "checkout", 60, 20)
     assert screen.contains("✕ CLASH") && screen.contains("ImportError")
