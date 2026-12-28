@@ -269,6 +269,18 @@ priv fn clean_copy(repo: Repo, tree: str) -> str needs { std.sys.Process } fails
     folder
 }
 
+/// What Go prints for a package or test that passed, and TAP for a test. These come in order, so in
+/// a big repo hundreds can follow the error. Most other tools repeat their errors at the end.
+priv const PASSING: str = "^ok[[:space:]]+[^[:space:]]+[[:space:]]+([0-9.]+s|[(]cached[)])|^[?][[:space:]]+[^[:space:]]+[[:space:]]+.no test files.$$|^ *--- PASS: [^[:space:]]+ [(][0-9.]+s[)]$$|^PASS$$|^ok [0-9]+( |$$)"
+
+/// The end of what the tests printed, without the lines about what passed unless that's all there is.
+priv fn evidence_in(log: str, folder: str) -> Vec<str> needs { std.sys.Process } fails { Trouble } {
+    let telling = run("sh", ["-c", "LC_ALL=C grep -avE \"$$2\" \"$$1\" | tail -c 65536", "sh", "$log", PASSING], "/", false)?.output
+    let lines = last_lines(telling.replace("$folder/", ""), 12)
+    if !lines.is_empty() { return lines }
+    last_lines(run("tail", ["-c", "65536", "$log"], "/", false)?.output.replace("$folder/", ""), 12)
+}
+
 /// Runs the tests on exactly these files and remembers the result.
 priv fn run_tests(repo: Repo, tree: str) -> Tested needs { std.sys.Process, std.sys.Fs } fails { Trouble } {
     let folder = clean_copy(repo, tree)?
@@ -282,8 +294,7 @@ priv fn run_tests(repo: Repo, tree: str) -> Tested needs { std.sys.Process, std.
     let done = run_for(repo.seconds, "env", ["-u", "GIT_DIR", "-u", "GIT_WORK_TREE", "-u", "GIT_INDEX_FILE",
         "sh", "-c", KEEP_OUTPUT, "sh", "$group", "${repo.test_command}", "$log"], folder, true)?
     must("sh", ["-c", STOP_TESTS, "sh", "${repo.scratch}"])?
-    let said = run("tail", ["-c", "65536", "$log"], "/", false)?.output
-    let tested = Tested { test_command: repo.test_command.clone(), passed: done.ok, code: done.code, evidence: last_lines(said.replace("$folder/", ""), 12) }
+    let tested = Tested { test_command: repo.test_command.clone(), passed: done.ok, code: done.code, evidence: evidence_in(log, folder)? }
     must("rm", ["-f", "$log"])?
     remember(repo, tree, tested)?
     tested

@@ -622,6 +622,28 @@ class Shop(InShop):
         self.set_tests("head -c 1000000 /dev/zero | tr '\\0' a; false")
         self.assertEqual([len(line) for line in self.sonar(code=1)["problems"][0]["evidence"]], [300])
 
+    def test_the_evidence_is_the_error_and_not_what_passed_after_it(self):
+        # Go prints a line for every package, in order, so the error can be hundreds of lines up.
+        said = ["# shop/till", "till/till.go:6:9: undefined: Total", "FAIL shop/till [build failed]", "FAIL"]
+        passed = ["ok  \tshop/zoo{0}\t(cached)", "ok  \tshop/zoo{0}\t0.012s", "?   \tshop/zoo{0}\t[no test files]",
+                  "    --- PASS: TestZoo{0} (0.00s)", "ok {0} - zoo"]
+        for line in passed:
+            with self.subTest(line):
+                output = pathlib.Path(self.root, "output")
+                output.write_text("\n".join([*said[:3], *(line.format(i) for i in range(5000)), said[3]]) + "\n")
+                self.set_tests(f"cat {output}; false")
+                self.assertEqual(self.sonar(code=1)["problems"][0]["evidence"], said)
+
+    def test_the_evidence_keeps_a_line_that_only_looks_like_a_pass(self):
+        said = ["=== RUN   TestStuck", "ok but the total was 3", "PASS 10 FAIL 1", "FAILED t.py::t - expected PASSED", "Error: waiting... ok", "not ok 2 - till"]
+        pathlib.Path(self.root, "output").write_text("\n".join(said) + "\n")
+        self.set_tests(f"cat {self.root}/output; false")
+        self.assertEqual(self.sonar(code=1)["problems"][0]["evidence"], said)
+
+    def test_the_evidence_shows_passing_lines_if_there_is_nothing_else(self):
+        self.set_tests("echo ok 1; false")
+        self.assertEqual(self.sonar(code=1)["problems"][0]["evidence"], ["ok 1"])
+
     def test_leaves_its_temporary_folder_out_of_the_evidence(self):
         # On a Mac the usual temporary folder is a link, and tests print the real path.
         os.mkdir(self.root + "/real")
