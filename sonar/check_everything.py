@@ -1163,14 +1163,20 @@ sys.exit(code)
         with self.watch() as report:
             while report()["verdict"] != "Clear":
                 pass
-            time.sleep(8)
             log.write_text("")
-            time.sleep(20)
+            time.sleep(30)
         self.wait_until(lambda: not self.running(self.root + "/slow/git"), "The slow Git is still running")
         calls = sorted(tuple(map(float, line.split())) for line in log.read_text().splitlines())
-        busy = sum(end - start for start, end in calls) / (calls[-1][1] - calls[0][0])
-        self.assertGreater(len(calls), 20)
-        self.assertLess(busy, 0.33)
+        # Calls less than 0.9 seconds apart belong to one look. Each rest is compared with the look before it.
+        looks = [list(calls[0])]
+        for start, end in calls[1:]:
+            if start - looks[-1][1] < 0.9:
+                looks[-1][1] = max(looks[-1][1], end)
+            else:
+                looks.append([start, end])
+        self.assertGreater(len(looks), 2)
+        for (start, end), (next_start, _) in zip(looks, looks[1:]):
+            self.assertGreaterEqual(next_start - end, 2 * (end - start))
 
     def test_watch_notices_a_moved_folder_without_testing_again(self):
         count = pathlib.Path(self.root, "count")
