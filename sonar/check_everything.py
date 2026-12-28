@@ -269,6 +269,55 @@ class Shop(InShop):
         self.set_tests("test ! -e cache && mkdir cache && touch cache/left && chmod -w cache")
         self.assertEqual(self.sonar()["verdict"], "Clear")
 
+    def test_every_run_starts_clean_whatever_the_last_one_did(self):
+        # Runs share a folder, so each of these has to be undone. `lib` is a real folder in main.
+        self.fix_the_clash()
+        self.sh("mkdir lib && echo real > lib/a && echo '*.out' > .gitignore && git add . && git commit -qm lib")
+        outside = pathlib.Path(self.root, "outside")
+        outside.mkdir()
+        (outside / "a").write_text("mine")
+        mode = (outside / "a").stat().st_mode
+        # The first run writes down what a new copy looks like, and the others compare. The agents' own
+        # files differ, but they're all .py.
+        look = "{ ls -Ap | grep -v '[.]py$'; ls -ld . lib | cut -c1-10; ls -Aln lib | cut -c1-10; ls -A lib; cat lib/a; }"
+        for mess in ("echo changed > lib/a", "echo fake > lib/a", "rm lib/a", "chmod 444 lib/a", "touch made.out", "mkdir empty",
+                     "git init -q", "git init -q lib", f"rm -r lib && ln -s {outside} lib", f"ln {outside}/a linked", "rm lib/a && mkdir lib/a && touch lib/a/b",
+                     "chmod 700 lib", "chmod 500 lib", "chmod 500 .", "mkfifo pipe", "mkdir LIB && touch LIB/a",
+                     "python3 -c 'import socket; socket.socket(socket.AF_UNIX).bind(\"db\")'",
+                     f"cd .. && rm -r $OLDPWD && ln -s {outside} $OLDPWD", "cd .. && rm -r $OLDPWD", "cd .. && rm -r $OLDPWD && touch $OLDPWD"):
+            with self.subTest(mess):
+                new = pathlib.Path(self.root, "new")
+                new.unlink(missing_ok=True)
+                self.set_tests(f"{look} > ../look; test -e {new} || cp ../look {new}; cmp ../look {new} && {mess}")
+                self.assertEqual(self.sonar()["verdict"], "Clear")
+                self.assertEqual(((outside / "a").read_text(), (outside / "a").stat().st_mode), ("mine", mode))
+
+    def test_line_endings_follow_each_agents_own_settings(self):
+        # Git doesn't rewrite a file when only the settings about it change.
+        self.fix_the_clash()
+        self.sh("mkdir docs && echo hello > docs/notes && git add docs && git commit -qm notes")
+        self.sh("mkdir docs && echo 'notes text eol=crlf' > docs/.gitattributes", "search")
+        self.set_tests("test $(wc -c < docs/notes) = $(test -e docs/.gitattributes && echo 7 || echo 6)")
+        self.assertEqual(self.sonar()["verdict"], "Clear")
+
+    def test_an_empty_submodule_is_empty_in_every_run(self):
+        # Git's own cleaning never looks inside one.
+        self.fix_the_clash()
+        self.sh("git update-index --add --cacheinfo 160000,$(git rev-parse HEAD),parts && mkdir parts && git commit -qm parts")
+        self.set_tests("test -z \"$(ls parts)\" && touch parts/left")
+        self.assertEqual(self.sonar()["verdict"], "Clear")
+
+    def test_writes_only_the_files_that_differ(self):
+        # In a big repo, making and deleting every file for each run takes longer than the tests.
+        self.fix_the_clash()
+        seen = pathlib.Path(self.root, "seen")
+        # No agent edits .gitignore. The time it last changed is there because a new file can get an old one's number.
+        self.set_tests(f"python3 -c 'import os; f = os.stat(\".gitignore\"); print(os.getcwd(), f.st_ino, f.st_ctime_ns)' >> {seen}")
+        self.sonar()
+        runs = seen.read_text().splitlines()
+        self.assertGreater(len(runs), 3)
+        self.assertEqual(len(set(runs)), 1, runs)
+
     def test_each_run_cleans_up_after_itself(self):
         # Only this run's own list of files may be there, or a long `sonar watch` would fill the disk.
         self.set_tests("test $(ls .. | grep -c '^run.*index$') = 1")
@@ -591,6 +640,28 @@ class Shop(InShop):
     def test_keeps_evidence_short(self):
         self.set_tests("head -c 1000000 /dev/zero | tr '\\0' a; false")
         self.assertEqual([len(line) for line in self.sonar(code=1)["problems"][0]["evidence"]], [300])
+
+    def test_the_evidence_is_the_error_and_not_what_passed_after_it(self):
+        # Go prints a line for every package, in order, so the error can be hundreds of lines up.
+        said = ["# shop/till", "till/till.go:6:9: undefined: Total", "FAIL shop/till [build failed]", "FAIL"]
+        passed = ["ok  \tshop/zoo{0}\t(cached)", "ok  \tshop/zoo{0}\t0.012s", "?   \tshop/zoo{0}\t[no test files]",
+                  "    --- PASS: TestZoo{0} (0.00s)", "ok {0} - zoo"]
+        for line in passed:
+            with self.subTest(line):
+                output = pathlib.Path(self.root, "output")
+                output.write_text("\n".join([*said[:3], *(line.format(i) for i in range(5000)), said[3]]) + "\n")
+                self.set_tests(f"cat {output}; false")
+                self.assertEqual(self.sonar(code=1)["problems"][0]["evidence"], said)
+
+    def test_the_evidence_keeps_a_line_that_only_looks_like_a_pass(self):
+        said = ["=== RUN   TestStuck", "ok but the total was 3", "PASS 10 FAIL 1", "ok 3 of 4, 1 failed", "FAILED t.py::t - expected PASSED", "Error: waiting... ok", "not ok 2 - till"]
+        pathlib.Path(self.root, "output").write_text("\n".join(said) + "\n")
+        self.set_tests(f"cat {self.root}/output; false")
+        self.assertEqual(self.sonar(code=1)["problems"][0]["evidence"], said)
+
+    def test_the_evidence_shows_passing_lines_if_there_is_nothing_else(self):
+        self.set_tests("echo ok 1; false")
+        self.assertEqual(self.sonar(code=1)["problems"][0]["evidence"], ["ok 1"])
 
     def test_leaves_its_temporary_folder_out_of_the_evidence(self):
         # On a Mac the usual temporary folder is a link, and tests print the real path.

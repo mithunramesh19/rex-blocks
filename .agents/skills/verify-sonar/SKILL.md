@@ -15,7 +15,7 @@ Sonar in a real Rex pane and checks that:
 
 1. The screen names the two agents.
 2. `sonar --json` tells one of them about it, in that agent's own folder.
-3. Choosing that agent and pressing Enter opens its pane.
+3. Choosing that agent and pressing o opens its pane.
 4. After that agent's fix, the open screen turns to all clear, and so does its `sonar --json`.
 
 The shop is in a temporary folder with its own Rex server, so your sessions and other repos aren't
