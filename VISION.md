@@ -24,6 +24,7 @@ Sonar can already show these conflicts:
 - One agent's work breaks with each of several others'.
 - An agent's work fails by itself, or Git can't merge it with main.
 - Agents want the same port, so one tries out another's work.
+- A change to main broke an agent's work.
 - An agent's work fails only because it needs another agent's unfinished work, or the work only fits in one order.
 
 These are still to add. A number is a closed pull request that already tries it. Its branch is kept, but
@@ -32,7 +33,6 @@ it has to be joined with main by hand. The list isn't final.
 - Agents share one folder and wipe each other's edits #47 #48
 - An agent on another computer pushed work that clashes #46
 - A forced push removed someone's commits #49
-- A change to main broke an agent's work #45
 - Work in separate repos doesn't fit together, such as a backend and its frontend
 
 # Next
