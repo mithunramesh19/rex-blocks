@@ -6,7 +6,7 @@ namespace sonar
 pub enum Fit { Fine, Broken, Unknown }
 
 /// The step that broke it is after `from`, and no later than `to`.
-pub struct Span { pub from: u64, pub to: u64 }
+pub struct StepSpan { pub from: u64, pub to: u64 }
 
 /// Finds which step of main broke an agent's work. The work fits step 0, where the agent started,
 /// and doesn't fit the last one. Nothing here touches Git.
@@ -17,8 +17,8 @@ pub struct Span { pub from: u64, pub to: u64 }
 ///
 /// shortcut: it looks at 20 steps, because Git needs about 20 ms for each, for each failing agent in each
 /// check. Further back the span is wider than it has to be, and still right. Remember spans if that matters.
-pub fn find_step(count: u64, fit: u64 -> Fit fails E) -> Span fails E {
-    let span = Span { from: count - 2, to: count - 1 }
+pub fn find_step(count: u64, fit: u64 -> Fit fails E) -> StepSpan fails E {
+    let span = StepSpan { from: count - 2, to: count - 1 }
     let gap = false
     let looks: u64 = 20
     while span.from > 0 {
