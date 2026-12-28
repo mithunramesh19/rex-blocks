@@ -87,7 +87,10 @@ screen.
   - If a commit left nothing unfinished behind and took in more than one file, `files` names what's in it. The notice ends with
     the next commit. Sonar can't tell whose files they are, so it also names a commit in which one agent
     finished work of its own.
-  - Both need the screen or `sonar watch`, and are only noticed while more than one agent is there.
+  - If an edit was undone, made again and undone again within 15 minutes, `reason` has both versions. Stop editing that
+    line and ask the person which one is right. Edits that come and go between two looks aren't seen, and
+    neither is one that changes a bit each time.
+  - All three need the screen or `sonar watch`, and are only noticed while more than one agent is there.
 - `SameNumber` and `SameName`: new `files` that Git keeps side by side, but that take one number or are one
   file on a Mac. Rename your own.
 - `RemovedTest`: this agent took tests out of `files`, and its work fails them. If nobody asked you to change
@@ -250,6 +253,7 @@ each other's plan.
 | [databases.blood](app/databases.blood) | Notices agents that use one database |
 | [panes.blood](app/panes.blood) | Asks Rex which pane each agent is in, and whether it needs you |
 | [shared.blood](app/shared.blood) | Notices a switched branch, or a commit that took in everything, in a folder that agents share |
+| [undone.blood](app/undone.blood) | Notices an edit that agents in one folder keep undoing |
 | [lost.blood](app/lost.blood) | Notices when unfinished work, or the folder it was in, disappears |
 | [dropped.blood](app/dropped.blood) | Notices commits that went missing from a branch, and main moving back |
 | [report.blood](app/report.blood) | The facts, as JSON |

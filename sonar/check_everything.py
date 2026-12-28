@@ -2022,15 +2022,17 @@ sys.exit(code)
             until(lambda r: r["noticed"] and "took in" not in str(r["noticed"]))
 
     def test_ordinary_steps_in_a_shared_folder_are_not_mix_ups(self):
-        self.two_agents_in(self.shop + "/search")
         self.sh("echo '# up' >> prices.py; echo '# up' | cat - search.py > new; mv new search.py; git commit -qam Upstream; git branch -q src")
-        steps = {
+        self.are_not_mix_ups({
             "stashed, then took main's commit": "git stash -q; git merge -q --ff-only main; git stash pop -q",
             "started a branch after committing": "for f in search.py test_shop.py; do git commit -qm $f $f; done; git switch -q -c next; echo '# n' >> search.py",
             "two careful commits": "echo 1 > a.txt; echo 1 > b.txt; git add search.py; git commit -qm A; git add a.txt b.txt; git commit -qm B",
             "left main's old commit and came back": "git checkout -q --detach; echo '# d' >> search.py; git switch -q next",
             "rebased": "git commit -qam d; git rebase -q --force-rebase main; echo '# r' >> search.py",
-        }
+        })
+
+    def are_not_mix_ups(self, steps):
+        self.two_agents_in(self.shop + "/search")
         with self.answers() as until:
             until(lambda r: self.shared_folders(r["noticed"]))
             for i, (title, step) in enumerate(steps.items()):
@@ -2040,6 +2042,14 @@ sys.exit(code)
                     self.sh(f"echo 1 > new{i}.txt", "pricing")
                     shared = [n for n in until(lambda r: f"new{i}.txt" in str(r["agents"]))["noticed"] if n["kind"] == "SharedFolder"]
                     self.assertEqual([n["files"] for n in shared], [[]], shared)
+
+    def test_going_back_and_forth_in_a_shared_folder_is_not_an_argument(self):
+        self.sh("git branch src")
+        self.are_not_mix_ups({
+            "looked at another branch and came back, twice": "for f in search.py test_shop.py; do git commit -qm $f $f; done; for i in 1 2; do git switch -q src; sleep 2; git switch -q search; sleep 2; done",
+            "stashed one file and popped it": "sed -i 's/word/term/' search.py; sleep 2; git stash push -q -- search.py; sleep 2; git stash pop -q; sleep 2; git commit -qm term search.py",
+            "stashed and popped, twice": "echo '# e' >> search.py; for i in 1 2; do git stash -q; sleep 2; git stash pop -q; sleep 2; done",
+        })
 
     def test_a_commit_that_left_a_new_file_in_the_main_folder_is_fine(self):
         self.two_agents_in(self.shop + "/main")
@@ -2076,6 +2086,22 @@ sys.exit(code)
             until(lambda r: not r["noticed"])
             self.rex.open(self.shop + "/search", "working")
             until(lambda r: "(Better)" in str(r["noticed"]))
+
+    def test_watch_says_when_agents_keep_undoing_each_other(self):
+        self.two_agents_in(self.shop + "/search")
+        with self.answers() as until:
+            until(lambda r: self.shared_folders(r["noticed"]))
+            def price(old, new, i):
+                self.edit("search", "prices.py", f'"tea": {old}', f'"tea": {new}')
+                # Work elsewhere in the same file doesn't hide it.
+                self.sh(f"echo '# {i}' >> prices.py; echo 1 > new{i}.txt", "search")
+                return until(lambda r: f"new{i}.txt" in str(r["agents"]))["noticed"]
+            for i, (old, new) in enumerate([(4, 5), (5, 6), (6, 5), (5, 6)]):  # taken out to see a test fail, and put back
+                self.assertNotIn("undone", str(price(old, new, i)))
+            [notice] = price(6, 5, 4)
+            self.assertIn("An edit in prices.py keeps being undone and made again", notice["reason"])
+            self.assertIn('"tea": 5', notice["reason"])
+            self.assertEqual((notice["agents"], notice["files"]), (["search"], ["prices.py"]))
 
     def test_one_agent_alone_may_switch_and_commit(self):
         self.stays_silent("search", {
