@@ -69,6 +69,8 @@ as all clear, and never blames an agent for it.
 | --- | --- | --- |
 | `✕` red | These agents pass alone and break together, or main fails | You, or the agents named |
 | `!` yellow | One agent fails by itself, or conflicts with main | That agent |
+| `!` yellow, "needs others" | Fails alone and passes with work others haven't merged yet. The reason says what to merge first | You, by merging that first |
+| `1`, `2`, `3` green | With [merge order](#merge-in-the-right-order) on: the order to merge in | You |
 | `?` purple | No answer: the tests hung, were killed or couldn't start, or Git couldn't read a folder | You |
 | `~` grey | Failed, then passed on the same files. Counted as passing | Nobody yet |
 
@@ -83,11 +85,28 @@ Sonar's tab also shows that you're needed when there's a clash, main fails or
 it can't check anyone. One agent
 failing by itself doesn't do that, because it's normal in the middle of the work.
 
+## Merge in the right order
+
+"They work together" is about the end result. Main can still break on the way there. Say `a` renames a
+function, `b` calls the old name, and `c` keeps the old name working. All three fit, but main breaks if `b`
+is merged right after `a`. To have Sonar find an order that works:
+
+```sh
+git config sonar.order true
+```
+
+It tests main after each merge, so it only gives an order that passed at every step: `a`, then `c`, then `b`.
+Agents that can't go one by one share a step and have to land together. Other orders may work too.
+
+This is off by default because it costs about one more test run for each agent, and most edits mean doing
+it again. It stops after 10 runs plus 3 for each agent, and says so. With it off, `Clear` doesn't promise
+that every order works.
+
 ## For agents
 
 Run `sonar --json` in your worktree before you say you're done. In your worktree, the exit code is only
-about your work: 0 if it passes together with everyone's, 1 if it breaks something, and 2 if Sonar couldn't
-check it, or couldn't check it with everyone's. **2 doesn't mean your code is wrong. Don't change code because of
+about your work: 0 if it passes together with everyone's, 1 if it breaks something, and 2 if it's waiting for
+someone else's work, or Sonar couldn't check it, or couldn't check it with everyone's. **2 doesn't mean your code is wrong. Don't change code because of
 it.** In the main folder, the exit code is about everyone: 0 only if nothing is wrong.
 
 | Field | Meaning |
@@ -97,8 +116,11 @@ it.** In the main folder, the exit code is about everyone: 0 only if nothing is 
 | `not_tested_with` | If your work passes: the agents it hasn't been tested with, because they have a problem of their own. You may still clash with them |
 | `verdict` | For everyone: `Clear`, `Clash`, `NotReady`, `MainBroken` or `CouldNotCheck` |
 | `summary` | Everything in a sentence or two |
-| `problems` | Each has a `kind`, the `agents` it's about, a `reason`, and `evidence` (the end of the test output) or `conflict_files`. The kinds are `Clash`, `Conflicts` (with main), `Fails` (alone), `CouldNotCheck` and `Flaky`. No `agents` means it's about main or the computer. If main is flaky, `agents` has main's name |
+| `problems` | Each has a `kind`, the `agents` it's about, a `reason`, and `evidence` (the end of the test output) or `conflict_files`. The kinds are `Clash`, `Conflicts` (with main), `Fails` (alone), `Waits`, `CouldNotCheck` and `Flaky`. `Waits` means they fail alone and pass with the work of the agents in `needs`, or with each other's if `needs` is empty. `merge_first` puts `needs` in an order that keeps main passing. If that's empty, they all have to land together. No `agents` means it's about main or the computer. If main is flaky, `agents` has main's name |
 | `fit` | The agents whose work passes when it's all combined |
+| `merge_order` | If `sonar.order` is on: `fit` in steps, with main passing after each one |
+| `wrong_order` | An order that Sonar saw break main. Empty if it didn't come across one |
+| `order_stopped` | Sonar reached its limit, so `merge_order` isn't complete |
 | `agents` | Each agent's `folder`, `changed_files`, and how its work does `alone` |
 
 If you're in a clash, read the other agent's changed files in its `folder`. Fix the problem in your
@@ -160,6 +182,8 @@ agents have to run on the same computer as the Rex server.
    finally one, until only the agents that matter remain. The group it names breaks, and leaving any
    one of them out makes the others pass.
    Then it sets that group aside and checks the rest, until everyone left works together.
+5. **Look for who's waiting.** It tests each agent that failed alone again, with everyone who works together.
+   If that passes, the agent isn't broken: Sonar finds whose work it needs, and what to merge first.
 
 Agents can all run Sonar at the same moment. Only one test run happens at a time in each repo, so
 tests that need a fixed port or a lot of memory don't get in each other's way. The other Sonars wait,
@@ -171,8 +195,9 @@ again. You can delete that folder at any time.
 | File | Job |
 | --- | --- |
 | [clash.blood](app/clash.blood) | Finds the agents that matter (step 4) |
+| [order.blood](app/order.blood) | Finds who's waiting for whom, and the order to merge in (step 5) |
 | [repo.blood](app/repo.blood) | Saves, merges and tests work with Git (steps 1 to 3) |
-| [check.blood](app/check.blood) | Runs the four steps in order, and repeats them when files change |
+| [check.blood](app/check.blood) | Runs the five steps in order, and repeats them when files change |
 | [panes.blood](app/panes.blood) | Asks Rex which pane each agent is in, and whether it needs you |
 | [report.blood](app/report.blood) | The facts, as JSON |
 | [screen.blood](app/screen.blood) | Draws the facts |
@@ -213,11 +238,14 @@ which Docker uses on Apple silicon Macs, but nobody has tried them here.
 - **If everyone's work hangs when combined, it doesn't look for who's responsible.** Each step of that
   search could hang too.
 - **An agent is in one clash at a time.** Fix that one and any other it's in appears.
+- **It can miss that an agent is waiting.** If the work it needs is in a clash or broken, it shows as
+  failing. So do two agents that need each other, while anyone else is broken.
 - **It only sees this repo's worktrees.** Agents that share a folder count as one, and separate clones
   are missed.
 - **Main is whatever branch the main folder is on.** Changes there are left out until they're
   committed, and `summary` says so. Agents working there need a worktree to be checked.
 - **It has to write to the repo's `.git`.** An agent in a sandbox that forbids this can't run it.
+- **Every agent that fails alone costs one more test run,** to see whether it's only waiting.
 - **Every check starts from a clean copy,** so slow installs make slow checks. In our trials, three
   agents took 5 test runs when all was clear and 8 when two clashed. Eight agents took 10 and 14.
 - **Submodules are left empty,** and so are repos inside the repo.

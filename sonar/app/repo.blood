@@ -15,6 +15,8 @@ pub struct Repo {
     pub test_command: str
     /// How long one test run may take.
     pub seconds: u64
+    /// Whether to look for an order to merge in. It costs about one test run for each agent.
+    pub order: bool
     /// The folder Sonar was started in.
     pub here: str
     /// Whether `here` is an agent's worktree and not the main one. Comparing folders isn't enough:
@@ -100,6 +102,7 @@ pub fn open_repo(folder: str, scratch: str) -> Repo needs { std.sys.Process } fa
     let git_folder = git(folder, "", ["rev-parse", "--path-format=absolute", "--git-common-dir"])?
     Repo {
         seconds, uncommitted
+        order: git_status(folder, "", ["config", "--type=bool", "sonar.order"])?.output.trim() == "true"
         git_folder: git_folder.clone()
         in_worktree: git(folder, "", ["rev-parse", "--path-format=absolute", "--git-dir"])? != git_folder
         branch: git(main_folder, "", ["rev-parse", "--abbrev-ref", "HEAD"])?

@@ -45,9 +45,9 @@ pub struct Agent {
     pub snapshot: str = ""
 }
 
-/// What kind of problem it is, worst first. The first three are about code. The last two aren't.
+/// What kind of problem it is, worst first. The first four are about code. The last two aren't.
 @derive(std.Json, Eq, Copy)
-pub enum Kind { Clash, Conflicts, Fails, CouldNotCheck, Flaky }
+pub enum Kind { Clash, Conflicts, Fails, Waits, CouldNotCheck, Flaky }
 
 /// One thing that's wrong, who it's about and how Sonar knows.
 @derive(std.Json, Eq)
@@ -60,6 +60,11 @@ pub struct Problem {
     pub conflict_files: Vec<str> = []
     /// The end of the test output.
     pub evidence: Vec<str> = []
+    /// For `Waits`: whose unfinished work makes these agents pass. Empty if they only need each other.
+    pub needs: Vec<str> = []
+    /// `needs` in steps, where main passes after each one. Empty if Sonar found no such order: then
+    /// `needs` and `agents` have to land together.
+    pub merge_first: Vec<Vec<str>> = []
 }
 
 @derive(std.Json, Eq)
@@ -80,6 +85,13 @@ pub struct Report {
     /// The agents whose work passes the tests when it's all combined. It wasn't tested with anyone
     /// who isn't in this list.
     pub fit: Vec<str> = []
+    /// `fit` in steps, where main passes after each one. Agents in one step have to land together.
+    /// Empty unless `git config sonar.order true` is set.
+    pub merge_order: Vec<Vec<str>> = []
+    /// An order that breaks main on the way, or empty if Sonar didn't come across one.
+    pub wrong_order: Vec<str> = []
+    /// Sonar reached its limit on test runs, so `merge_order` isn't complete.
+    pub order_stopped: bool = false
     /// Work in the main folder that isn't committed, so wasn't checked. Empty if there's none.
     pub unchecked: str = ""
     /// Whose work is in the test run happening now. Until it ends, the rest is the last answer.
@@ -121,15 +133,20 @@ pub fn conclude(mut r: Report) {
     let fails = involved(r.problems, .Fails)
     let unknown = involved(r.problems, .CouldNotCheck)
     r.verdict = if has(r.problems, .Clash) { .Clash }
-        else if !conflicts.is_empty() || !fails.is_empty() { .NotReady }
+        else if !conflicts.is_empty() || !fails.is_empty() || has(r.problems, .Waits) { .NotReady }
         else if has(r.problems, .Fails) { .MainBroken }
         else if has(r.problems, .CouldNotCheck) { .CouldNotCheck }
         else { .Clear }
     if !conflicts.is_empty() { parts.push("Git can't combine ${names(conflicts)} with ${r.main}.") }
     if !fails.is_empty() { parts.push("${names(fails)} ${if fails.len() == 1 { "fails" } else { "fail" }} without anyone else's work.") }
+    for p in r.problems { if p.kind == .Waits {
+        parts.push(if p.needs.is_empty() { "${names(p.agents)} need each other's work." } else { "${names(p.agents)} ${if p.agents.len() == 1 { "needs" } else { "need" }} work from ${names(p.needs)}." })
+    } }
     if !unknown.is_empty() { parts.push("Sonar couldn't check ${names(unknown)}.") }
     if r.fit.len() == 1 { parts.push("${r.fit[0]} passes.") }
     if r.fit.len() > 1 { parts.push("${names(r.fit)} work together.") }
+    let order = order_sentence(r)
+    if !order.is_empty() { parts.push(order) }
     if !everyone.is_empty() { parts = [everyone] }
     r.summary = if parts.is_empty() { "No agent has changed anything yet." } else { std.text.join(parts, " ") }
     if !r.unchecked.is_empty() { r.summary.push(" ${r.unchecked}") }
@@ -157,11 +174,17 @@ pub const LEAVE_IT: str = "This doesn't show that your work is wrong or right. D
 /// fixing code that isn't broken.
 priv fn advice(r: Report) -> str {
     if r.you.is_empty() { return "" }
+    // Without this, an agent may write a stand-in for code that someone else is already adding.
+    for p in r.problems { if p.kind == .Waits && p.agents.contains(r.you) {
+        let others = [a.clone() for a in p.agents if a != r.you]
+        for a in p.needs { others.push(a.clone()) }
+        return "Your work passes once it's combined with ${names(others)}. If the evidence shows that something they're adding is missing, don't write a stand-in for it. ${p.reason}"
+    } }
     // An agent in a clash is set aside, so nobody knows yet whether this work fits with it.
     if !r.not_tested_with.is_empty() {
         return "Your work passes, but it hasn't been tested with ${names(r.not_tested_with)}, because of a problem on their side. You don't have to fix anything. Run sonar --json again when that's fixed."
     }
-    let .Some(p) = yours(r) else { return if r.fit.contains(r.you) { "Your work fits with everyone's." } else { "You haven't changed anything yet." } }
+    let .Some(p) = yours(r) else { return if r.fit.contains(r.you) { std.text.trim("Your work fits with everyone's. ${order_sentence(r)}") } else { "You haven't changed anything yet." } }
     if p.agents.is_empty() || p.kind == .CouldNotCheck {
         return LEAVE_IT
     }
@@ -183,7 +206,7 @@ pub fn exit_code(r: Report) -> u8 {
     if !r.not_tested_with.is_empty() { return 2 }
     let .Some(p) = yours(r) else { return 0 }
     if p.agents.is_empty() { return 2 }
-    match p.kind { .Clash | .Conflicts | .Fails => 1, .CouldNotCheck => 2, .Flaky => 0 }
+    match p.kind { .Clash | .Conflicts | .Fails => 1, .Waits | .CouldNotCheck => 2, .Flaky => 0 }
 }
 
 /// What Sonar's own tab in Rex says. "blocked" means that a person is needed. An agent failing by

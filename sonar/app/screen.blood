@@ -162,6 +162,7 @@ priv fn draw_sonar(report: Report, selected: str, tick: u64, area: batatui.Rect,
         let mark = std.text.next_grapheme(words, 0)
         let icon = words[0..mark].clone()
         if problem is .Some(kind) { let look = problem_look(kind); icon = look.0.clone(); color = look.1 }
+        if step_of(report, agent.name) > 0 { icon = "${step_of(report, agent.name)}"; color = GOOD }
         if report.testing.contains(agent.name) { icon = "◌"; color = WAIT }
         let chosen = agent.name == selected
         let named = count <= ROOM_FOR_NAMES || chosen || agent.status == "blocked" || (problem is .Some(k) && k != .Flaky)
@@ -186,7 +187,7 @@ priv fn write_text(words: str, style: batatui.Style, area: batatui.Rect, mut b: 
 priv fn problem_look(k: Kind) -> (str, batatui.Color) {
     match k {
         .Clash => ("✕", BAD)
-        .Conflicts | .Fails => ("!", WAIT)
+        .Conflicts | .Fails | .Waits => ("!", WAIT)
         .CouldNotCheck => ("?", UNSURE)
         .Flaky => ("~", QUIET)
     }
@@ -198,11 +199,18 @@ priv fn problem_of(report: Report, name: str) -> Option<Kind> {
     .None
 }
 
-/// The agents in the order the screen lists them: by problem, worst first, then everyone else.
+/// Which merge step this agent is in, from 1, or 0 if there's no order for it.
+priv fn step_of(report: Report, name: str) -> u64 {
+    for i in 0..report.merge_order.len() { if report.merge_order[i].contains(name) { return i + 1 } }
+    0
+}
+
+/// The agents in the order the screen lists them: by problem, worst first, then by merge order.
 pub fn in_order(report: Report) -> Vec<str> {
     let result: Vec<str> = []
     let everyone = [a.name.clone() for a in report.agents]
     for p in report.problems { for a in p.agents { if everyone.contains(a) && !result.contains(a) { result.push(a.clone()) } } }
+    for step in report.merge_order { for a in step { if !result.contains(a) { result.push(a.clone()) } } }
     for a in report.agents { if !result.contains(a.name) { result.push(a.name.clone()) } }
     result
 }
@@ -215,6 +223,7 @@ priv fn draw_counts(report: Report, area: batatui.Rect, mut b: batatui.Buffer) {
     let x: u64 = 0
     for (count, words, color) in [
         (clashes, if clashes == 1 { "clash" } else { "clashes" }, BAD), (unready, "not ready", WAIT)
+        (involved(report.problems, .Waits).len(), "waiting", WAIT)
         (involved(report.problems, .CouldNotCheck).len(), "unchecked", UNSURE), (report.fit.len(), "fit", GOOD)
     ] {
         if count == 0 { continue }
@@ -228,6 +237,9 @@ priv fn draw_agent(report: Report, name: str, selected: str, area: batatui.Rect,
     for agent in report.agents {
         if agent.name != name { continue }
         let (words, shade) = alone_look(agent.alone)
+        if problem_of(report, name) is .Some(kind) && kind == .Waits { words = "! needs others" }
+        let step = step_of(report, name)
+        if step > 0 { words = "$step in merge order"; shade = GOOD }
         let row = batatui.Rect { h: batatui.min(1, area.h), ..area }
         b.write(row, "${if name == selected { "›" } else { " " }} ${short_name(name)}", bold(PLAIN))
         b.write(row.column_from(16), " $words", batatui.fg(shade))
@@ -252,6 +264,7 @@ priv fn draw_facts(report: Report, selected: str, seconds: u64, area: batatui.Re
     if report.problems.is_empty() {
         rest = write_text(report.summary, batatui.fg(PLAIN), rest, mut b)
     }
+    if !report.problems.is_empty() && !order_sentence(report).is_empty() { rest = write_text(order_sentence(report), batatui.fg(GOOD), rest, mut b) }
     if !report.problems.is_empty() && !report.unchecked.is_empty() { rest = write_text(report.unchecked, batatui.fg(UNSURE), rest, mut b) }
     rest = rest.rows_from(1)
     if rest.h == 0 { return }
@@ -285,7 +298,7 @@ priv fn draw_facts(report: Report, selected: str, seconds: u64, area: batatui.Re
         }
         left = left.rows_from(1)
     }
-    let others = [a.name.clone() for a in report.agents if problem_of(report, a.name) is .None]
+    let others = [n.clone() for n in in_order(report) if problem_of(report, n) is .None]
     if !report.problems.is_empty() && !others.is_empty() { left = write_text("Other agents", bold(QUIET), left.rows_from(1), mut page) }
     for name in others {
         let start = left.y

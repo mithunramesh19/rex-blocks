@@ -184,3 +184,43 @@ test "three agents that only break as a trio are drawn as one group, not as pair
         for screen in [wide, shown(report, "a1", 60, 20)] { assert screen.contains("✕ $who") }
     }
 }
+
+/// c keeps the old name working, so b only fits once both a and c are in.
+priv fn ordered() -> Report {
+    let report = Report { verdict: .Testing, summary: "", main: "main", fit: ["a", "b", "c"], merge_order: [["a"], ["c"], ["b"]], wrong_order: ["a", "b"] }
+    for name in ["a", "b", "c"] { report.agents.push(someone(name, .Passes)) }
+    conclude(mut report)
+    report
+}
+test "the screen numbers the agents in the order they can merge" {
+    let report = ordered()
+    assert report.summary == "a, b and c work together. Safe order to merge: a, then c, then b. Merging b right after a breaks main."
+    assert in_order(report) == ["a", "c", "b"]
+    let screen = shown(report, "a", 120, 34)
+    for words in ["a              1 in merge order", "c              2 in merge order", "b              3 in merge order"] { assert screen.contains(words) }
+    // A problem doesn't hide the order.
+    report.problems = [Problem { kind: .Fails, agents: ["d"], reason: "Fails alone." }]
+    report.agents.push(someone("d", .Fails))
+    conclude(mut report)
+    assert shown(report, "a", 120, 40).contains("Safe order to merge")
+}
+test "an agent that's waiting is told who for, and not to build it itself" {
+    let waits = Problem { kind: .Waits, agents: ["web"], needs: ["api"], merge_first: [["api"]], reason: waiting_sentence(["web"], ["api"], [["api"]], "main") }
+    let report = asked_by("web", [waits])
+    assert report.verdict == .NotReady && report.summary == "web needs work from api."
+    assert exit_code(report) == 2 && report.next.contains("combined with api") && report.next.contains("don't write a stand-in")
+    assert exit_code(asked_by("", report.problems)) == 1
+    report.agents = [someone("web", .Fails), someone("api", .Passes)]
+    assert shown(report, "web", 120, 34).contains("needs others")
+}
+test "sentences about order stay true for groups, long orders and unfinished searches" {
+    assert waiting_sentence(["a", "b"], [], [], "main") == "Each fails alone, but they pass together. Merge them in one go."
+    assert waiting_sentence(["w"], ["a", "b"], [], "main") == "Fails alone, but passes with a and b. Merge all of them in one go: Sonar didn't see main pass with only a and b."
+    assert waiting_sentence(["w"], ["a", "b", "c"], [["c"], ["a", "b"]], "main") == "Fails alone, but passes with a, b and c. Merge c, then a and b in one go first."
+    assert steps_sentence([["$i"] for i in 1..=50u64]) == "1, then 2, then 3, then 4, then 5, then 45 more"
+    let report = ordered()
+    report.order_stopped = true
+    assert order_sentence(report).contains("Sonar stopped looking before it could place the rest.")
+    report.merge_order = []
+    assert order_sentence(report) == "Sonar stopped before it found a merge order."
+}

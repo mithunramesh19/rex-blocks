@@ -22,6 +22,7 @@ Sonar can already show these conflicts:
 - Agents' work passes alone and breaks when combined.
 - Git can't merge two agents' work.
 - An agent's work fails by itself, or Git can't merge it with main.
+- An agent's work fails only because it needs another agent's unfinished work, or the work only fits in one order.
 
 These are still to add. A number is a closed pull request that already tries it. Its branch is kept, but
 it has to be joined with main by hand. The list isn't final.
@@ -30,7 +31,6 @@ it has to be joined with main by hand. The list isn't final.
 - An agent on another computer pushed work that clashes #46
 - A forced push removed someone's commits #49
 - A change to main broke an agent's work #45
-- An agent's work fails only because it needs another agent's unfinished work #36
 - Work in separate repos doesn't fit together, such as a backend and its frontend
 
 # Next
