@@ -176,6 +176,17 @@ class Shop(InShop):
         self.assertIn("+    from prices import total", checkout["lines"])
         self.assertTrue([l for l in pricing["lines"] if l.startswith("-def total(")])
 
+    def test_a_change_that_is_hard_to_show_is_still_a_clash(self):
+        with open(self.shop + "/pricing/huge.txt", "w") as huge:
+            huge.writelines("total\n" * 100000 for _ in range(250))  # 150 MB, more than Sonar can read from Git
+        [clash] = self.sonar(code=1)["problems"]
+        self.assertEqual((clash["kind"], [c["file"] for c in clash["changes"]]), ("Clash", ["checkout.py", "prices.py"]))
+        # Both changes are followed by two blank lines, which are easy to lose.
+        for agent in ("pricing", "checkout"):
+            self.sh(f"git reset -q --hard; git clean -qfd; sed -i.old '3s/$/  # {agent}/' test_shop.py; rm test_shop.py.old", agent)
+        [clash] = self.sonar(code=1)["problems"]
+        self.assertEqual([c["lines"][-1] for c in clash["changes"]], [" ", " "])
+
     def test_leaves_the_agents_work_alone(self):
         self.sh("git add prices.py", "pricing")  # a staged change has to survive too
         def state():
@@ -734,6 +745,9 @@ class Shop(InShop):
         rex.press_enter()
         self.wait_until(lambda: "THE TESTS SAY" in rex.screen(), "Enter didn't open the clash")
         self.assertEqual(rex.focused(), first)
+        if isinstance(rex, RealRex):
+            rex.press_enter()
+            self.wait_until(lambda: "THE TESTS SAY" not in rex.screen(), "Enter didn't go back")
         rex.press(b"o")
         self.wait_until(lambda: rex.focused() == pane, "o didn't open the pane")
         if isinstance(rex, RealRex):

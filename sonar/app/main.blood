@@ -126,7 +126,11 @@ impl batatui.Application for Screen {
             .Key("k" | "\x1b[A") if count > 0 => s.move_by(count - 1)
             .Key("\r" | "\n") if s.closer => { s.closer = false }
             .Key("\x1b") => { s.closer = false }
-            .Key("\r" | "\n") if clash_of(s.report, s.selected) is .Some(_) => { s.closer = true }
+            .Key("\r" | "\n") if clash_of(s.report, s.selected) is .Some(_) => {
+                s.closer = true
+                // From now on it's their choice, so a new problem can't take its place.
+                s.chosen = true
+            }
             .Key("\r" | "\n" | "o") if count > 0 => s.open_pane()
             _ => {}
         }

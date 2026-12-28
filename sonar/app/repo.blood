@@ -182,10 +182,15 @@ pub fn combine(repo: Repo, snapshots: Vec<str>) -> Combined needs { std.sys.Proc
 /// What an agent changed in these files, or in all of them if there are none, as Git prints it.
 pub fn work_in(repo: Repo, snapshot: str, files: Vec<str>) -> str needs { std.sys.Process } fails { Trouble } {
     // Three dots: since the agent started, so what others added to main meanwhile isn't in it.
-    let args: Vec<str> = ["diff", "--no-color", "--no-ext-diff", "--no-textconv", "--no-renames", "--src-prefix=a/", "--dst-prefix=b/", "${repo.main}...$snapshot", "--"]
-    // The names are read as they are, even if one has a * in it.
+    // Git calls a file binary if it's over the limit. Nobody reads a change that big, and it could
+    // fill the memory.
+    let args: Vec<str> = ["-c", "core.bigFileThreshold=1m", "diff", "--no-color", "--no-ext-diff", "--no-textconv", "--no-renames", "--submodule=short", "--src-prefix=a/", "--dst-prefix=b/", "${repo.main}...$snapshot", "--"]
+    // A * in a name is only a *.
     for file in files { args.push(":(top,literal)$file") }
-    git(repo.folder, "", args)?
+    let done = git_status(repo.folder, "", args)?
+    if !done.ok { fail Trouble { message: "Git couldn't show a change. ${reason(done)}" } }
+    // As it is, because the last line of a change can be blank.
+    done.output
 }
 
 priv fn saved_result(repo: Repo, tree: str) -> str { "${repo.git_folder}/sonar/$tree.json" }

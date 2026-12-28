@@ -320,3 +320,18 @@ test "in a small pane, the test output is still there" {
     report.problems[0].evidence = ["output $n" for n in 0..6]
     assert close_up(report, "a1", 80, 24).contains("output 5")
 }
+test "at every ordinary size, the end of the output is there, and at 30 rows the pair that breaks too" {
+    let report = fight()
+    for i in 0..2 { report.problems[0].changes[i].lines = ["+line $n" for n in 0..14] }
+    report.problems[0].evidence = ["output $n" for n in 0..12]
+    report.problems[0].tried = ["breaks xxxx", "works ..xx", "breaks xxx.", "breaks xx..", "works .x..", "works x..."]
+    for (wide, high) in [(80u64, 24u64), (100, 24), (120, 30), (120, 40)] { assert close_up(report, "a1", wide, high).contains("output 11") }
+    for high in [30u64, 40] { assert close_up(report, "a1", 120, high).contains("● ● · ·  ✕ breaks") }
+}
+test "an agent without lines to show still has its place" {
+    let report = fight()
+    report.agents[0].changed_files = ["logo.png"]
+    report.problems[0].changes = []
+    let screen = close_up(report, "a1", 120, 34)
+    assert screen.contains("› a1") && screen.contains("Changed logo.png.") && screen.contains("THE TESTS SAY")
+}
