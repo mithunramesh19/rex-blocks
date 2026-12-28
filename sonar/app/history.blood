@@ -61,7 +61,7 @@ pub fn blame_main(repo: Repo, mut report: Report, last: Option<Report>)
             // What was found so far holds even if Git can't look back, as in a clone without all of main.
             find_cause(repo, mut report, i, agent.clone(), last) catch {
                 Trouble { message } => { report.problems[i].reason.push(" Sonar couldn't tell whether ${repo.branch} broke it: $message") }
-                std.sys.IoError { kind, path } => fail std.sys.IoError { kind, path }
+                _ => ?
             }
         }
     }

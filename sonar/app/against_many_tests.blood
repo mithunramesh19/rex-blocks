@@ -26,7 +26,7 @@ test "costs one test run if there's nobody else" {
     assert who_else("one", others()) { group => runs += 1; group.len() > 7 }.is_empty()
     assert runs == 1
     // And none without anyone to test it with.
-    assert who_else("one", []) { group => runs += 1; true }.is_empty()
+    assert who_else("one", []) { _ => runs += 1; true }.is_empty()
     assert runs == 1
 }
 

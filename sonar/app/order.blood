@@ -62,7 +62,7 @@ priv fn fewest_next(merged: Vec<str>, waiting: Vec<str>, ask: Vec<str> -> Answer
 /// Both lists as one.
 priv fn added(a: Vec<str>, b: Vec<str>) -> Vec<str> {
     let result = a.clone()
-    for name in b { result.push(name.clone()) }
+    result.append_cloned(b)
     result
 }
 
@@ -96,16 +96,15 @@ priv fn fewest(repo: Repo, report: Report, last: Option<Report>, before: Vec<str
             NoAnswer {} => { return .None }
             _ => ?
         }
-        let proven = true
-        for i in 0..found.len() {
+        let proven = for i in 0..found.len() {
             let rest = without(found, i)
             // One agent failing alone is proven already.
             if rest.is_empty() && after.len() < 2 { continue }
             let answer = try_within(repo, report, last, added(added(before, rest), after), true, mut left)?
             if answer == .Unknown { return .None }
             // The first failure was bad luck. The pass is remembered, so the next search uses it.
-            if answer == .Works { proven = false; break }
-        }
+            if answer == .Works { break false }
+        } else { true }
         if proven { return .Some(found) }
     }
 }
@@ -180,7 +179,7 @@ priv fn waiting_for(repo: Repo, report: Report, last: Option<Report>, who: Vec<s
 
 priv fn in_one_list(steps: Vec<Vec<str>>) -> Vec<str> {
     let result: Vec<str> = []
-    for step in steps { result = added(result, step) }
+    for step in steps { result.append_cloned(step) }
     result
 }
 
