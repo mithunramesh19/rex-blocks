@@ -2,7 +2,7 @@
 
     blood build sonar.main -o ./sonar && python3 check_everything.py
 """
-import concurrent.futures, contextlib, json, os, pathlib, pty, shutil, signal, socket, subprocess, tempfile, threading, time, unittest
+import concurrent.futures, contextlib, json, os, pathlib, pty, shutil, signal, socket, subprocess, sys, tempfile, threading, time, unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SONAR = HERE + "/sonar"
@@ -1182,6 +1182,42 @@ class Shop(InShop):
         self.assertIn("Before the change: checkout, pricing and search work together.", seen[0]["summary"])
         self.assertEqual(seen[-1]["verdict"], "NotReady")
         self.assertIn("search fails", seen[-1]["summary"])
+
+    def test_watch_rests_twice_as_long_as_it_looks(self):
+        self.fix_the_clash()
+        self.set_tests("true")
+        # A slow Git makes each look take seconds, as in a big repo. It notes when each call starts and ends.
+        os.mkdir(self.root + "/slow")
+        git, log = pathlib.Path(self.root, "slow", "git"), pathlib.Path(self.root, "calls")
+        git.write_text(f"""#!{sys.executable}
+import subprocess, sys, time
+start = time.time()
+if "write-tree" in sys.argv: time.sleep(0.3)
+code = subprocess.run([{shutil.which("git")!r}, *sys.argv[1:]]).returncode
+open({str(log)!r}, "a").write(f"{{start}} {{time.time()}}\\n")
+sys.exit(code)
+""")
+        git.chmod(0o755)
+        self.env["PATH"] = f"{self.root}/slow:{self.env['PATH']}"
+        def looks():
+            """When each look started and ended. Calls less than 0.9 seconds apart belong to one look."""
+            found = []
+            for start, end in sorted(tuple(map(float, line.split())) for line in log.read_text().splitlines()):
+                if found and start - found[-1][1] < 0.9:
+                    found[-1][1] = max(found[-1][1], end)
+                else:
+                    found.append([start, end])
+            return found
+        with self.watch(limit=200) as report:
+            while report()["verdict"] != "Clear":
+                pass
+            log.write_text("")
+            # The third look may still be going, but the two rests before it are over.
+            self.wait_until(lambda: len(looks()) > 2, "Sonar didn't look three times", seconds=120)
+            seen = looks()
+        self.wait_until(lambda: not self.running(self.root + "/slow/git"), "The slow Git is still running")
+        for (start, end), (next_start, _) in zip(seen, seen[1:]):
+            self.assertGreaterEqual(next_start - end, 2 * (end - start))
 
     def test_watch_notices_a_moved_folder_without_testing_again(self):
         count = pathlib.Path(self.root, "count")
