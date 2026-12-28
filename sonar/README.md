@@ -107,7 +107,8 @@ A quick visit leaves no trace there, so Sonar also searches Claude Code's own se
 `~/.claude/projects`, for those port numbers. It reads only the last few minutes, and puts nothing from
 them in its report except the port. It counts `curl`, `wget`, `open` and tools that take a web address,
 but not a visit from inside a script or a test. For other coding agents it sees only connections that
-are open when it looks, and two servers on one port.
+are open when it looks, and two servers on one port. The same goes for Claude Code where it doesn't save
+those files, as in the cloud session we tried. Sonar doesn't say so when they're missing.
 
 It can't see a server in a Docker container, or one that was started from outside the agent's folder.
 The open screen looks once a second, but not during a test run. With slow tests, a notice can come late,
@@ -119,13 +120,18 @@ If someone runs `git checkout .`, `git stash` or `git reset --hard` in an agent'
 edits vanish, and nothing fails. While Sonar's screen is open it notices. Under **Noticed** it says whose
 edits are gone, from which files, and gives a command that brings them back. It doesn't run the command.
 
+![Before: search's edits were wiped and Sonar only says all clear. After: it says which files lost edits, with the command that brings them back.](demo/lost-edits.png)
+
 The same goes for a whole folder deleted with unfinished work in it, say with `git worktree remove --force`
 or `rm -rf`. The command makes the folder again with the work in it, new files included. It starts on no
-branch, because the branch may have moved on or be in use elsewhere, so `next` says how to switch back if that's possible.
-Ignored files, edits inside submodules and what was staged don't come back.
+branch, because the branch may have moved on or be in use elsewhere, so `next` says how to switch back if
+that's possible. Ignored files, edits inside submodules and what was staged don't come back.
+
+![Before: search's folder was deleted and Sonar only says all clear. After: it says which unfinished work went with it, with the command that brings the folder back.](demo/deleted-folder.png)
 
 - It can't tell who removed them, and also speaks up when an agent undoes its own edits.
-- If someone has changed those files since, the command does nothing and prints nothing.
+- If someone has changed those files since, the command does nothing and prints nothing. If the folder had
+  already moved on when Sonar noticed, you get the saved commit's ID and no command.
 - It works on whole files. If a file goes back to an earlier edit, such as the staged one, Sonar says nothing.
 - It looks about once a second, but not during a check. It misses an edit that came and went in between.
 - In a folder that still exists, it ignores new and renamed files that aren't committed, because agents delete their own all the time.
