@@ -1838,6 +1838,7 @@ class Shop(InShop):
             self.fail("a second click didn't open the clash")
         rex.close_sonar()
 
+    @unittest.skipUnless(shutil.which("rex"), "rex isn't installed")
     def test_a_second_click_opens_the_same_clash_although_the_list_has_moved(self):
         for name in ("red", "blue"):
             self.sh(f"git worktree add -q -b {name} ../{name} && echo {name} > ../{name}/paint.txt")
