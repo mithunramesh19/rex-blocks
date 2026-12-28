@@ -139,7 +139,7 @@ even if more of their files collide.
 
 ### How it notices a removed test
 
-For each agent that passes alone, Sonar looks for test files that it deleted or only took lines out of. A test file has
+For each agent, Sonar looks for test files that it deleted or only took lines out of. A test file has
 `test`, `tests`, `spec` or `specs` as a word in its path. Sonar puts main's version back in its own copy and runs your
 test command on that. A failure counts if it happens twice and main still passes.
 
