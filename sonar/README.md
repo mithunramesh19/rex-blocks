@@ -316,13 +316,44 @@ its answer to the block after every scan, and an agent asks for the part about i
 rex block call -b plans check
 ```
 
-An agent can also wait to be told. This command ends when a scan finds a new clash with `checkout` in it:
+That answer can be older than the agent's last edit. So when an agent is done, it can wait for the right one:
+
+```sh
+python3 ~/.config/rex/plans/wait.py
+```
+
+This ends once Sonar's answer is about main and the agent's files as they are now. If the agent is in a clash, the
+others' files have to be the same too, because one of them may have fixed it. It prints what `check` says, runs no
+tests, and exits with the same codes as `sonar --json`. If there's no answer after 9 minutes, or after the number of
+seconds you add, it exits with 2 and says why.
+
+- "Your work fits with everyone's" is about the others' work as it was in the last scan.
+- Sonar starts over when someone saves a file during a scan. So while other agents keep saving, the wait can run out.
+  `sonar --json` doesn't wait for them.
+- Open the block before Sonar's screen. A block opened later hears nothing until the next scan.
+
+![A terminal in checkout's folder. The last scan still says that checkout breaks with pricing, though pricing has fixed it. wait.py waits 4 seconds for the next scan and prints that checkout's work fits with everyone's.](demo/wait.png)
+
+_Real output from a small shop on Linux, shortened, with the fix made just before._
+
+If you copied the plans block earlier, copy it again and run `rex config reload`.
+
+To have agents use it, put this in place of the last line for `CLAUDE.md` or `AGENTS.md` above:
+
+```md
+- Before you finish, run `python3 ~/.config/rex/plans/wait.py` and give it 10 minutes. If you're in a clash, read the
+  others' changed files, change your own work and run it again. Don't edit theirs. If the fix is theirs to make,
+  say so and stop. If it exits with 2, do what its `next` says.
+```
+
+An agent can also hear about a clash while it works. This command ends when a scan
+finds a new clash with `checkout` in it:
 
 ```sh
 bash -c 'grep -m1 "\"clash\".*\"checkout\"" <(rex events -s my-session --json)'
 ```
 
-The answer is about the files as they were in the last scan, and `seconds_ago` says when that was. Before
+What `check` says is about the files as they were in the last scan, and `seconds_ago` says when that was. Before
 work is merged, `sonar --json` is still the one to trust.
 
 ### Show it in Claude Code
@@ -340,7 +371,7 @@ this in `~/.claude/settings.json`. If you already have settings there, add only 
 }
 ```
 
-If you copied the plans block earlier, copy it again to get `status_line.py`.
+If you copied the plans block earlier, copy it again to get `status_line.py`, and run `rex config reload`.
 
 The line asks the block every 5 seconds and runs no tests. It ends with the age of the scan, because the answer
 is about the files as they were then. It stays the same after a new change until Sonar's screen has tested that,

@@ -161,6 +161,8 @@ pub struct Report {
     /// Whose work is in the test run happening now. Until it ends, the rest is the last answer.
     pub testing: Vec<str> = []
     pub main: str = ""
+    /// The commit that main was at in this check.
+    pub main_commit: str = ""
     pub test_command: str = ""
     pub agents: Vec<Agent> = []
 }
