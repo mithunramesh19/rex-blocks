@@ -1985,6 +1985,14 @@ sys.exit(code)
         rex.open(folder, "working")
         self.env = rex.env
 
+    def test_agents_can_share_a_folder_that_git_keeps_no_log_of(self):
+        self.sh("git config core.logAllRefUpdates false; rm -r .git/logs .git/worktrees/*/logs")
+        self.two_agents_in(self.shop + "/search")
+        with self.answers() as until:
+            until(lambda r: self.shared_folders(r["noticed"]))
+            self.sh("echo hi > new.txt", "search")
+            until(lambda r: "new.txt" in str(r["agents"]) and self.shared_folders(r["noticed"]))
+
     def test_watch_says_when_the_branch_was_switched_under_an_agent(self):
         self.two_agents_in(self.shop + "/search")
         with self.answers() as until:

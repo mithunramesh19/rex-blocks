@@ -109,6 +109,7 @@ priv fn still_away(repo: Repo, agent: Agent, old: MixUp, head: str, unfinished: 
 /// A commit that left nothing unfinished behind. Someone who adds only their own files leaves the
 /// other agent's.
 priv fn took_everything(repo: Repo, agent: Agent, old: Option<MixUp>, log: Vec<str>, fresh: u64, before: Vec<str>, unfinished: Vec<str>) -> Option<MixUp> needs { std.sys.Process } fails { Trouble } {
+    if log.is_empty() { return .None }  // a person can turn Git's log off
     let head = log[0].split(" ")[0].clone()
     if old is .Some(m) && m.commit == head && m.left.is_empty() { return .Some(m.clone()) }
     if fresh == 0 || log.len() < 2 || !is_commit(log[0]) { return .None }
