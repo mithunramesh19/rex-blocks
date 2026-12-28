@@ -55,6 +55,19 @@ test "each agent is told about its own clash only" {
     let outsider = one_against_four("emails")
     assert exit_code(outsider) == 2 && outsider.not_tested_with == ["routes"]
 }
+test "an agent that breaks with two centers is told about both" {
+    let report = one_against_four("limits")
+    report.problems.push(Problem { kind: .Clash, center: "emails", agents: ["emails", "limits", "tax"], reason: "" })
+    conclude(mut report)
+    assert report.next.contains("Read what routes and emails changed")
+}
+test "an agent in a proven clash isn't called unchecked, even if the search for more was cut short" {
+    let clash = Problem { kind: .Clash, agents: ["a", "b"], reason: "" }
+    let report = Report { verdict: .Testing, summary: "", you: "a", problems: [clash, Problem { kind: .CouldNotCheck, agents: ["a"], reason: "" }] }
+    conclude(mut report)
+    assert report.summary == "a and b break together." && exit_code(report) == 1
+    assert worth_retrying(report)
+}
 test "the screen shows one agent against four, not five that break as a group" {
     let report = one_against_four("")
     let screen = batatui.Terminal {}.frame(batatui.rect(0, 0, 120, 34))

@@ -70,7 +70,7 @@ priv fn draw_clash(mut canvas: batatui.Canvas, a: batatui.Point, b: batatui.Poin
 }
 
 /// Dashed lines from one agent to each agent it breaks with. The others aren't joined, because
-/// they work together. Gives back the label.
+/// nothing here says that they break with each other. Gives back the label.
 priv fn draw_against_many(mut canvas: batatui.Canvas, report: Report, p: Problem, places: Vec<batatui.Point>) -> str {
     let from = batatui.point(0.0, 0.0)
     for i in 0..places.len() { if report.agents[i].name == p.center { from = places[i] } }

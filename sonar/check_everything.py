@@ -557,13 +557,42 @@ class Shop(InShop):
         self.assertEqual(sorted((p["center"], p["agents"]) for p in report["problems"]), [("a", list("abc")), ("d", list("def"))])
         self.assertEqual(report["fit"], ["b", "c", "checkout", "e", "f", "pricing", "search"])
 
-    def test_a_failure_that_does_not_repeat_names_no_extra_agent(self):
-        """a breaks with b. When Sonar looks for others, a and z fail together once, then pass."""
+    def only_agents(self, names):
+        """Replaces the shop's agents with one for each letter."""
         for agent in ("checkout", "pricing", "search"):
             self.sh(f"git worktree remove --force ../{agent}")
-        self.add_agents(*"abyz")
+        self.add_agents(*names)
+
+    def test_a_hang_while_looking_for_more_is_reported(self):
+        """a breaks with b. With c or d instead, a hangs, so nobody knows whether they break."""
+        self.only_agents("abcd")
+        self.sh("git config sonar.timeout 2")
+        self.set_tests("test ! -f a || { test ! -f b && { test ! -f c || sleep 60; }; }")
+        report = self.sonar(code=1)
+        self.assertEqual(self.kinds(report), [("Clash", ["a", "b"]), ("CouldNotCheck", ["a"])])
+        self.assertIn("looked for others", report["problems"][1]["reason"])
+        self.assertIn("may still clash with a and b", self.sonar("c", code=2)["next"])
+
+    def test_agents_around_a_center_may_break_with_each_other_too(self):
+        """a, b and c each break with both others. b can't be in fit beside c."""
+        self.only_agents("abcd")
+        self.set_tests("test $(ls | grep -c '^[abc]$') -lt 2")
+        report = self.sonar(code=1)
+        self.assertEqual((self.kinds(report), report["fit"]), ([("Clash", ["a", "b", "c"])], ["c", "d"]))
+
+    def test_a_flaky_last_step_is_reported(self):
+        """a breaks with b and with c. Everyone without a fails twice, then passes."""
+        self.only_agents("abcd")
+        times = self.root + "/times"
+        self.set_tests(f"if test -f a; then test ! -f b && test ! -f c; elif test -f b && test -f c && test -f d; then echo >> {times}; test $(wc -l < {times}) -gt 2; fi")
+        report = self.sonar(code=1)
+        self.assertEqual((self.kinds(report), report["fit"]), ([("Clash", ["a", "b", "c"]), ("Flaky", ["b", "c", "d"])], ["b", "c", "d"]))
+
+    def test_a_failure_that_does_not_repeat_names_no_extra_agent(self):
+        """a breaks with b. When Sonar looks for others, a and z fail together once, then pass."""
+        self.only_agents("abyz")
         once = self.root + "/once"
-        self.set_tests(f"test ! -f a || {{ test ! -f b && {{ test ! -f z || {{ test ! -f y && test -f {once}; }} || {{ touch {once}; false; }}; }}; }}")
+        self.set_tests(f"test ! -f a || {{ test ! -f b && {{ test ! -f z || {{ test ! -f y && {{ test -f {once} || {{ touch {once}; false; }}; }}; }}; }}; }}")
         report = self.sonar(code=1)
         self.assertEqual((self.kinds(report), report["fit"]), ([("Clash", ["a", "b"])], ["y", "z"]))
         # Otherwise this test proves nothing.

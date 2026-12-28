@@ -171,9 +171,10 @@ priv fn name_everyone(repo: Repo, mut report: Report, last: Option<Report>)
         let fit = report.fit.clone()
         let center = ""
         let partners: Vec<str> = []
+        // No answer isn't a reason to blame anyone, so the search ends there.
+        let stuck = false
         for one in pair {
-            // No answer isn't a reason to blame anyone, so the search ends there.
-            let stuck = false
+            if stuck { break }
             let found = who_else(one, fit) { group =>
                 if stuck { false } else {
                     let answer = try_group(repo, report.agents, group, meanwhile(report, last), false)?.answer
@@ -181,6 +182,10 @@ priv fn name_everyone(repo: Repo, mut report: Report, last: Option<Report>)
                     answer == .Breaks
                 }
             }?
+            if stuck {
+                report.problems.push(Problem { kind: .CouldNotCheck, agents: [one.clone()]
+                    reason: "The tests were cut short while Sonar looked for others that $one breaks with, so there may be more." })
+            }
             if found.len() > partners.len() { center = one.clone(); partners = found }
         }
         if partners.is_empty() { continue }
@@ -215,7 +220,9 @@ priv fn name_everyone(repo: Repo, mut report: Report, last: Option<Report>)
         for a in report.agents { if by_git.contains(a.name) || by_tests.contains(a.name) { report.problems[i].agents.push(a.name.clone()) } }
         // The other one was set aside with the center, and may fit with the rest after all.
         let rest = [a.name.clone() for a in report.agents if fit.contains(a.name) || a.name == other]
-        if try_group(repo, report.agents, rest, meanwhile(report, last), true)?.answer == .Works { report.fit = rest }
+        let whole = try_group(repo, report.agents, rest, meanwhile(report, last), true)?
+        if whole.flaky { note_flaky(mut report, rest, whole) }
+        if whole.answer == .Works { report.fit = rest }
     }
 }
 

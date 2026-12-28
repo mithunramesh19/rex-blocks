@@ -76,8 +76,8 @@ pub struct Report {
     /// Agents whose changes haven't passed together with `you`'s. Empty if there are none, or if
     /// `you` has a problem to fix first.
     pub not_tested_with: Vec<str> = []
-    /// What Sonar found, worst first. An agent is in one clash at most, so there may be another
-    /// one behind it. Only an agent that breaks with several others, one by one, has them all named.
+    /// What Sonar found, worst first. An agent is in one clash, so there may be another one
+    /// behind it. The exception is a clash with a `center`: its other agents can be in more than one.
     pub problems: Vec<Problem> = []
     /// The agents whose work passes the tests when it's all combined. It wasn't tested with anyone
     /// who isn't in this list, or it breaks with them: see `problems`.
@@ -125,7 +125,9 @@ pub fn conclude(mut r: Report) {
     }
     let conflicts = involved(r.problems, .Conflicts)
     let fails = involved(r.problems, .Fails)
-    let unknown = involved(r.problems, .CouldNotCheck)
+    // Someone in a clash was checked, even if Sonar couldn't find out who else is in it.
+    let clashing = involved(r.problems, .Clash)
+    let unknown = [a.clone() for a in involved(r.problems, .CouldNotCheck) if !clashing.contains(a)]
     r.verdict = if has(r.problems, .Clash) { .Clash }
         else if !conflicts.is_empty() || !fails.is_empty() { .NotReady }
         else if has(r.problems, .Fails) { .MainBroken }
@@ -140,7 +142,7 @@ pub fn conclude(mut r: Report) {
     r.summary = if parts.is_empty() { "No agent has changed anything yet." } else { std.text.join(parts, " ") }
     if !r.unchecked.is_empty() { r.summary.push(" ${r.unchecked}") }
     // An agent that breaks with a center can still fit with the rest. Its clash is what matters to it.
-    let clear = r.fit.contains(r.you) && !involved(r.problems, .Clash).contains(r.you)
+    let clear = r.fit.contains(r.you) && !clashing.contains(r.you)
     r.not_tested_with = [a.name.clone() for a in r.agents if clear && a.alone != .NoChanges && !r.fit.contains(a.name)]
     r.next = advice(r)
 }
@@ -167,7 +169,7 @@ priv fn advice(r: Report) -> str {
     if r.you.is_empty() { return "" }
     // An agent in a clash is set aside, so nobody knows yet whether this work fits with it.
     if !r.not_tested_with.is_empty() {
-        return "Your work passes, but it hasn't been tested with ${names(r.not_tested_with)}, because of a problem on their side. You don't have to fix anything. Run sonar --json again when that's fixed."
+        return "Your work passes, but it may still clash with ${names(r.not_tested_with)}, which ${if r.not_tested_with.len() == 1 { "has" } else { "have" }} a problem to fix first. You don't have to fix anything yet. Run sonar --json again when that's fixed."
     }
     let .Some(p) = yours(r) else { return if r.fit.contains(r.you) { "Your work fits with everyone's." } else { "You haven't changed anything yet." } }
     if p.agents.is_empty() || p.kind == .CouldNotCheck {
@@ -175,9 +177,13 @@ priv fn advice(r: Report) -> str {
     }
     match p.kind {
         .Clash => {
-            // The others around a center work together, so each of them only has to look at the center.
-            let others = others_in(p, r.you)
-            if !p.center.is_empty() && p.center != r.you { others = [p.center.clone()] }
+            // With a center, everyone else only has to look at it. Someone can break with two centers.
+            let others: Vec<str> = []
+            for clash in r.problems {
+                if clash.kind != .Clash || !clash.agents.contains(r.you) { continue }
+                let around = !clash.center.is_empty() && clash.center != r.you
+                for a in others_in(clash, r.you) { if (!around || a == clash.center) && !others.contains(a) { others.push(a.clone()) } }
+            }
             "Read what ${names(others)} changed, fix your side in your own folder, then run sonar --json again."
         }
         .Conflicts => "Bring the latest ${r.main} into your branch, then run sonar --json again."
