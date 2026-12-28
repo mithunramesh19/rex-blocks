@@ -3,8 +3,8 @@
 New here? Start with [the overview](../README.md). It shows what Sonar does and how to build it.
 This page is for setting it up on your own repo and reading what it shows.
 
-[Set it up](#set-it-up) · [Read the screen](#read-the-screen) · [Merge in the right order](#merge-in-the-right-order) ·
-[Same port](#when-two-agents-want-the-same-port) · [Get lost work back](#get-lost-work-back) ·
+[Set it up](#set-it-up) · [Read the screen](#read-the-screen) · [When main moves on](#when-main-moves-on) ·
+[Lock files](#when-only-a-lock-file-conflicts) · [Merge in the right order](#merge-in-the-right-order) · [Same port](#when-two-agents-want-the-same-port) · [Get lost work back](#get-lost-work-back) ·
 [Stop clashes before they start](#stop-clashes-before-they-start) · [What it can miss](#what-it-can-miss)
 
 ## Set it up
@@ -50,6 +50,7 @@ see the list, make the window wider.
 | `≠` orange | One agent's work breaks with each of several others' | You, or that agent |
 | `!` yellow | One agent fails by itself, or Git can't merge it with main | That agent |
 | `!` yellow, "needs others" | It fails alone, and passes with work that isn't merged yet | You: merge that first |
+| `!` yellow, "broken by main" | It passed until main got the change that the reason names | That agent |
 | `1`, `2`, `3` green | The order to merge in, [if you turned that on](#merge-in-the-right-order) | You |
 | `?` purple | Sonar couldn't check. The tests hung, were stopped or can't start even on main, or Git couldn't read a folder | You |
 | `~` grey | It failed once, then passed on the same files. It counts as passing | Nobody yet |
@@ -71,6 +72,28 @@ by itself, after 30 seconds at first and then less often.
 
 In Rex, Sonar's tab shows that you're needed when there's a clash, when main fails, or when Sonar can't
 check anyone. One agent failing by itself doesn't do that, because it's normal halfway through a job.
+
+## When main moves on
+
+![Before, Sonar only says that queue-log fails. After, it says that queue-log passed until master got the merge of rename-getwork. The agent fixes its work, and everything is clear.](demo/main-broke.gif)
+
+An agent's tests pass. Then someone merges a rename, and the agent's work stops passing without a single edit.
+It looks like the agent's mistake, and the agent may go looking for a bug it never made.
+
+Sonar tests the work again on the main it started from. If it passed there, Sonar names the change to main that
+broke it, and tells the agent what to read and what to do.
+
+It names one change if it was running, or was run, after each merge. Otherwise it says which few it could be.
+
+## When only a lock file conflicts
+
+![Two agents each added a package to Vitess, and Git can't merge package-lock.json. table-sizes is merged first. The other agent runs the command Sonar gave it, and everything is clear.](demo/lock-file.gif)
+
+Two agents each add a package. Their code gets along, but both changed `package-lock.json`, and Git can't merge
+that. Nobody should fix it by hand, because npm writes that file.
+
+Sonar tells whoever merges second to let the tool write it again, and gives the command for that. It
+knows the lock files of npm, yarn, pnpm, Bun, Cargo, uv, Poetry and Bundler.
 
 ## Merge in the right order
 
@@ -123,6 +146,15 @@ The same goes for a folder that's deleted with unfinished work in it. The comman
 with the work inside. If several are gone, choose one with ↑ and ↓ to see its command.
 
 ![Before: search's folder was deleted and Sonar only says all clear. After: it says which unfinished work went with it, with the command that brings the folder back.](demo/deleted-folder.png)
+
+Commits get lost too. After `git reset --hard HEAD~1`, the last commit may be on no branch at all. Sonar gives
+you its title and a command that puts it back.
+
+![Before: search's commit was dropped and Sonar only says all clear. After: it names the commit, with the command that brings it back.](demo/dropped-commit.png)
+
+It also speaks up when main moves back and merged work goes missing from it.
+
+![Before: main lost merged work and Sonar only says all clear. After: it says which commit main is missing, with the command that puts it back.](demo/main-moved-back.png)
 
 Sonar never runs these commands itself. The first kind does nothing if someone has changed those files
 since, so it can't overwrite newer work. If the folder had already moved on when Sonar noticed, you get

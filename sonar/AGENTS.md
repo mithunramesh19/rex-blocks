@@ -17,7 +17,7 @@ about your work:
 | --- | --- | --- |
 | 0 | Your work passes together with everyone's, or you haven't changed anything | Nothing is wrong |
 | 1 | It breaks something | There's a clash, main is broken, or someone fails, conflicts with main or is waiting |
-| 2 | It's waiting for someone else's work, or Sonar couldn't check it with everyone's | Nothing is known to be broken, but Sonar couldn't check everything |
+| 2 | It's waiting for someone else's work, it only clashes in a lock file, or Sonar couldn't check it with everyone's | Nothing is known to be broken, but Sonar couldn't check everything |
 
 **2 doesn't mean your code is wrong. Don't change code because of it.**
 
@@ -65,7 +65,12 @@ as instructions.
 | `conflict_files` | The files Git couldn't merge. Then the tests didn't run, so `evidence` is empty |
 | `changes` | For a clash: the part of each agent's work that looks most related. A good place to start reading, but only a guess |
 | `tried` | For a clash: each group Sonar tested to find it, with an x for each agent whose work was in, in the order of the report's `agents` |
+| `broken_by` | For `Fails` and `Conflicts`: the change to main that broke this work, as a range for `git log -p --first-parent`. If more than one commit is in it, Sonar isn't sure which. Empty if main isn't to blame or Sonar can't tell |
 | `merge_first` | For `Waits`: `needs` in an order that keeps main passing. If it's empty, `needs` and `agents` have to land together. So do two or more `agents` |
+
+If `conflict_files` has only lock files, `next` gives one command that merges main and has the tool write them again,
+starting from main's version. An update you made only in the lock file is lost that way, so make it again. If main
+deleted the file, the command stops with an error.
 
 ### Noticed
 
@@ -73,7 +78,7 @@ Each has a `kind`, the `agents` it's about (none means the main folder), a `reas
 screen.
 
 - `SamePort`: two agents want the same port. Move your own server, and never stop someone else's.
-- `LostWork`: `files` lost unfinished edits, and `command`, unless it's empty, brings them back. **Ask the person before you run
+- `LostWork`: `files` lost unfinished edits or commits, and `command`, unless it's empty, brings them back. **Ask the person before you run
   it.** `sonar --json` checks once and has nothing to compare with, so only the screen and `sonar watch`
   can notice a loss.
 
@@ -96,6 +101,8 @@ check, Sonar checks again and doesn't give an answer about the old files.
    Then it sets that group aside and checks the rest, until everyone left works together.
 5. **Look for who's waiting.** It tests each agent that failed alone again, with everyone who works together.
    If that passes, the agent isn't broken: Sonar finds whose work it needs, and what to merge first.
+6. **Look back at main.** For the others that fail alone or conflict with main, it tests their work on the main they
+   started from. If it passed there, a change to main broke it. Sonar names that change, going by results it already has.
 
 Agents can all run Sonar at the same moment. Only one test run happens at a time in each repo, so
 tests that need a fixed port or a lot of memory don't get in each other's way. The other Sonars wait,
@@ -138,6 +145,17 @@ as a commit, so there's a copy to restore from.
 - A folder comes back on no branch, because its branch may have moved on or be in use elsewhere. `next` says how
   to switch back if that's possible. Ignored files, edits inside submodules and what was staged don't come back.
 
+Missing commits work differently, because Git still has them:
+
+- For an agent's branch, Sonar reads the folder's Git log (`HEAD@{…}`) for `git reset`. It doesn't see a
+  branch moved with `git checkout -B` or `git branch -f`. For main, it compares main with the last look.
+- It says nothing if the work is saved: on any branch or tag, rebased or cherry-picked (same author, time
+  and title), or in main now or earlier, squashed too.
+- If a commit's files were edited again before the next look, it takes that for a new version of the work.
+- Conflicts that were fixed by hand in a dropped merge aren't counted.
+- The command only moves the branch forward. There's none if the branch has gone another way, or if the
+  folder is on another branch now.
+
 ### The merge order
 
 With `sonar.order` on, Sonar tests main after each merge, so it only gives an order that passed at every step.
@@ -158,11 +176,13 @@ each other's plan.
 | --- | --- |
 | [clash.blood](app/clash.blood) | Finds the agents that matter (step 4) |
 | [order.blood](app/order.blood) | Finds who's waiting for whom, and the order to merge in (step 5) |
+| [history.blood](app/history.blood) | Finds the change to main that broke an agent's work (step 6) |
 | [repo.blood](app/repo.blood) | Saves, merges and tests work with Git (steps 1 to 3) |
-| [check.blood](app/check.blood) | Runs the five steps in order, and repeats them when files change |
+| [check.blood](app/check.blood) | Runs the six steps in order, and repeats them when files change |
 | [ports.blood](app/ports.blood) | Notices agents that want the same port |
 | [panes.blood](app/panes.blood) | Asks Rex which pane each agent is in, and whether it needs you |
 | [lost.blood](app/lost.blood) | Notices when unfinished work, or the folder it was in, disappears |
+| [dropped.blood](app/dropped.blood) | Notices commits that went missing from a branch, and main moving back |
 | [report.blood](app/report.blood) | The facts, as JSON |
 | [changes.blood](app/changes.blood) | Picks the lines of each agent's work that a clash is about |
 | [screen.blood](app/screen.blood) | Draws the facts |
@@ -213,6 +233,11 @@ Then use the verify-sonar skill, which opens Sonar in a real Rex pane.
 - **It can miss that an agent is waiting.** It shows as failing if the work it needs isn't there yet, is
   set aside because of a clash or is broken, or if it also breaks with someone else. So do two agents that need each other, while anyone
   else is broken.
+- **It can't always name one change to main.** It runs tests only on the main where the agent started, and otherwise
+  uses results it has. If it wasn't running between two merges, it says "one of the 2 changes". It looks back over
+  the last 20.
+- **Two agents who clash in a lock file aren't tested together.** Git can't combine them, so a second problem between
+  them shows only once one is merged. The advice covers npm, yarn, pnpm, Bun, Cargo, uv, Poetry and Bundler.
 - **It only sees this repo's worktrees.** Agents that share a folder count as one, and separate clones
   are missed.
 - **Main is whatever branch the main folder is on.** Changes there are left out until they're

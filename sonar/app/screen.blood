@@ -452,6 +452,7 @@ priv fn draw_agent(report: Report, name: str, selected: str, area: batatui.Rect,
         if agent.name != name { continue }
         let (words, shade) = alone_look(agent.alone)
         if problem_of(report, name) is .Some(p) && p.kind == .Waits { words = "! needs others" }
+        for p in report.problems { if p.agents.contains(name) && !p.broken_by.is_empty() { words = "! broken by main" } }
         let step = step_of(report, name)
         if step > 0 && words == "! needs others" { words = "$step, needs others" }
         else if step > 0 { words = "$step in merge order"; shade = GOOD }

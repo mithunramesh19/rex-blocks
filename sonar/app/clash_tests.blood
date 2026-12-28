@@ -99,6 +99,21 @@ test "a search that has to stop keeps only the steps it tested, and says so" {
         for i in 0..order.steps.len() { assert order.steps[i] == ["${49 - i}"] }
     }
 }
+test "a search that's cut short never guesses who has to go in together" {
+    // a and b only work together, and c only works after them.
+    let finished: u64 = 0
+    for tries in 0..20u64 {
+        let runs: u64 = 0
+        let order = find_steps(["a", "b", "c"]) { g =>
+            if runs == tries { .Unknown } else { runs += 1; says(g.contains("a") && g.contains("b")) }
+        }
+        let all_of_it = order.steps == [["a", "b"], ["c"]]
+        assert order.stopped != all_of_it
+        assert all_of_it || order.steps.is_empty() || order.steps == [["a", "b"]]
+        if all_of_it { finished += 1 }
+    }
+    assert finished > 0
+}
 priv fn says(works: bool) -> Answer { if works { .Works } else { .Breaks } }
 /// Whether everyone from the lowest number up to 49 is there.
 priv fn fits_backwards(group: Vec<str>) -> bool {
@@ -117,4 +132,29 @@ test "if merging in a new order brings a conflict at the end, the order says it'
     // All three pass together, but not when b comes last.
     let order = find_steps(["a", "b", "c"]) { g => says(g != ["a", "b"] && g != ["a", "c", "b"]) }
     assert order.stopped && order.steps == [["a"], ["c"]]
+}
+
+test "the change that's blamed is always in the span, for every possible history of 8 steps" {
+    // Each step has a digit in base 3: 0 fits, 1 is broken, 2 has no answer. Step 0 fits and step 7 is broken.
+    for code in 0..729u64 {
+        let digits: Vec<u64> = [0]
+        let rest = code
+        for _ in 0..6u64 { digits.push(rest % 3); rest /= 3 }
+        digits.push(1)
+        let span = find_step(8) { i => match digits[i] { 0 => .Fine, 1 => .Broken, _ => .Unknown } }
+        // It ends on a step that's known to be broken and begins on one that's known to fit.
+        assert span.from < span.to && digits[span.from] == 0 && digits[span.to] == 1
+        // Everything after it is broken or unknown, so a change that was undone is never blamed.
+        for i in span.from + 1..8 { assert digits[i] != 0 }
+        // Everything from its end to now is broken without a gap.
+        for i in span.to..8 { assert digits[i] == 1 }
+        // Anything unknown inside means it isn't sure. A sure answer has one step.
+        if span.to - span.from == 1 { assert digits[span.from + 1] == 1 }
+        else { assert digits[span.to - 1] == 2 }
+    }
+}
+test "looking back through a long history stops, and the span still has the change in it" {
+    let looks: u64 = 0
+    let span = find_step(5000) { _ => looks += 1; .Broken }
+    assert looks == 20 && span.from == 0 && span.to == 4979
 }

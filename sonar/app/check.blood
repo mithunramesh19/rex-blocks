@@ -6,8 +6,18 @@ namespace sonar
 @derive(Eq, Copy)
 pub enum Answer { Works, Breaks, Unknown }
 
+/// Ends a search as soon as one of its steps has no answer. Going on would blame someone it shouldn't.
+@derive(Copy)
+pub struct NoAnswer {}
+
+/// Whether this is the `expected` answer. Fails if there's no answer at all.
+pub fn Answer.proves(a: Answer, expected: Answer) -> bool fails { NoAnswer } {
+    if a == .Unknown { fail NoAnswer {} }
+    a == expected
+}
+
 /// How main plus some agents' work did.
-pub struct Outcome { pub answer: Answer, reason: str = "", pub conflict_files: Vec<str> = [], evidence: Vec<str> = [], flaky: bool = false }
+pub struct Outcome { pub answer: Answer, reason: str = "", pub conflict_files: Vec<str> = [], evidence: Vec<str> = [], pub flaky: bool = false }
 
 /// Prints a report as one line of JSON. `sonar watch` sends one for every change.
 pub fn send(report: Report) needs { std.sys.Stdio } fails { std.sys.IoError } {
@@ -138,7 +148,7 @@ priv fn find_problems(repo: Repo, mut report: Report, last: Option<Report>)
             continue
         } else if alone.answer == .Unknown { (.CouldNotCheck, .CouldNotCheck, alone.reason.clone()) }
         else if alone.conflict_files.is_empty() { (.Fails, .Fails, "Fails without anyone else's work, twice in a row.") }
-        else { (.Conflicts, .Conflicts, "Git can't combine it with ${repo.branch} because of ${names(alone.conflict_files)}.") }
+        else { (.Conflicts, .Conflicts, "Git can't combine it with ${repo.branch} because of ${names(alone.conflict_files)}.${only_generated(alone.conflict_files)}") }
         report.agents[i].alone = state
         report.problems.push(Problem { kind, agents: [name], reason, conflict_files: alone.conflict_files.clone(), evidence: alone.evidence.clone() })
     }
@@ -155,19 +165,19 @@ priv fn find_problems(repo: Repo, mut report: Report, last: Option<Report>)
         }
         report.scan.step = .Narrowing
         note_try(mut report, ready, true)
-        // One step without an answer would make the search blame someone it shouldn't.
-        let stuck = false
-        let clash = smallest_clash(ready) { group =>
-            if stuck { false } else {
-                let answer = try_group(repo, report.agents, group, meanwhile(report, last), false)?.answer
-                if answer == .Unknown { stuck = true } else { note_try(mut report, group, answer == .Breaks) }
-                answer == .Breaks
+        let clash = try {
+            smallest_clash(ready) { group =>
+                let breaks = try_group(repo, report.agents, group, meanwhile(report, last), false)?.answer.proves(.Breaks)?
+                note_try(mut report, group, breaks)
+                breaks
+            }?
+        } catch {
+            NoAnswer {} => {
+                report.problems.push(Problem { kind: .CouldNotCheck, agents: ready.clone(), evidence: together.evidence.clone()
+                    reason: "They break together, but the tests were cut short while Sonar looked for who's responsible." })
+                return
             }
-        }?
-        if stuck {
-            report.problems.push(Problem { kind: .CouldNotCheck, agents: ready.clone(), evidence: together.evidence.clone()
-                reason: "They break together, but the tests were cut short while Sonar looked for who's responsible." })
-            return
+            _ => ?
         }
         let proof = try_group(repo, report.agents, clash, meanwhile(report, last), true)?
         if proof.answer != .Breaks {
@@ -176,7 +186,7 @@ priv fn find_problems(repo: Repo, mut report: Report, last: Option<Report>)
             return
         }
         let reason = if proof.conflict_files.is_empty() { "Each passes alone, but they ${how_they_break(clash.len())}, twice in a row." }
-            else { "Git can't combine them because of ${names(proof.conflict_files)}." }
+            else { "Git can't combine them because of ${names(proof.conflict_files)}.${only_generated(proof.conflict_files)}" }
         let changes = changes_in(repo, report.agents, clash, proof) catch { Trouble { .. } => [] }  // only a hint, so never a reason to give up
         report.problems.push(Problem { kind: .Clash, agents: clash.clone(), reason, changes, conflict_files: proof.conflict_files.clone(), evidence: proof.evidence.clone(), tried: report.scan.tried.clone() })
         ready = [a.clone() for a in ready if !clash.contains(a)]
@@ -186,6 +196,7 @@ priv fn find_problems(repo: Repo, mut report: Report, last: Option<Report>)
     report.scan.tried = []
     name_everyone(repo, mut report, last)?
     find_waiting(repo, mut report, last)?
+    blame_main(repo, mut report, last)?
     find_order(repo, mut report, last)?
 }
 
@@ -199,7 +210,8 @@ priv fn name_everyone(repo: Repo, mut report: Report, last: Option<Report>)
         let fit = report.fit.clone()
         let center = ""
         let partners: Vec<str> = []
-        // No answer isn't a reason to blame anyone, so the search ends there.
+        // No answer isn't a reason to blame anyone, so the search ends there. It doesn't fail with
+        // NoAnswer, because that would lose the partners found so far.
         let stuck = false
         for one in pair {
             if stuck { break }
@@ -246,7 +258,7 @@ priv fn name_everyone(repo: Repo, mut report: Report, last: Option<Report>)
         // The first two are already proven, so more than one means that somebody was added.
         if by_git.len() + by_tests.len() < 2 { continue }
         let reasons: Vec<str> = []
-        if !by_git.is_empty() { reasons.push("Git can't combine $center with ${names(by_git)} because of ${names(files)}.") }
+        if !by_git.is_empty() { reasons.push("Git can't combine $center with ${names(by_git)} because of ${names(files)}.${only_generated(files)}") }
         if !by_tests.is_empty() { reasons.push("Each passes alone. The tests fail when $center is combined with ${if by_tests.len() > 1 { "each of " } else { "" }}${names(by_tests)}, twice in a row.") }
         report.problems[i].reason = std.text.join(reasons, " ")
         report.problems[i].conflict_files = files
@@ -273,6 +285,10 @@ priv fn changes_in(repo: Repo, agents: Vec<Agent>, clash: Vec<str>, proof: Outco
         if part_about(work[i].0, work[i].1, others, std.text.join(proof.evidence, "\n"), !proof.conflict_files.is_empty()) is .Some(change) { result.push(change) }
     }
     result
+}
+
+priv fn only_generated(files: Vec<str>) -> str {
+    if how_to_rewrite(files, "main").is_empty() { "" } else { " Only a tool writes that, so whoever merges second makes it again." }
 }
 
 priv fn note_flaky(mut report: Report, group: Vec<str>, seen: Outcome) {
