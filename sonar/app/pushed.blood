@@ -17,6 +17,9 @@ pub struct Origin {
     /// takes a few Git commands for each branch, too many to repeat on every look.
     agents: Vec<Agent> = []
     follows_from: str = ""
+    /// Where each branch last was, and the places that branches moved away from. See `notice_forced_pushes`.
+    last: Vec<Branch> = []
+    moved: Vec<Branch> = []
 }
 
 /// Seconds between two questions to origin while Sonar keeps watching. After a failure it waits longer,
@@ -66,6 +69,7 @@ pub fn ask_origin(repo: Repo, mut origin: Origin) needs { std.sys.Process, std.s
     if std.sys.Clock.now() < origin.ask_at { return }
     origin.trouble = ""
     origin.branches = read_origin(repo) catch { Trouble { message, .. } => { origin.trouble = message; origin.branches.clone() } }
+    note_moves(mut origin, origin.branches.clone())
     let pause = if origin.trouble.is_empty() { PAUSE } else { PAUSE_AFTER_TROUBLE }
     origin.ask_at = std.sys.Clock.now() + pause * 1000000000
 }
@@ -82,7 +86,7 @@ priv fn branch_of(folder: str) -> str needs { std.sys.Process, std.sys.Fs } fail
 /// Every commit that the branches checked out here have been at. If a pushed branch is at one of them, the
 /// copy here is newer, even if its commits were rewritten since. This doesn't use the folder's own log,
 /// because someone may only have looked at another agent's commit there.
-priv fn earlier_versions(repo: Repo, agents: Vec<Agent>) -> Set<str> needs { std.sys.Process, std.sys.Fs } fails { Trouble } {
+pub fn earlier_versions(repo: Repo, agents: Vec<Agent>) -> Set<str> needs { std.sys.Process, std.sys.Fs } fails { Trouble } {
     let folders = [a.folder.clone() for a in agents if !a.snapshot.is_empty()]
     folders.push(repo.folder.clone())
     let result: Set<str> = Set.new()

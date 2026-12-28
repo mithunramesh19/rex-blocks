@@ -1440,6 +1440,60 @@ class Shop(InShop):
             # What was pushed before still counts.
             until(lambda r: self.kinds(r) == [("Waits", ["origin/claude/checkout"]), ("CouldNotCheck", ["origin's branches"])])
 
+    def test_watch_says_how_to_get_commits_back_after_a_forced_push(self):
+        self.second_computer()
+        self.sh("git config sonar.branches 'claude/*'; git fetch -q")  # origin/claude/checkout here has the old commits
+        old = self.sh("git rev-parse HEAD", "cloud").strip()
+        with self.answers() as until:
+            until(lambda r: r["verdict"] == "Clash")
+            self.sh("git reset -q --hard origin/main; echo other > other.txt; git add .; git commit -qm Other; git push -qf origin claude/checkout", "cloud")
+            [notice] = until(lambda r: r["noticed"])["noticed"]
+            self.assertEqual((notice["kind"], notice["agents"], notice["files"]), ("LostWork", ["origin/claude/checkout"], ["checkout.py", "test_checkout.py"]))
+            self.assertIn("1 commit is gone from claude/checkout on origin after a forced push: Add checkout.", notice["reason"])
+            self.sh(notice["command"])
+            self.assertEqual(self.sh("git rev-parse claude/checkout-before-push").strip(), old)
+            until(lambda r: not r["noticed"])
+
+    def test_watch_says_so_when_an_agent_here_pushes_over_work_from_another_computer(self):
+        self.second_computer()
+        self.sh("git config sonar.branches '*'; git config push.default current; git commit -qam 'Ignore capitals'; git push -q origin search", "search")
+        self.sh("git fetch -q; git switch -q search; echo '# from the cloud' >> search.py; git commit -qam 'Explain the search'; git push -q origin search", "cloud")
+        with self.answers("search") as until:
+            until(lambda r: "origin/search" in str(r["agents"]))
+            self.sh("echo '# from here' >> search.py; git commit -qam 'Mine'; git push -qf origin search", "search")
+            report = until(lambda r: r["noticed"])
+            [notice] = report["noticed"]
+            self.assertEqual((notice["agents"], notice["files"]), (["search"], ["search.py"]))
+            self.assertIn(": Explain the search.", notice["reason"])
+            self.assertIn(notice["next"], report["next"])
+
+    def test_watch_accepts_forced_pushes_that_lose_nothing(self):
+        self.second_computer()
+        self.sh("git config sonar.branches 'claude/*'")
+        self.sh("echo more >> checkout.py; git commit -qam 'Add more'; git push -q origin claude/checkout", "cloud")
+        # Each starts from two commits on the branch, and ends with a file that shows Sonar has seen the push.
+        steps = {
+            "amended, with another title": "echo two >> checkout.py; git commit -q --amend -am 'Add two'",
+            "rebased": "git -C ../main commit -q --allow-empty -m Upstream; git -C ../main push -q origin main; git fetch -q; git rebase -q origin/main",
+            "squashed": "git reset -q --soft HEAD~2; git commit -qm 'All of it'",
+        }
+        with self.answers() as until:
+            until(lambda r: True)
+            for i, (title, step) in enumerate(steps.items()):
+                with self.subTest(title):
+                    self.sh(f"{step}; echo {i} > seen{i}.txt; git add .; git commit -qm 'Step {i}'; git push -qf origin claude/checkout", "cloud")
+                    self.assertEqual(until(lambda r: f"seen{i}.txt" in str(r["agents"]))["noticed"], [])
+
+    def test_watch_accepts_a_branch_that_starts_again_after_its_work_was_merged(self):
+        self.second_computer()
+        self.sh("git config sonar.branches 'claude/*'")
+        with self.answers() as until:
+            until(lambda r: True)
+            self.sh("git fetch -q; git merge -q --squash origin/claude/checkout; git commit -qm 'Checkout (#1)'; echo '# later' >> checkout.py; git commit -qam Later; git push -q origin main; git push -q origin :claude/checkout")
+            until(lambda r: "origin/claude/checkout" not in str(r["agents"]))
+            self.sh("git fetch -q; git reset -q --hard origin/main; echo new > new.txt; git add .; git commit -qm New; git push -qf origin claude/checkout", "cloud")
+            self.assertEqual(until(lambda r: "new.txt" in str(r["agents"]))["noticed"], [])
+
     def test_tells_an_agent_how_to_read_what_another_computer_pushed(self):
         self.second_computer()
         self.sh("git config sonar.branches 'claude/*'")

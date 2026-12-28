@@ -460,6 +460,7 @@ pub fn watch(folder: str, scratch: str) needs { std.sys.Process, std.sys.Fs, std
     let databases = SeenDatabases {}
     let filenames: Vec<Notice> = []
     let origin = Origin {}
+    let erased: Vec<Notice> = []
     let copies: Vec<Notice> = []
     while true {
         let started = std.sys.Clock.now()
@@ -471,6 +472,7 @@ pub fn watch(folder: str, scratch: str) needs { std.sys.Process, std.sys.Fs, std
             let folders = agents.clone()
             ask_origin(repo, mut origin)
             add_pushed(repo, mut origin, mut agents)
+            erased = notice_forced_pushes(repo, mut origin, agents) catch { Trouble { .. } => erased.clone() }
             // main's own edits aren't tested, but agents working in its folder can still lose them. An
             // empty snapshot means that Git couldn't save it, and that mustn't stop the check.
             folders.push(Agent { name: "", folder: repo.folder.clone(), snapshot: take_snapshot(repo, repo.folder, "--update") catch { Trouble { .. } => "" } })
@@ -484,6 +486,7 @@ pub fn watch(folder: str, scratch: str) needs { std.sys.Process, std.sys.Fs, std
                 copies = notice_copies(repo, agents) catch { Trouble { .. } => copies.clone() }
             }
             let noticed = lost.clone()
+            noticed.append_cloned(erased)
             noticed.append_move(shared)
             noticed.append_cloned(filenames)
             noticed.append_cloned(copies)

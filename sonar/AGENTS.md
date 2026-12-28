@@ -236,7 +236,18 @@ the tests in those branches with your permissions.
 - Sonar never waits for a password. Reading the branches may take 15 seconds, and downloading them 60. In a partial
   clone, Git downloads files again and again, and each time can take up to 10 minutes.
 - If a branch has the name of an agent here, or can't be told apart from another, ` at COMMIT` follows its name.
-- Pushed branches can't be in the notices about ports, databases, lost work or shared folders.
+- Pushed branches can't be in the notices about ports, databases, unfinished edits or shared folders.
+
+If someone's forced push takes commits off one of these branches, the screen and `sonar watch` add a `LostWork` notice.
+
+- The command puts the commits on a new branch here, `BRANCH-before-push`, and changes nothing else.
+- There's no notice if the commits, or copies of them, are on another branch or in main, or if merging them would
+  change nothing. A copy has the same author and title, or, on the branch itself, the same time. It can still have
+  lost an edit, and Sonar doesn't check that.
+- It compares two answers from origin, so it misses commits that were pushed and gone in between. A deleted branch isn't a
+  loss, because that's normal after a merge.
+- If a commit was squashed into another one and changed too, it can look lost although it isn't.
+- If the commits had been on a branch that's checked out here, the rules for [lost work](#how-it-notices-lost-work) decide.
 
 ### How it notices lost work
 
@@ -301,6 +312,7 @@ each other's plan.
 | [databases.blood](app/databases.blood) | Notices agents that use one database |
 | [pushed.blood](app/pushed.blood) | Finds the branches that agents on other computers pushed |
 | [copies.blood](app/copies.blood) | Notices agents that wrote the same function |
+| [forced.blood](app/forced.blood) | Notices commits that a forced push took off a pushed branch |
 | [panes.blood](app/panes.blood) | Asks Rex which pane each agent is in, and whether it needs you |
 | [shared.blood](app/shared.blood) | Notices a switched branch, or a commit that took in everything, in a folder that agents share |
 | [undone.blood](app/undone.blood) | Notices an edit that agents in one folder keep undoing |
