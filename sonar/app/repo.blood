@@ -63,13 +63,15 @@ pub fn no_answer(code: u8, seconds: u64) -> str {
 /// Runs git. `index` replaces the list of staged files Git would normally use.
 /// The fixed dates give the same work the same commit ID every time.
 pub fn git_status(folder: str, index: str, args: Vec<str>) -> Finished needs { std.sys.Process } fails { Trouble } {
-    git_with(if index.is_empty() { [] } else { ["GIT_INDEX_FILE=$index"] }, 600, folder, args)?
+    git_within(600, folder, index, args)?
 }
-/// Like `git_status`, with more environment settings and a time limit.
-pub fn git_with(settings: Vec<str>, seconds: u64, folder: str, args: Vec<str>) -> Finished needs { std.sys.Process } fails { Trouble } {
+/// Like `git_status`, but gives up after this many seconds, with the exit code 124.
+pub fn git_within(seconds: u64, folder: str, index: str, args: Vec<str>) -> Finished needs { std.sys.Process } fails { Trouble } {
     let all: Vec<str> = ["-u", "GIT_DIR", "-u", "GIT_WORK_TREE", "-u", "GIT_INDEX_FILE",
-        "GIT_AUTHOR_DATE=@0 +0000", "GIT_COMMITTER_DATE=@0 +0000", "GIT_OPTIONAL_LOCKS=0"]
-    all.append_cloned(settings)
+        "GIT_AUTHOR_DATE=@0 +0000", "GIT_COMMITTER_DATE=@0 +0000", "GIT_OPTIONAL_LOCKS=0",
+        // Nobody is there to type a password, so these make Git fail instead of waiting for one.
+        "GIT_TERMINAL_PROMPT=0", "GIT_ASKPASS=false", "SSH_ASKPASS=false", "SSH_ASKPASS_REQUIRE=force"]
+    if !index.is_empty() { all.push("GIT_INDEX_FILE=$index") }
     // safecrlf would refuse to save files whose line endings Git is set to change.
     for a in ["git", "-c", "user.name=sonar", "-c", "user.email=sonar@localhost", "-c", "core.quotePath=false", "-c", "core.safecrlf=false"] {
         all.push(a.clone())

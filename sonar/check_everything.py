@@ -1232,11 +1232,14 @@ class Shop(InShop):
 
     def test_gives_up_on_a_download_that_never_finishes(self):
         self.second_computer()
-        # Answers which branches there are, then hangs when asked for their commits.
+        self.sh("head -c 3000000 /dev/urandom > big.bin; git add .; git commit -qm Big; git push -q origin claude/checkout", "cloud")
+        # Answers which branches there are, then hangs in the middle of sending their commits.
         slow = pathlib.Path(self.root, "slow.sh")
-        slow.write_text(f'[ -e {self.root}/asked ] && sleep 80.123; touch {self.root}/asked; exec git-upload-pack "$@"\n')
+        slow.write_text(f'[ -e {self.root}/asked ] && {{ git-upload-pack "$@" | {{ head -c 1000000; sleep 80.123; }}; exit; }}; touch {self.root}/asked; exec git-upload-pack "$@"\n')
         self.sh(f"git config sonar.branches 'claude/*'; git config remote.origin.uploadpack 'sh {slow}'")
         self.assertIn("didn't answer within 60 seconds", self.origin_trouble(self.sonar(code=2)))
+        self.sh("git config --unset remote.origin.uploadpack")
+        self.assertEqual(self.kinds(self.sonar(code=1)), [("Clash", ["pricing", "origin/claude/checkout"])])
 
     def test_never_waits_for_a_password(self):
         self.second_computer()
@@ -1252,6 +1255,52 @@ class Shop(InShop):
         self.sh("git config sonar.branches '*'; git config push.default current")
         self.sh("git commit -qam 'Ignore capitals'; git push -q origin search; git commit -q --amend -m 'Ignore case'; echo '# more' >> search.py", "search")
         self.assertEqual([a["name"] for a in self.sonar()["agents"]], ["pricing", "search", "origin/claude/checkout"])
+
+    def test_knows_its_own_work_under_another_name_and_during_a_rebase(self):
+        self.second_computer()
+        self.sh("git config sonar.branches 'claude/*'; git push -q origin :claude/checkout")
+        self.sh("git commit -qam 'Ignore capitals'; git push -q origin search:claude/search", "search")
+        self.sh("git commit -qam 'Use cents'; git push -q origin pricing:claude/pricing", "pricing")
+        self.sh("git commit -q --amend -m 'Ignore case'; echo '# more' >> search.py", "search")
+        self.sh("GIT_SEQUENCE_EDITOR='sed -i.old s/pick/edit/' git rebase -q -i HEAD~1; echo '# more' >> prices.py; git commit -qa --amend -m Cents", "pricing")
+        self.assertEqual([a["name"] for a in self.sonar()["agents"]], ["pricing", "search"])
+        self.sh("git switch -q -c claude/lead; git commit -q --allow-empty -m Lead; echo lead > lead.txt; git add .; git commit -qm Lead; git push -q origin claude/lead; git commit -q --amend -m Led")
+        self.assertEqual([a["name"] for a in self.sonar()["agents"]], ["pricing", "search"])
+
+    def test_looking_at_a_pushed_commit_does_not_hide_it(self):
+        self.second_computer()
+        self.sh("git config sonar.branches 'claude/*'; git fetch -q")
+        self.sh("git stash -q; git checkout -q origin/claude/checkout; git switch -q search; git stash pop -q", "search")
+        self.assertEqual(self.kinds(self.sonar(code=1)), [("Clash", ["pricing", "origin/claude/checkout"])])
+
+    def test_a_pushed_branch_that_does_not_fit_on_this_computer_does_not_hide_the_rest(self):
+        self.second_computer()
+        self.sh("git config sonar.branches '*'; git switch -qc long main", "cloud")
+        self.sh("git config sonar.branches '*'")
+        tree = self.sh(f"printf '100644 blob %s\t{'n' * 300}\n' $(git rev-parse HEAD:prices.py) | git mktree", "cloud").strip()
+        self.sh(f"git push -q origin $(git commit-tree -p main -m Long {tree}):refs/heads/long", "cloud")
+        report = self.sonar(code=1)
+        self.assertEqual(self.kinds(report), [("Clash", ["pricing", "origin/claude/checkout"]), ("CouldNotCheck", ["origin/long"])])
+
+    def test_never_overlooks_a_pushed_commit_without_a_proper_date(self):
+        self.second_computer()
+        self.sh("git config sonar.branches '*'")
+        self.sh("git cat-file commit HEAD | sed 's/^committer .*/committer a <a@b> never/' | git hash-object -t commit -w --stdin --literally > ../id; git push -q origin $(cat ../id):refs/heads/claude/checkout -f", "cloud")
+        self.assertEqual(self.kinds(self.sonar(code=1)), [("Clash", ["pricing", "origin/claude/checkout"])])
+
+    def test_tells_a_pushed_branch_from_one_here_with_the_same_name(self):
+        self.second_computer()
+        self.sh("git config sonar.branches 'claude/*'; git worktree add -q -b origin/claude/checkout ../same; echo same > ../same/same.txt")
+        pushed = "origin/claude/checkout at " + self.sh("git rev-parse HEAD", "cloud").strip()
+        self.assertEqual(self.kinds(self.sonar(code=1)), [("Clash", ["pricing", pushed])])
+
+    def test_watch_answers_even_if_the_trouble_with_origin_keeps_changing(self):
+        self.second_computer()
+        script = pathlib.Path(self.root, "up.sh")
+        script.write_text('echo "request $(date +%s%N)" >&2; exit 1\n')
+        self.sh(f"git config sonar.branches 'claude/*'; git config remote.origin.uploadpack 'sh {script}'")
+        with self.answers() as until:
+            self.assertIn("request ", self.origin_trouble(until(lambda r: True)))
 
     def test_a_pushed_branch_that_cannot_be_compared_does_not_hide_the_rest(self):
         self.second_computer()
