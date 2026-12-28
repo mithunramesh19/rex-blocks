@@ -78,6 +78,9 @@ Each has a `kind`, the `agents` it's about (none means the main folder), a `reas
 screen.
 
 - `SamePort`: two agents want the same port. Move your own server, and never stop someone else's.
+- `SharedFolder`: more than one agent works in this folder. Move to a worktree of your own before you change files. Sonar
+  counts Rex panes that report a status, as Claude Code's do. It can't see subagents, because they share a
+  pane, or agents outside Rex.
 - `LostWork`: `files` lost unfinished edits or commits, and `command`, unless it's empty, brings them back. **Ask the person before you run
   it.** `sonar --json` checks once and has nothing to compare with, so only the screen and `sonar watch`
   can notice a loss.

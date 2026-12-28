@@ -75,6 +75,10 @@ class FakeRex:
         self.answer(f"focus {pane}", "")
         return pane
 
+    def close(self, pane):
+        self.panes.remove(pane)
+        self.answer(f"{ASK} block ls -s {self.session} --json", {"blocks": [{"block_id": p, "ui": ["terminal"]} for p in self.panes]})
+
     def focused(self):
         path = pathlib.Path(self.test.root, "focused")
         return path.read_text() if path.exists() else self.panes[0]
@@ -1871,6 +1875,48 @@ class Shop(InShop):
     @unittest.skipUnless(shutil.which("rex"), "rex isn't installed")
     def test_reads_panes_and_opens_one_with_the_real_rex(self):
         self.check_panes(RealRex(self))
+
+    def shared_folders(self, noticed):
+        return [(n["agents"], n["reason"]) for n in noticed if n["kind"] == "SharedFolder"]
+
+    def check_shared_folders(self, rex):
+        self.env = rex.env
+        rex.open(self.shop + "/main")  # an ordinary shell, which reports no status
+        rex.open(self.shop + "/main", "working")
+        rex.open(self.shop + "/search", "working")
+        self.assertEqual(self.sonar(code=1)["noticed"], [])
+        rex.open(self.shop + "/main", "blocked")
+        rex.open(self.shop + "/search", "done")
+        rex.open(self.shop + "/search", "idle")
+        self.assertEqual(self.shared_folders(self.sonar(code=1)["noticed"]), [
+            ([], "2 agents work in the main folder. One can erase or commit another's unfinished work."),
+            (["search"], "3 agents work in search's folder. One can erase or commit another's unfinished work.")])
+
+    def test_notices_agents_in_one_folder_with_the_fake_rex(self):
+        self.check_shared_folders(FakeRex(self))
+
+    @unittest.skipUnless(shutil.which("rex"), "rex isn't installed")
+    def test_notices_agents_in_one_folder_with_the_real_rex(self):
+        self.check_shared_folders(RealRex(self))
+
+    def test_an_agent_in_a_worktree_inside_main_does_not_share_main(self):
+        self.sh("git worktree add -q -b inside .claude/worktrees/inside")  # where Claude Code puts its own
+        rex = FakeRex(self)
+        rex.open(self.shop + "/main", "working")
+        rex.open(self.shop + "/main/.claude/worktrees/inside", "working")
+        self.env = rex.env
+        self.assertEqual(self.sonar(code=1)["noticed"], [])
+
+    def test_watch_notices_an_agent_that_joins_and_leaves_a_folder(self):
+        rex = FakeRex(self)
+        rex.open(self.shop + "/search", "working")
+        self.env = rex.env
+        with self.answers() as until:
+            self.assertEqual(until(lambda r: True)["noticed"], [])
+            second = rex.open(self.shop + "/search", "working")
+            until(lambda r: self.shared_folders(r["noticed"]))
+            rex.close(second)
+            until(lambda r: not r["noticed"])
 
     def test_enter_never_opens_a_pane_you_did_not_choose(self):
         rex = FakeRex(self)
