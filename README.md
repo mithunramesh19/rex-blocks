@@ -67,8 +67,8 @@ sh install.sh --version 0.0.25
 export PATH="$HOME/.blood/bin:$PATH"
 
 # Sonar
-git clone --recurse-submodules https://github.com/mithunramesh19/rex-blocks
-cd rex-blocks/sonar
+git clone --recurse-submodules https://github.com/mithunramesh19/sonar
+cd sonar/sonar
 blood build sonar.main -o ./sonar
 export PATH="$PWD:$PATH"
 
@@ -85,7 +85,7 @@ why:
 
 ## Use it on your repo
 
-1. Put the `sonar` you built where every terminal can find it, your agents' too. From `rex-blocks/sonar`:
+1. Put the `sonar` you built where every terminal can find it, your agents' too. From `sonar/sonar`:
 
    ```sh
    sudo cp sonar /usr/local/bin/
