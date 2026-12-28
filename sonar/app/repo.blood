@@ -73,7 +73,7 @@ pub fn git_within(seconds: u64, folder: str, index: str, args: Vec<str>) -> Fini
         "GIT_TERMINAL_PROMPT=0", "GIT_ASKPASS=false", "SSH_ASKPASS=false", "SSH_ASKPASS_REQUIRE=force"]
     if !index.is_empty() { all.push("GIT_INDEX_FILE=$index") }
     // safecrlf would refuse to save files whose line endings Git is set to change.
-    for a in ["git", "-c", "user.name=sonar", "-c", "user.email=sonar@localhost", "-c", "core.quotePath=false", "-c", "core.safecrlf=false"] {
+    for a in ["git", "-c", "user.name=sonar", "-c", "user.email=sonar@localhost", "-c", "core.quotePath=false", "-c", "log.showSignature=false", "-c", "core.safecrlf=false"] {
         all.push(a.clone())
     }
     all.append_cloned(args)

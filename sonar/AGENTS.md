@@ -236,7 +236,20 @@ the tests in those branches with your permissions.
 - Sonar never waits for a password. Reading the branches may take 15 seconds, and downloading them 60. In a partial
   clone, Git downloads files again and again, and each time can take up to 10 minutes.
 - If a branch has the name of an agent here, or can't be told apart from another, ` at COMMIT` follows its name.
-- Pushed branches can't be in the notices about ports, databases, lost work or shared folders.
+- Pushed branches can't be in the notices about ports, databases, unfinished edits or shared folders.
+
+If someone's forced push takes commits off one of these branches, the screen and `sonar watch` add a `LostWork` notice.
+
+- The command puts the commits on a new branch here, `BRANCH-before-push-ID`, and changes nothing else. The notice
+  stays until the commits are on some branch, their work is in main, or you restart Sonar.
+- There's no notice if copies of the commits are on another branch or in main, or if merging them would change nothing. A
+  copy has the same author, time and title. On the branch itself, the same author with the same time or the same
+  title is enough, so that an amend doesn't count. Sonar doesn't check whether the new version lost an edit.
+- It counts work that was merged on origin, also if you haven't pulled main yet.
+- It compares two answers from origin, so it misses commits that were pushed and gone in between. A deleted branch isn't a
+  loss, because that's normal after a merge.
+- If a commit was squashed into another one and changed too, it can look lost although it isn't. A conflict that was
+  fixed by hand in a merge isn't counted.
 
 ### How it notices lost work
 
@@ -317,6 +330,7 @@ only clash with others who have a problem to fix first, wait.py says that you ca
 | [databases.blood](app/databases.blood) | Notices agents that use one database |
 | [pushed.blood](app/pushed.blood) | Finds the branches that agents on other computers pushed |
 | [copies.blood](app/copies.blood) | Notices agents that wrote the same function |
+| [forced.blood](app/forced.blood) | Notices commits that a forced push took off a pushed branch |
 | [panes.blood](app/panes.blood) | Asks Rex which pane each agent is in, and whether it needs you |
 | [shared.blood](app/shared.blood) | Notices a switched branch, or a commit that took in everything, in a folder that agents share |
 | [undone.blood](app/undone.blood) | Notices an edit that agents in one folder keep undoing |

@@ -254,6 +254,11 @@ It also speaks up when main moves back and merged work goes missing from it.
 
 ![Before: main lost merged work and Sonar only says all clear. After: it says which commit main is missing, with the command that puts it back.](demo/main-moved-back.png)
 
+If you check [pushed branches](#when-an-agent-works-on-another-computer) too, it also notices when a forced push
+wipes out what another computer had pushed.
+
+![Before: a forced push removed Add checkout from claude/checkout and Sonar only says all clear. After: it names the commit, with a command that puts it on a new branch.](demo/forced-push.png)
+
 Sonar never runs these commands itself. The first kind does nothing if someone has changed those files
 since, so it can't overwrite newer work. If the folder had already moved on when Sonar noticed, you get
 the ID of the saved commit in place of a command.
