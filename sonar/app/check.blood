@@ -159,6 +159,21 @@ priv fn find_problems(repo: Repo, mut report: Report, last: Option<Report>)
         report.agents[i].alone = state
         report.problems.push(Problem { kind, agents: [name], reason, conflict_files: alone.conflict_files.clone(), evidence: alone.evidence.clone() })
     }
+    let kept: Vec<Vec<str>> = []
+    let known: Vec<Vec<str>> = []
+    for old in known_pairs(repo) {
+        let pair = [name.clone() for name in ready if old.contains(name)]
+        if pair.len() == 2 { known.push(pair) }
+        // One of them may only be broken halfway through an edit.
+        else if report.agents.any({ a => old.contains(a.name) && a.alone != .Passes }) { kept.push(old.clone()) }
+    }
+    for pair in still_clashing(repo, mut report, ready, known, last)? {
+        let proof = try_group(repo, report.agents, pair, meanwhile(report, last), true)?
+        report.scan.tried = []
+        note_try(mut report, pair, true)
+        name_clash(repo, mut report, pair, proof)
+        ready = [a.clone() for a in ready if !pair.contains(a)]
+    }
     while ready.len() > 1 {
         report.scan.step = .Together
         report.scan.tried = []
@@ -192,21 +207,64 @@ priv fn find_problems(repo: Repo, mut report: Report, last: Option<Report>)
                 reason: "They break together, but the tests change their answer, so Sonar can't tell who's responsible." })
             return
         }
-        let reason = if proof.conflict_files.is_empty() { "Each passes alone, but they ${how_they_break(clash.len())}, twice in a row." }
-            else { "Git can't combine them because of ${names(proof.conflict_files)}.${only_generated(proof.conflict_files)}" }
-        let changes = changes_in(repo, report.agents, clash, proof) catch { Trouble { .. } => [] }  // only a hint, so never a reason to give up
-        report.problems.push(Problem { kind: .Clash, agents: clash.clone(), reason, changes, conflict_files: proof.conflict_files.clone(), evidence: proof.evidence.clone(), tried: report.scan.tried.clone() })
+        name_clash(repo, mut report, clash, proof)
         ready = [a.clone() for a in ready if !clash.contains(a)]
     }
     report.fit = ready
     report.scan.step = .Following
     report.scan.tried = []
     name_everyone(repo, mut report, last)?
+    for p in report.problems {
+        // With a center, everyone else breaks with it, two by two.
+        if p.kind != .Clash || (p.center.is_empty() && p.agents.len() != 2) { continue }
+        for i in 1..p.agents.len() { kept.push([p.agents[0].clone(), p.agents[i].clone()]) }
+    }
+    remember_pairs(repo, kept)?
     find_waiting(repo, mut report, last)?
     blame_main(repo, mut report, last)?
     find_order(repo, mut report, last)?
     // Failing to notice something mustn't cost the answer.
     notice_removed_tests(repo, mut report, last) catch { Trouble { .. } => (), _ => ? }
+}
+
+/// Most edits don't end a clash, and searching for it again is dozens of test runs with 50 agents. So
+/// this tries whether the pairs that clashed last time still explain everything: everyone together
+/// breaks, without the pairs it works, and each pair breaks that only when both are in. If anything else is
+/// going on, such as a third agent whose work fixes a pair, it gives back nothing and the search decides.
+priv fn still_clashing(repo: Repo, mut report: Report, ready: Vec<str>, known: Vec<Vec<str>>, last: Option<Report>) -> Vec<Vec<str>>
+    needs { std.sys.Process, std.sys.Fs, std.sys.Stdio } fails { Trouble, std.sys.IoError } {
+    if known.is_empty() { return [] }
+    report.scan.step = .Together
+    // If everyone's work fits together there's no clash, even if two of them can't do without a third.
+    if try_group(repo, report.agents, ready, meanwhile(report, last), false)?.answer != .Breaks { return [] }
+    let clashes: Vec<Vec<str>> = []
+    let rest = ready.clone()
+    for pair in known {
+        // Someone in several pairs is set aside once. `name_everyone` finds the others again.
+        if !pair.all({ name => rest.contains(name) }) { continue }
+        if try_group(repo, report.agents, pair, meanwhile(report, last), true)?.answer != .Breaks { continue }
+        rest = [name.clone() for name in rest if !pair.contains(name)]
+        clashes.push(pair.clone())
+    }
+    if clashes.is_empty() || try_group(repo, report.agents, rest, meanwhile(report, last), false)?.answer != .Works { return [] }
+    for pair in clashes {
+        // Whoever else is known to break with one of the two would hide what this pair does.
+        let around = [name.clone() for name in rest if !known.any({ k => k.contains(name) && pair.any({ one => k.contains(one) }) })]
+        for left_out in ["", pair[0].clone(), pair[1].clone()] {
+            let group = [name.clone() for name in ready if name != left_out && (around.contains(name) || pair.contains(name))]
+            let expected: Answer = if left_out.is_empty() { .Breaks } else { .Works }
+            if try_group(repo, report.agents, group, meanwhile(report, last), false)?.answer != expected { return [] }
+        }
+    }
+    clashes
+}
+
+/// Adds a proven clash to the report.
+priv fn name_clash(repo: Repo, mut report: Report, clash: Vec<str>, proof: Outcome) needs { std.sys.Process } {
+    let reason = if proof.conflict_files.is_empty() { "Each passes alone, but they ${how_they_break(clash.len())}, twice in a row." }
+        else { "Git can't combine them because of ${names(proof.conflict_files)}.${only_generated(proof.conflict_files)}" }
+    let changes = changes_in(repo, report.agents, clash, proof) catch { Trouble { .. } => [] }  // only a hint, so never a reason to give up
+    report.problems.push(Problem { kind: .Clash, agents: clash.clone(), reason, changes, conflict_files: proof.conflict_files.clone(), evidence: proof.evidence.clone(), tried: report.scan.tried.clone() })
 }
 
 /// A clash names two agents, but one of them may break with others too. This looks for them, by

@@ -703,6 +703,94 @@ class Shop(InShop):
         self.sonar()
         self.assertEqual(len(count.read_text().split()), 15)
 
+    def clash_in_pairs(self, *pairs):
+        """Ten agents, where each of these pairs clashes. Gives back a function that counts the runs since its last call."""
+        if not os.path.exists(self.shop + "/a"):
+            self.use_marker_agents(*"abcdefghij")
+        count = pathlib.Path(self.root, "count")
+        self.set_tests(f"echo run >> {count}; test ! -e broken" + "".join(f" && ! {{ test -e {a} && test -e {b}; }}" for a, b in pairs))
+        def runs():
+            ran = len(count.read_text().split())
+            count.write_text("")
+            return ran
+        return runs
+
+    def test_checks_the_pairs_it_knows_first(self):
+        runs = self.clash_in_pairs("af", "cj")
+        both = [("Clash", ["a", "f"]), ("Clash", ["c", "j"])]
+        self.assertCountEqual(self.kinds(self.sonar(code=1)), both)
+        self.assertGreater(runs(), 30)
+        pathlib.Path(self.shop, "e", "e").write_text("more")  # someone else's work
+        self.assertCountEqual(self.kinds(self.sonar(code=1)), both)
+        # e alone, everyone, the six in no pair, and then those six with a, f, both, c, j and both.
+        self.assertEqual(runs(), 9)
+
+    def test_a_known_pair_that_someone_else_fixed_is_no_clash(self):
+        """a and f still break when only those two are combined, but not with what b adds."""
+        fixed = "! { test -e a && test -e f && ! test -e fix; }"
+        for others, rules, left in (("alone", fixed, []),
+                                    ("beside another clash", f"{fixed} && ! {{ test -e c && test -e j; }}", [("Clash", ["c", "j"])]),
+                                    ("while f breaks with g", f"{fixed} && ! {{ test -e f && test -e g; }}", [("Clash", ["f", "g"])])):
+            with self.subTest(others):
+                self.clash_in_pairs("af", "cj")
+                pathlib.Path(self.shop, "b", "fix").unlink(missing_ok=True)
+                self.sonar(code=1)
+                pathlib.Path(self.shop, "b", "fix").write_text(others)
+                self.set_tests(rules)
+                report = self.sonar(code=1 if left else 0)
+                self.assertEqual(self.kinds(report), left)
+                self.assertEqual(self.kinds(self.sonar(code=1 if left else 0)), left)
+
+    def test_known_pairs_that_fix_each_other_are_no_clash(self):
+        """Whoever fixes a pair can be in a known pair too."""
+        for pairs, cures in ((("ab", "cd"), {"ab": "c", "cd": "a"}), (("ab", "ac"), {"ab": "c", "ac": "c"})):
+            with self.subTest(pairs=pairs):
+                self.clash_in_pairs(*pairs)
+                for agent in "ac":
+                    pathlib.Path(self.shop, agent, f"cure-{agent}").unlink(missing_ok=True)
+                self.sonar(code=1)
+                for agent in set(cures.values()):
+                    pathlib.Path(self.shop, agent, f"cure-{agent}").write_text("")
+                self.set_tests(" && ".join(f"! {{ test -e {p[0]} && test -e {p[1]} && ! test -e cure-{cure}; }}" for p, cure in cures.items()))
+                self.assertEqual((self.sonar()["verdict"], self.sonar()["verdict"]), ("Clear", "Clear"))
+
+    def test_remembers_each_pair_once(self):
+        self.clash_in_pairs("ab", "ac", "ad")
+        for text in ("", "more", "even more"):
+            pathlib.Path(self.shop, "e", "e").write_text(text)
+            self.assertEqual(self.kinds(self.sonar(code=1)), [("Clash", ["a", "b", "c", "d"])])
+        known = json.loads(pathlib.Path(self.shop, "main/.git/sonar/clashes").read_text())
+        self.assertEqual(known, [["a", "b"], ["a", "c"], ["a", "d"]])
+
+    def test_a_known_pair_is_not_believed_without_testing(self):
+        self.clash_in_pairs("af", "cj")
+        self.sonar(code=1)
+        # f fixes its half, and at the same moment b starts to clash with d.
+        self.sh("mv f fixed", "f")
+        self.clash_in_pairs("af", "cj", "bd")
+        self.assertCountEqual(self.kinds(self.sonar(code=1)), [("Clash", ["b", "d"]), ("Clash", ["c", "j"])])
+
+    def test_remembers_a_pair_while_one_of_them_is_broken(self):
+        runs = self.clash_in_pairs("af", "cj")
+        self.sonar(code=1)
+        broken = pathlib.Path(self.shop, "a", "broken")
+        broken.write_text("")  # halfway through an edit
+        self.assertCountEqual(self.kinds(self.sonar(code=1)), [("Fails", ["a"]), ("Clash", ["c", "j"])])
+        broken.unlink()
+        pathlib.Path(self.shop, "e", "e").write_text("more")
+        runs()
+        self.assertCountEqual(self.kinds(self.sonar(code=1)), [("Clash", ["a", "f"]), ("Clash", ["c", "j"])])
+        self.assertEqual(runs(), 9)
+
+    def test_a_damaged_list_of_known_pairs_only_costs_time(self):
+        self.clash_in_pairs("af")
+        self.sonar(code=1)
+        [known] = pathlib.Path(self.shop, "main/.git/sonar").glob("clashes")
+        for text in ("", "[[", '[["a"], [], ["a", "a"], ["gone", "f"], ["a", "b", "c"]]'):
+            with self.subTest(text=text):
+                known.write_text(text)
+                self.assertEqual(self.kinds(self.sonar(code=1)), [("Clash", ["a", "f"])])
+
     def test_agents_checking_at_once_share_one_run_at_a_time(self):
         self.fix_the_clash()
         count = pathlib.Path(self.root, "count")
@@ -1176,6 +1264,7 @@ class Shop(InShop):
         with self.watch() as report:
             while report()["verdict"] == "Testing":
                 pass
+            os.remove(self.shop + "/main/.git/sonar/clashes")  # or Sonar tries the pair it knows, with no search
             self.sh("git worktree add -q -b aaa ../aaa")
             pathlib.Path(self.shop, "aaa", "aaa.txt").write_text("")
             while (now := report())["scan"]["step"] != "Narrowing":
