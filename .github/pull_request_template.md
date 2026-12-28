@@ -1,10 +1,18 @@
+<!--
+Write for someone who has never seen this code. Open with one bold sentence on what's better now for a
+person using it. Then show it: a picture or a short clip, with a line on how it was made.
+-->
+
 ## Summary
 
-<!-- What changed, and why. -->
+<!-- What changed, and why. Start from the problem as a user would meet it. Keep file names out. -->
 
-## Walkthrough
+<details>
+<summary><b>How it works, one example step by step</b></summary>
 
-<!-- Trace one input through the new code to its output. Docs only? Leave this section out. -->
+<!-- Trace one input through the new code to its output. Docs only? Delete this part. -->
+
+</details>
 
 ## Proof
 
@@ -18,6 +26,9 @@ Docs only? Say what you checked.
 
 <!-- What you couldn't check, and what mit should look at most closely. Nothing? Say so. -->
 
-## Independent review
+<details>
+<summary><b>What an independent reviewer found</b></summary>
 
 <!-- Each finding, and the fix or the reason it stays. -->
+
+</details>
