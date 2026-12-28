@@ -45,6 +45,11 @@ priv struct Screen {
     chosen: bool = false
     /// Whether the clash of the chosen agent fills the screen.
     closer: bool = false
+    /// Where each agent was last drawn. Empty while a clash fills the screen.
+    spots: Vec<Spot> = []
+    /// Where the mouse last chose an agent. Choosing one can move the rows of the list, so a second
+    /// click in the same place is about that agent, whatever is there by now.
+    clicked: Option<(u64, u64)> = .None
     tick: u64 = 0
     /// When the current test run started, or 0 until it's first drawn.
     since: std.time.Timestamp = std.time.Timestamp { ns: 0 }
@@ -70,6 +75,7 @@ priv fn Screen.move_by(mut s: Screen, steps: u64) {
     for i in 0..order.len() { if order[i] == s.selected { next = (i + steps) % order.len() } }
     s.selected = order[next].clone()
     s.chosen = true
+    s.clicked = .None
 }
 
 /// Shows the chosen agent's Rex pane, if it has one.
@@ -110,9 +116,9 @@ impl batatui.Application for Screen {
         if s.since.ns == 0 { s.since = now }
         // The clash may have been fixed while it was open.
         let clash = clash_of(s.report, s.selected)
-        if s.closer && clash is .Some(p) { draw_closer(s.report, p, s.selected, mut frame.buffer); return }
+        if s.closer && clash is .Some(p) { draw_closer(s.report, p, s.selected, mut frame.buffer); s.spots = []; return }
         s.closer = false
-        draw(s.report, s.selected, s.tick, ((now.ns - s.since.ns) / 1000000000).to_u64(), mut frame.buffer)
+        s.spots = draw(s.report, s.selected, s.tick, ((now.ns - s.since.ns) / 1000000000).to_u64(), mut frame.buffer)
     }
     fn on_event(mut s: Self, event: batatui.Event, area: batatui.Rect) -> batatui.Action {
         let order = choices(s.report)
@@ -132,6 +138,20 @@ impl batatui.Application for Screen {
                 s.chosen = true
             }
             .Key("\r" | "\n" | "o") if count > 0 => s.open_pane()
+            // The wheel sends these button numbers.
+            .Mouse { button: 64, .. } if count > 0 => s.move_by(count - 1)
+            .Mouse { button: 65, .. } if count > 0 => s.move_by(1)
+            .Mouse { button: 0, x, y, released: false } => {
+                let same_place = s.clicked == .Some((x, y))
+                let name = if same_place { s.selected.clone() } else { agent_under(s.spots, x, y) ?? "" }
+                if !name.is_empty() {
+                    // A second click looks closer, like Enter.
+                    s.closer = s.chosen && name == s.selected && clash_of(s.report, name) is .Some(_)
+                    s.selected = name
+                    s.chosen = true
+                    s.clicked = .Some((x, y))
+                }
+            }
             _ => {}
         }
         .Redraw
@@ -152,7 +172,7 @@ priv fn show_screen(me: str) needs { std.sys.Process, std.sys.Tty, std.sys.Stdio
     }
     let screen = Screen { report: Report { verdict: .Testing, summary: "Looking for agents." }, checker: move checker, helper: move helper }
     defer { std.sys.IoChild.abort(move screen.checker); std.sys.IoChild.abort(move screen.helper) }
-    batatui.run_app(mut screen, batatui.Options { tick_ms: 80 })?
+    batatui.run_app(mut screen, batatui.Options { tick_ms: 80, mouse: true })?
 }
 
 /// Starts a shell that waits for Sonar to end, even by Ctrl-C or a crash. Then it stops any
