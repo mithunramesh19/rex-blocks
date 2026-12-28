@@ -1963,7 +1963,7 @@ sys.exit(code)
             until(lambda r: not r["noticed"])
 
     def two_agents_in(self, folder):
-        rex = FakeRex(self)
+        self.rex = rex = FakeRex(self)
         rex.open(folder, "working")
         rex.open(folder, "working")
         self.env = rex.env
@@ -1995,6 +1995,62 @@ sys.exit(code)
             self.assertIn("(Tidy up)", notice["reason"])
             self.sh("git reset -q --soft HEAD~1", "search")
             until(lambda r: r["noticed"] and "took in" not in str(r["noticed"]))
+
+    def test_ordinary_steps_in_a_shared_folder_are_not_mix_ups(self):
+        self.two_agents_in(self.shop + "/search")
+        self.sh("echo '# up' >> prices.py; echo '# up' | cat - search.py > new; mv new search.py; git commit -qam Upstream; git branch -q src")
+        steps = {
+            "stashed, then took main's commit": "git stash -q; git merge -q --ff-only main; git stash pop -q",
+            "started a branch after committing": "git commit -qam mine; git switch -q -c next; echo '# n' >> search.py",
+            "two careful commits": "echo 1 > a.txt; echo 1 > b.txt; git add search.py; git commit -qm A; git add a.txt b.txt; git commit -qm B",
+            "left main's old commit and came back": "git checkout -q --detach; echo '# d' >> search.py; git switch -q next",
+            "rebased": "git commit -qam d; git rebase -q --force-rebase main; echo '# r' >> search.py",
+        }
+        with self.answers() as until:
+            until(lambda r: self.shared_folders(r["noticed"]))
+            for i, (title, step) in enumerate(steps.items()):
+                with self.subTest(title):
+                    self.sh(step, "search")
+                    time.sleep(2.5)
+                    self.sh(f"echo 1 > new{i}.txt", "pricing")
+                    shared = [n for n in until(lambda r: f"new{i}.txt" in str(r["agents"]))["noticed"] if n["kind"] == "SharedFolder"]
+                    self.assertEqual([n["files"] for n in shared], [[]], shared)
+
+    def test_a_commit_that_left_a_new_file_in_the_main_folder_is_fine(self):
+        self.two_agents_in(self.shop + "/main")
+        self.sh("echo '# m' >> search.py; echo '# m' >> prices.py; echo 1 > theirs.py")
+        with self.answers() as until:
+            until(lambda r: self.shared_folders(r["noticed"]))
+            self.sh("git commit -qam Mine")
+            time.sleep(2.5)
+            self.sh("echo 1 > new.txt", "pricing")
+            self.assertNotIn("took in", str(until(lambda r: "new.txt" in str(r["agents"]))["noticed"]))
+
+    def test_the_branch_that_was_left_first_is_the_one_to_go_back_to(self):
+        self.two_agents_in(self.shop + "/search")
+        with self.answers() as until:
+            until(lambda r: self.shared_folders(r["noticed"]))
+            self.sh("git switch -q -c b1", "search")
+            until(lambda r: "switched" in str(r["noticed"]))
+            self.sh("git switch -q -c b2; git add -A; git commit -qm All", "search")
+            [notice] = until(lambda r: "has them now" in str(r["noticed"]))["noticed"]
+            self.assertIn("away from branch search", notice["reason"])
+            self.assertIn("(All)", notice["reason"])
+            self.sh(notice["command"])
+            until(lambda r: r["noticed"] and "switched" not in str(r["noticed"]))
+
+    def test_a_mix_up_stays_when_rex_misses_a_pane_for_a_moment(self):
+        self.two_agents_in(self.shop + "/search")
+        with self.answers() as until:
+            until(lambda r: self.shared_folders(r["noticed"]))
+            self.sh("git add -A; git commit -qm All", "search")
+            until(lambda r: "took in" in str(r["noticed"]))
+            self.sh("git commit -q --amend -m Better", "search")
+            until(lambda r: "(Better)" in str(r["noticed"]))
+            self.rex.close("block:2")
+            until(lambda r: not r["noticed"])
+            self.rex.open(self.shop + "/search", "working")
+            until(lambda r: "(Better)" in str(r["noticed"]))
 
     def test_one_agent_alone_may_switch_and_commit(self):
         self.stays_silent("search", {
