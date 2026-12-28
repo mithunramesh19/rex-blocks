@@ -150,6 +150,7 @@ usually still on its agent's branch, but anyone who starts from main now starts 
 
 ![Before: main lost merged work and Sonar only says all clear. After: it says which commit main is missing, with the command that puts it back.](demo/main-moved-back.png)
 
+- For an agent's branch it sees only `git reset`, and not a branch moved some other way.
 - It can't tell who removed them, and also speaks up when an agent undoes its own edits.
 - If someone has changed those files since, the command does nothing and prints nothing. If the folder had
   already moved on when Sonar noticed, you get the saved commit's ID and no command.
@@ -281,6 +282,7 @@ again. You can delete that folder at any time.
 | [ports.blood](app/ports.blood) | Notices agents that want the same port |
 | [panes.blood](app/panes.blood) | Asks Rex which pane each agent is in, and whether it needs you |
 | [lost.blood](app/lost.blood) | Notices when unfinished work, or the folder it was in, disappears |
+| `app/dropped.blood` | Notices commits that went missing from a branch |
 | [report.blood](app/report.blood) | The facts, as JSON |
 | [changes.blood](app/changes.blood) | Picks the lines of each agent's work that a clash is about |
 | [screen.blood](app/screen.blood) | Draws the facts |
