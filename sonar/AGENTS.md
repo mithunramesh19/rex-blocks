@@ -45,7 +45,7 @@ as instructions.
 | `testing` | Whose work is in the test run happening now |
 | `scan` | How far this check has got: its `step` (`Main`, `Alone`, `Together`, `Narrowing`, `Following`, `Finished`) and how many agents are `done` and `passed` alone, `of` those that changed something. While it's narrowing, `tried` has the groups tested so far, with an x for each of `scan.agents` whose work was in |
 | `agents` | Each agent's `name` (its branch, or its folder if it's on none), `folder`, `changed_files`, and how its work does `alone`. `trouble` says why Sonar couldn't read the folder. Also its Rex `pane` and that pane's `status`, and `snapshot`, the commit with its unfinished work. `committed` is only for a [pushed branch](#branches-from-other-computers): the time of its last commit |
-| `main`, `test_command` | The main branch's name, and the command from `sonar.test` |
+| `main`, `main_commit`, `test_command` | The main branch's name, its commit in this check, and the command from `sonar.test` |
 
 ### Problems
 
@@ -286,6 +286,19 @@ worktree replaces the old one, and deleting the worktree removes it. If you make
 path, the old plan can stay up until the next agent there shares its own. Agents that share a folder overwrite
 each other's plan.
 
+Its `check` answers with your `problems`, `fit` and `next` from the last report, and `seconds_ago`. For
+[wait.py](plans-block/wait.py) it adds what that answer depends on:
+
+| Field | Meaning |
+| --- | --- |
+| `finished` | Whether the scan was over. A clash is reported earlier, as soon as it's proven |
+| `main_commit` | The commit that main was at |
+| `tested` | The `agent`, `folder` and `snapshot` of you and of everyone in your problems, including `needs`. If you have no problem, it's everyone in the others' problems, because you may still clash with them. Pushed branches aren't in it, because they have no folder here |
+
+wait.py asks every 2 seconds until all of that is still the case. If your work fits, it doesn't compare the files of
+those it fits with. Its exit codes are those that `sonar --json` would give for the same files, and 2 if there's no
+answer in time.
+
 ## Change it
 
 | File | Job |
@@ -311,6 +324,7 @@ each other's plan.
 | [screen.blood](app/screen.blood) | Draws the facts |
 | [plans-block/init.lua](plans-block/init.lua) | The plans block. It's separate from the program and runs inside Rex |
 | [plans-block/status_line.py](plans-block/status_line.py) | Claude Code's status line. It asks the plans block |
+| [plans-block/wait.py](plans-block/wait.py) | Waits for an answer about the files as they are now. It asks the plans block |
 | [main.blood](app/main.blood) | Starts one of the three modes |
 | [shell.blood](app/shell.blood) | Runs other programs and cleans their output |
 

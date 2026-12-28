@@ -98,11 +98,14 @@ local function check(block, _, caller)
   if not next then
     return { you = you, next = "Sonar's screen hasn't reported on your worktree. Run sonar --json instead." }
   end
-  local mine = {}
+  local mine, about, theirs = {}, { [you] = true }, {}
   for _, p in ipairs(report.problems) do
     -- A problem without agents is about main or the computer, and so about everyone.
     local about_you = #p.agents == 0
     for _, name in ipairs(p.agents) do about_you = about_you or name == you end
+    for _, list in ipairs({ p.agents, p.needs or {} }) do
+      for _, name in ipairs(list) do (about_you and about or theirs)[name] = true end
+    end
     if about_you then
       -- Lua can't tell an empty list from an empty object, so say which it is.
       local copy = {}
@@ -110,9 +113,17 @@ local function check(block, _, caller)
       mine[#mine + 1] = copy
     end
   end
+  -- Whose files the answer depends on, as they were then. wait.py compares them with the ones there now. Without a
+  -- problem of its own, this work may still clash with those who have one.
+  local tested = {}
+  for _, agent in ipairs(report.agents) do
+    -- A branch from another computer has no folder here. Sonar's screen asks for new commits by itself.
+    if agent.folder ~= "" and (about[agent.name] or #mine == 0 and theirs[agent.name]) then tested[#tested + 1] = { agent = agent.name, folder = agent.folder, snapshot = agent.snapshot } end
+  end
   return {
     you = you, problems = rex.json.array(mine), fit = rex.json.array(report.fit),
     seconds_ago = os.time() - block.state.heard_at,
+    finished = report.scan and report.scan.step == "Finished", main_commit = report.main_commit, tested = rex.json.array(tested),
     next = next .. " This is about your files as they were in Sonar's last scan. Its screen scans again by "
       .. "itself after a change, so ask here again instead of running sonar --json. Only run that if your change "
       .. "still isn't in the answer a few minutes later.",
