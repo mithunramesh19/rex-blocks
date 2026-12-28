@@ -4,10 +4,10 @@ namespace sonar
 /// What the tests say about a group. `Unknown` means they gave no answer, which is never
 /// treated as passing or failing.
 @derive(Eq, Copy)
-priv enum Answer { Works, Breaks, Unknown }
+pub enum Answer { Works, Breaks, Unknown }
 
 /// How main plus some agents' work did.
-priv struct Outcome { answer: Answer, reason: str = "", conflict_files: Vec<str> = [], evidence: Vec<str> = [], flaky: bool = false }
+pub struct Outcome { pub answer: Answer, reason: str = "", pub conflict_files: Vec<str> = [], evidence: Vec<str> = [], flaky: bool = false }
 
 /// Prints a report as one line of JSON. `sonar watch` sends one for every change.
 pub fn send(report: Report) needs { std.sys.Stdio } fails { std.sys.IoError } {
@@ -28,14 +28,15 @@ priv fn from_result(r: Tested) -> Outcome {
     Outcome { answer: if r.passed { .Works } else { .Breaks }, evidence: r.evidence.clone(), flaky: r.flaky }
 }
 
-/// Combines and tests the named agents' work.
+/// Combines and tests the named agents' work, in the order given.
 ///
 /// Use `sure` before blaming anyone. It believes a failure only if it happens twice and main
 /// still passes afterwards. If main fails too, the cause is this computer and not the agents.
 /// If `last` is there, sends it before a slow test run, with a note of who's being tested.
-priv fn try_group(repo: Repo, agents: Vec<Agent>, group: Vec<str>, last: Option<Report>, sure: bool) -> Outcome
+pub fn try_group(repo: Repo, agents: Vec<Agent>, group: Vec<str>, last: Option<Report>, sure: bool) -> Outcome
     needs { std.sys.Process, std.sys.Fs, std.sys.Stdio } fails { Trouble, std.sys.IoError } {
-    let snapshots = [a.snapshot.clone() for a in agents if group.contains(a.name)]
+    let snapshots: Vec<str> = []
+    for name in group { for a in agents { if a.name == name { snapshots.push(a.snapshot.clone()) } } }
     let tree = match combine(repo, snapshots)? {
         .Conflict(files) => { return Outcome { answer: .Breaks, conflict_files: files } }
         .Tree(t) => t
@@ -87,7 +88,7 @@ priv fn try_group(repo: Repo, agents: Vec<Agent>, group: Vec<str>, last: Option<
 /// What to show while tests run: the last answer if it found a problem, or else what's been found
 /// so far. An old "all clear" isn't shown, because someone could take it for the new answer. The
 /// steps are always this scan's.
-priv fn meanwhile(report: Report, last: Option<Report>) -> Option<Report> {
+pub fn meanwhile(report: Report, last: Option<Report>) -> Option<Report> {
     let .Some(shown) = last.clone() else { return .None }
     if shown.verdict == .Testing || shown.verdict == .Clear { shown = report.clone() }
     shown.scan = report.scan.clone()
@@ -184,6 +185,8 @@ priv fn find_problems(repo: Repo, mut report: Report, last: Option<Report>)
     report.scan.step = .Following
     report.scan.tried = []
     name_everyone(repo, mut report, last)?
+    find_waiting(repo, mut report, last)?
+    find_order(repo, mut report, last)?
 }
 
 /// A clash names two agents, but one of them may break with others too. This looks for them, by
@@ -302,6 +305,9 @@ pub fn check(repo: Repo, move agents: Vec<Agent>, last: Option<Report>) -> Repor
         Trouble { message, evidence } => {
             report.problems = [Problem { kind: .CouldNotCheck, reason: message, evidence }]
             report.scan = Scan {}
+            report.fit = []
+            report.merge_order = []
+            report.order_stopped = false
             for i in 0..report.agents.len() {
                 if report.agents[i].alone != .NoChanges && report.agents[i].alone != .CouldNotCheck { report.agents[i].alone = .Untested }
             }
@@ -309,7 +315,7 @@ pub fn check(repo: Repo, move agents: Vec<Agent>, last: Option<Report>) -> Repor
         std.sys.IoError { kind, path } => fail std.sys.IoError { kind, path }
     }
     let sorted: Vec<Problem> = []
-    for kind in [Kind.Clash, .Conflicts, .Fails, .CouldNotCheck, .Flaky] {
+    for kind in [Kind.Clash, .Conflicts, .Fails, .Waits, .CouldNotCheck, .Flaky] {
         for p in report.problems { if p.kind == kind { sorted.push(p.clone()) } }
     }
     report.problems = sorted
@@ -367,7 +373,7 @@ pub fn watch(folder: str, scratch: str) needs { std.sys.Process, std.sys.Fs, std
             for n in notice_ports(agents, mut memory) { noticed.push(n.clone()) }
             // Before a check, which shows the last answer's notices while it runs.
             notice(mut answer, noticed)
-            let work = "${repo.main} ${repo.branch} ${repo.here} ${repo.uncommitted} ${repo.test_command} ${repo.seconds} ${std.text.join(["${a.name} ${a.folder} ${a.snapshot} ${a.trouble}" for a in agents], " ")}"
+            let work = "${repo.main} ${repo.branch} ${repo.here} ${repo.uncommitted} ${repo.test_command} ${repo.seconds} ${repo.order} ${std.text.join(["${a.name} ${a.folder} ${a.snapshot} ${a.trouble}" for a in agents], " ")}"
             if work != checked || (worth_retrying(answer) && std.sys.Clock.now() >= retry_at) {
                 if work != checked { wait = 30 }
                 // Tests only run for files that haven't been tested, so a renamed folder is quick.

@@ -196,6 +196,8 @@ priv fn draw_sonar(report: Report, selected: str, tick: u64, area: batatui.Rect,
         let mark = std.text.next_grapheme(words, 0)
         let icon = words[0..mark].clone()
         if problem is .Some(p) { let look = problem_look(p); icon = look.0.clone(); color = look.1 }
+        // An agent that one other breaks with can still be in the order, but the clash matters more.
+        if step_of(report, agent.name) > 0 && !(problem is .Some(p) && p.kind == .Clash) { icon = "${step_of(report, agent.name)}"; color = GOOD }
         if report.testing.contains(agent.name) { icon = "◌"; color = WAIT }
         let chosen = agent.name == selected
         let named = count <= ROOM_FOR_NAMES || chosen || agent.status == "blocked" || (problem is .Some(p) && p.kind != .Flaky) || is_noticed(report, agent.name)
@@ -221,7 +223,7 @@ priv fn problem_look(p: Problem) -> (str, batatui.Color) {
     match p.kind {
         .Clash if !p.center.is_empty() => ("≠", AGAINST)
         .Clash => ("✕", BAD)
-        .Conflicts | .Fails => ("!", WAIT)
+        .Conflicts | .Fails | .Waits => ("!", WAIT)
         .CouldNotCheck => ("?", UNSURE)
         .Flaky => ("~", QUIET)
     }
@@ -238,13 +240,20 @@ priv fn is_noticed(report: Report, name: str) -> bool {
     false
 }
 
+/// Which merge step this agent is in, from 1, or 0 if there's no order for it.
+priv fn step_of(report: Report, name: str) -> u64 {
+    for i in 0..report.merge_order.len() { if report.merge_order[i].contains(name) { return i + 1 } }
+    0
+}
+
 /// The agents in the order the screen lists them: by problem, worst first, then by what was noticed,
-/// then everyone else.
+/// then by merge order, then everyone else.
 pub fn in_order(report: Report) -> Vec<str> {
     let result: Vec<str> = []
     let everyone = [a.name.clone() for a in report.agents]
     for p in report.problems { for a in p.agents { if everyone.contains(a) && !result.contains(a) { result.push(a.clone()) } } }
     for a in report.agents { if !result.contains(a.name) && is_noticed(report, a.name) { result.push(a.name.clone()) } }
+    for step in report.merge_order { for a in step { if !result.contains(a) { result.push(a.clone()) } } }
     for a in report.agents { if !result.contains(a.name) { result.push(a.name.clone()) } }
     result
 }
@@ -259,21 +268,26 @@ pub fn choices(report: Report) -> Vec<str> {
     result
 }
 
-/// How many of each, such as "2 clashes  4 not ready  2 unchecked  40 fit".
-priv fn draw_counts(report: Report, area: batatui.Rect, mut b: batatui.Buffer) {
+/// How many of each, such as "2 clashes  4 not ready  2 unchecked  40 fit". Gives back the space below.
+priv fn draw_counts(report: Report, area: batatui.Rect, mut b: batatui.Buffer) -> batatui.Rect {
+    let row = area
     let clashes: u64 = 0
     for p in report.problems { if p.kind == .Clash { clashes += 1 } }
     let unready = involved(report.problems, .Conflicts).len() + involved(report.problems, .Fails).len()
     let x: u64 = 0
     for (count, words, color) in [
         (clashes, if clashes == 1 { "clash" } else { "clashes" }, BAD), (unready, "not ready", WAIT)
+        (involved(report.problems, .Waits).len(), "waiting", WAIT)
         (involved(report.problems, .CouldNotCheck).len(), "unchecked", UNSURE)
-        (report.noticed.len(), "noticed", NOTED), (report.fit.len(), "fit", GOOD)
+        (report.noticed.len(), "noticed", NOTED), ([a.clone() for a in report.fit if !involved(report.problems, .Waits).contains(a)].len(), "fit", GOOD)
     ] {
         if count == 0 { continue }
-        b.write(area.column_from(x), "$count $words", bold(color))
-        x += batatui.width("$count $words") + 2
+        let wide = batatui.width("$count $words")
+        if x > 0 && x + wide > row.w { row = row.rows_from(1); x = 0 }
+        b.write(row.column_from(x), "$count $words", bold(color))
+        x += wide + 2
     }
+    row.rows_from(1)
 }
 
 /// The steps of the scan in one line, such as "✓ main ── ✓ alone 12 of 12 ── ◌ together".
@@ -293,9 +307,12 @@ priv fn draw_steps(report: Report, area: batatui.Rect, mut b: batatui.Buffer) {
         if scan.step == .Narrowing { steps.push(("✕", "together", BAD)); steps.push(("◌", "narrowing, ${suspects(scan.tried)} left", WAIT)) }
         if scan.step == .Following { steps.push(("◌", "looking further", WAIT)) }
         if finished && scan.passed > 1 {
-            let words = "together ${report.fit.len()} of ${scan.passed}"
+            // Someone who's waiting fits too, but didn't pass alone, so doesn't count here.
+            let waiting = involved(report.problems, .Waits)
+            let fit = [a.clone() for a in report.fit if !waiting.contains(a)].len()
+            let words = "together $fit of ${scan.passed}"
             // No answer isn't the same as broken.
-            steps.push(if report.fit.len() == scan.passed { ("✓", words, GOOD) } else if clashes > 0 { ("✕", words, BAD) } else { ("?", words, UNSURE) })
+            steps.push(if fit == scan.passed { ("✓", words, GOOD) } else if clashes > 0 { ("✕", words, BAD) } else { ("?", words, UNSURE) })
         }
         if finished && clashes > 0 { steps.push(("✓", "$clashes ${if clashes == 1 { "clash" } else { "clashes" }} named", GOOD)) }
     }
@@ -367,6 +384,10 @@ priv fn draw_agent(report: Report, name: str, selected: str, area: batatui.Rect,
     for agent in report.agents {
         if agent.name != name { continue }
         let (words, shade) = alone_look(agent.alone)
+        if problem_of(report, name) is .Some(p) && p.kind == .Waits { words = "! needs others" }
+        let step = step_of(report, name)
+        if step > 0 && words == "! needs others" { words = "$step, needs others" }
+        else if step > 0 { words = "$step in merge order"; shade = GOOD }
         let row = batatui.Rect { h: batatui.min(1, area.h), ..area }
         b.write(row, "${if name == selected { "›" } else { " " }} ${short_name(name)}", bold(PLAIN))
         b.write(row.column_from(16), " $words", batatui.fg(shade))
@@ -383,8 +404,7 @@ priv fn draw_agent(report: Report, name: str, selected: str, area: batatui.Rect,
 priv fn draw_facts(report: Report, selected: str, seconds: u64, area: batatui.Rect, mut b: batatui.Buffer) {
     let (title, color) = verdict_look(report.verdict)
     let rest = write_text(title, bold(color), area, mut b)
-    draw_counts(report, rest, mut b)
-    rest = rest.rows_from(1)
+    rest = draw_counts(report, rest, mut b)
     if !report.testing.is_empty() {
         rest = write_text("◌ Checking ${names(report.testing)}. ${seconds}s", batatui.fg(WAIT), rest, mut b)
     }
@@ -399,6 +419,7 @@ priv fn draw_facts(report: Report, selected: str, seconds: u64, area: batatui.Re
     if report.problems.is_empty() {
         rest = write_text(report.summary, batatui.fg(PLAIN), rest, mut b)
     }
+    if !report.problems.is_empty() && !order_sentence(report).is_empty() { rest = write_text(order_sentence(report), batatui.fg(GOOD), rest, mut b) }
     if !report.problems.is_empty() && !report.unchecked.is_empty() { rest = write_text(report.unchecked, batatui.fg(UNSURE), rest, mut b) }
     rest = rest.rows_from(1)
     if rest.h == 0 { return }
@@ -447,7 +468,7 @@ priv fn draw_facts(report: Report, selected: str, seconds: u64, area: batatui.Re
         // An agent has its own line in the list, but this is the only place a deleted folder has.
         if deleted && n.agents.contains(selected) { open_from = start; open_to = left.y }
     }
-    let others = [a.name.clone() for a in report.agents if problem_of(report, a.name) is .None]
+    let others = [n.clone() for n in in_order(report) if problem_of(report, n) is .None]
     if (!report.problems.is_empty() || !report.noticed.is_empty()) && !others.is_empty() { left = write_text("Other agents", bold(QUIET), left.rows_from(1), mut page) }
     for name in others {
         let start = left.y
