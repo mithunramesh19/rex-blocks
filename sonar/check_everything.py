@@ -1792,6 +1792,90 @@ class Shop(InShop):
         self.wait_until(lambda: f"port {port}" in rex.screen(), "the screen never showed the port")
         rex.close_sonar()
 
+    def add(self, agent, *paths):
+        for path in paths:
+            file = pathlib.Path(self.shop, agent, path)
+            file.parent.mkdir(exist_ok=True)
+            file.write_text("-- " + path)
+
+    def commit(self, agent):
+        subprocess.run("git add . && git commit -qm work", cwd=f"{self.shop}/{agent}", shell=True, check=True)
+
+    def names_noticed(self, agent="main"):
+        return [(n["kind"], sorted(n["agents"]), n["label"]) for n in self.sonar(agent)["noticed"]]
+
+    def test_notices_new_files_that_cannot_live_together(self):
+        self.fix_the_clash()
+        self.add("main", "migrations/0001_start.sql", "odd/001_a.txt", "odd/001_b.txt")
+        self.commit("main")
+        self.add("pricing", "migrations/0002_add_discount.sql", "Icon.txt", "odd/001_c.txt", "img/404_a.png", "Own.txt", "own.txt")
+        self.assertEqual(self.names_noticed(), [])
+        self.add("checkout", "migrations/0002_add_stock.up.sql", "migrations/0002_add_stock.down.sql", "icon.txt", "odd/001_d.txt", "img/404_b.png")
+        both = ["checkout", "pricing"]
+        self.assertEqual(self.names_noticed(), [("SameNumber", both, "number 0002"), ("SameName", both, "same name")])
+        with self.watch() as report:
+            while len(report()["noticed"]) < 2:
+                pass
+            os.rename(self.shop + "/checkout/icon.txt", self.shop + "/checkout/logo.txt")
+            while [n["kind"] for n in report()["noticed"]] != ["SameNumber"]:
+                pass
+        # Three agents with one number are one thing to notice.
+        self.add("search", "migrations/0002_add_words.sql")
+        # So are many names that two agents share.
+        self.add("pricing", "One.txt", "Two.txt")
+        self.add("checkout", "one.txt", "two.txt")
+        self.assertEqual(self.names_noticed(), [("SameNumber", ["checkout", "pricing", "search"], "number 0002"), ("SameName", both, "same name")])
+
+    def test_notices_a_number_that_main_took(self):
+        self.fix_the_clash()
+        self.add("main", "migrations/0001_start.sql")
+        self.commit("main")
+        self.add("checkout", "migrations/0002_add_stock.sql")
+        self.add("main", "migrations/0002_add_discount.sql")
+        self.commit("main")
+        # pricing only edits main's file, so this isn't about pricing.
+        self.commit("pricing")
+        subprocess.run(["git", "merge", "-q", "--no-edit", "main"], cwd=self.shop + "/pricing", check=True)
+        pathlib.Path(self.shop, "pricing/migrations/0002_add_discount.sql").write_text("-- edited")
+        taken = [("SameNumber", ["checkout"], "number 0002")]
+        self.assertEqual(self.names_noticed("checkout"), taken)
+        self.assertIn("main has migrations/0002_add_discount.sql and checkout added migrations/0002_add_stock.sql.", self.sonar()["noticed"][0]["reason"])
+        # Taking in main brings both files together. That's no reason to stop saying so.
+        self.commit("checkout")
+        subprocess.run(["git", "merge", "-q", "--no-edit", "main"], cwd=self.shop + "/checkout", check=True)
+        self.assertEqual(self.names_noticed("checkout"), taken)
+        self.assertIn("next free number", self.sonar("checkout")["next"])
+        # main has the number, so neither of two agents can keep it.
+        self.add("pricing", "migrations/0002_add_discount_table.sql")
+        [seen] = self.sonar()["noticed"]
+        self.assertEqual((sorted(seen["agents"]), len(seen["files"])), (["checkout", "pricing"], 3))
+        self.assertIn("should take the next free number", seen["next"])
+
+    def test_notices_a_number_although_two_of_its_agents_conflict(self):
+        self.fix_the_clash()
+        self.add("main", "migrations/0001_start.sql")
+        self.commit("main")
+        for agent in ("pricing", "checkout", "search"):
+            self.add(agent, f"migrations/0002_{agent}.sql")
+        # Git can't merge these two, but checkout still collides with both.
+        self.add("pricing", "notes.txt")
+        pathlib.Path(self.shop, "search/notes.txt").write_text("other notes")
+        report = self.sonar(code=1)
+        self.assertEqual([(p["kind"], p["agents"]) for p in report["problems"]], [("Clash", ["pricing", "search"])])
+        self.assertEqual([(sorted(n["agents"]), n["label"]) for n in report["noticed"]], [(["checkout", "pricing", "search"], "number 0002")])
+
+    def test_a_renamed_file_does_not_collide_with_itself(self):
+        self.fix_the_clash()
+        self.add("main", "migrations/0001_start.sql", "Icon.txt")
+        self.commit("main")
+        self.add("pricing", "migrations/0002_a.sql")
+        self.commit("pricing")
+        self.commit("search")
+        # search builds on pricing's work, and then pricing renames its file.
+        subprocess.run("git merge -q --no-edit main && git merge -q --no-edit pricing", cwd=self.shop + "/search", shell=True, check=True)
+        subprocess.run("git merge -q --no-edit main && git mv migrations/0002_a.sql migrations/0002_better.sql && git mv Icon.txt icon.txt", cwd=self.shop + "/pricing", shell=True, check=True)
+        self.assertEqual(self.names_noticed(), [])
+
     def test_works_without_lsof(self):
         os.mkdir(self.root + "/no-lsof")
         path = pathlib.Path(self.root, "no-lsof/lsof")
