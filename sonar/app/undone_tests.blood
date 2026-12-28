@@ -7,10 +7,10 @@ priv fn one_edit(old: str, new: str) -> str {
 
 test "an edit that is undone and made again counts its turns" {
     let swaps: Vec<Swap> = []
-    for (at, old, new) in [(1u64, "tea 5", "tea 6"), (2, "tea 6", "tea 5"), (3, "tea 5", "tea 6")] {
+    for (at, old, new) in [(1u64, "tea 5", "tea 6"), (2, "tea 6", "tea 5"), (3, "tea 5", "tea 6"), (4, "tea 6", "tea 5")] {
         swaps = add_swaps(swaps, swaps_in(one_edit(old, new), at), at)
     }
-    assert swaps.len() == 1 && swaps[0].file == "prices.py" && swaps[0].turns == 2
+    assert swaps.len() == 1 && swaps[0].file == "prices.py" && swaps[0].turns == 3
 }
 
 test "work towards a value isn't an argument, and old edits are forgotten" {
@@ -32,7 +32,22 @@ test "code that looks like a diff's heading is still code" {
 }
 
 test "a long line is cut between letters" {
-    assert quoted_line("  price = 5\n  more") == "\"price = 5\"" && quoted_line(" \n") == "nothing"
     let long = quoted_line("ééééééééééééééééééééééééééééééé")
     assert long.ends_with("é…\"")
+}
+
+test "code that moves inside one step isn't undone" {
+    let step: Vec<Swap> = [Swap { file: "a.py", old: "log(x)\n", new: "pass\n", at: 1 }, Swap { file: "a.py", old: "pass\n", new: "log(x)\n", at: 1 }]
+    let swaps = add_swaps([], step, 1)
+    assert swaps.len() == 2 && swaps[0].turns == 0 && swaps[1].turns == 0
+}
+
+test "spaces, whole lines and long generated files don't count" {
+    assert swaps_in(one_edit("  tea 5\r", "tea 5"), 1).is_empty() && swaps_in(one_edit("", "tea 5"), 1).is_empty()
+    assert swaps_in(one_edit("x".repeat(3000), "tea 5"), 1).is_empty()
+}
+
+test "the line that differs is the one to show" {
+    let swap = Swap { file: "a.py", old: "same\ntea 5\n", new: "same\ntea 6\n", at: 1 }
+    assert first_difference(swap) == ("tea 5", "tea 6")
 }

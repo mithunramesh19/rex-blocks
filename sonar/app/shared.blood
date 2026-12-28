@@ -13,6 +13,8 @@ pub struct Crowded {
     mix_up: Option<MixUp> = .None
     /// The latest edits there, to see whether someone keeps undoing them.
     swaps: Vec<Swap> = []
+    /// Whether the last look saw a step such as a switch or a stash.
+    moved: bool = false
     /// Whether agents shared it on the last look. Rex can miss a pane for a moment.
     now: bool = true
 }
@@ -61,7 +63,9 @@ priv fn look_for_mix_up(repo: Repo, losses: Losses, agent: Agent, old: Option<Cr
     let last = losses.seen[i].snapshot.clone()
     let before = changed_files(repo, "AMTD", "$last^", last)?
     // A switch, a stash or a reset changes files too, but nobody edited them.
-    let edited = c.now && log.slice(0, fresh).all({ l => is_commit(l) })
+    // Git's log is read a moment after the files, so such a step can still show in the files of the next look.
+    result.moved = !log.slice(0, fresh).all({ l => is_commit(l) })
+    let edited = c.now && !c.moved && !result.moved
     result.swaps = add_swaps(c.swaps, if edited { swaps_between(repo, last, agent.snapshot, now)? } else { [] }, now)
 
     let mix_up = c.mix_up.clone() ?? MixUp { files: [] }

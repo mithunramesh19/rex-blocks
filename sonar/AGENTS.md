@@ -87,7 +87,7 @@ screen.
   - If a commit left nothing unfinished behind and took in more than one file, `files` names what's in it. The notice ends with
     the next commit. Sonar can't tell whose files they are, so it also names a commit in which one agent
     finished work of its own.
-  - If an edit was made, undone and made again within 15 minutes, `reason` has both versions. Stop editing that
+  - If an edit was undone, made again and undone again within 15 minutes, `reason` has both versions. Stop editing that
     line and ask the person which one is right. Edits that come and go between two looks aren't seen, and
     neither is one that changes a bit each time.
   - All three need the screen or `sonar watch`, and are only noticed while more than one agent is there.

@@ -1,6 +1,6 @@
 // Notices when agents in one folder keep undoing each other's edit: one makes the tea 5, the other makes
-// it 6, and the first makes it 5 again. Neither finishes, and each one thinks the other's edit is a
-// mistake. One agent that tries something and takes it back does that once, so one undo isn't enough.
+// it 6, and so on. Neither finishes, and each one takes the other's edit for a mistake. One careful agent
+// also takes a fix out and puts it back, to see its test fail. So it has to be undone twice.
 namespace sonar
 
 /// An edit in one place of a file, and how often it has been undone and made again since.
@@ -11,20 +11,26 @@ priv const REMEMBER: u64 = 900
 /// A step that edits more places than this is a merge or a new branch, not an argument.
 priv const MOST_PLACES: u64 = 50
 
-/// Adds the edits made between two looks. An edit that puts back what the last one replaced counts
-/// as a turn.
+/// Longer edits are mostly generated files. Remembering them for a while would take a lot of memory.
+priv const LONGEST: u64 = 2000
+priv const MOST_SWAPS: u64 = 500
+
+/// Adds the edits made between two looks. An edit that puts back what an earlier one replaced counts
+/// as a turn. Two edits of the same step don't, because that's code being moved.
 priv fn add_swaps(earlier: Vec<Swap>, step: Vec<Swap>, now: u64) -> Vec<Swap> {
-    let result = [s.clone() for s in earlier if s.at + REMEMBER > now]
-    if step.len() > MOST_PLACES { return result }
+    let known = [s.clone() for s in earlier if s.at + REMEMBER > now]
+    if step.len() > MOST_PLACES { return known }
+    let latest: Vec<Swap> = []
     for s in step {
         let next = s.clone()
-        if result.find_index({ e => e.file == s.file && e.old == s.new && e.new == s.old }) is .Some(i) {
-            next.turns = result[i].turns + 1
-            result = [result[k].clone() for k in 0..result.len() if k != i]
+        if known.find_index({ e => e.file == s.file && e.old == s.new && e.new == s.old }) is .Some(i) {
+            next.turns = known[i].turns + 1
+            known = [known[k].clone() for k in 0..known.len() if k != i]
         }
-        result.push(next)
+        latest.push(next)
     }
-    result
+    known.append_cloned(latest)
+    known.slice(batatui.sub(known.len(), MOST_SWAPS), known.len())
 }
 
 /// The edits in a diff without context lines.
@@ -43,35 +49,47 @@ priv fn swaps_in(diff: str, now: u64) -> Vec<Swap> {
         file = file_in(line, file)
         if line.starts_with("@@ ") { left = sizes(line); result.push(Swap { file: file.clone(), old: "", new: "", at: now }) }
     }
-    // An empty line that comes and goes isn't an argument.
-    [s.clone() for s in result if !s.old.trim().is_empty() || !s.new.trim().is_empty()]
+    // Adding or removing whole lines is mostly code on the move, and spaces are a matter of taste.
+    [s.clone() for s in result if s.old.len() + s.new.len() < LONGEST && !s.old.trim().is_empty() && !s.new.trim().is_empty() && first_difference(s) != ("", "")]
 }
 
 /// Everything edited in a folder between two looks.
 priv fn swaps_between(repo: Repo, from: str, to: str, now: u64) -> Vec<Swap> needs { std.sys.Process } fails { Trouble } {
     if from == to { return [] }
-    let diff = git_status(repo.folder, "", ["-c", "core.bigFileThreshold=1m", "diff", "-U0", "--no-color", "--no-ext-diff", "--no-textconv", "--no-renames", "--ignore-submodules", "--diff-filter=M", "--src-prefix=a/", "--dst-prefix=b/", "$from", "$to", "--"])?
+    let diff = git_status(repo.folder, "", ["-c", "core.bigFileThreshold=1m", "diff", "-U0", "--inter-hunk-context=0", "--no-color", "--no-ext-diff", "--no-textconv", "--no-renames", "--ignore-submodules", "--diff-filter=M", "--src-prefix=a/", "--dst-prefix=b/", "$from", "$to", "--"])?
     swaps_in(diff.output, now)
+}
+
+/// The first line that differs between the two versions, without the spaces around it.
+priv fn first_difference(s: Swap) -> (str, str) {
+    let old = s.old.lines()
+    let new = s.new.lines()
+    for i in 0..batatui.max(old.len(), new.len()) {
+        let a = if i < old.len() { old[i].trim().clone() } else { "" }
+        let b = if i < new.len() { new[i].trim().clone() } else { "" }
+        if a != b { return (a, b) }
+    }
+    ("", "")
 }
 
 /// Adds to the notice about a shared folder that an edit there keeps being undone.
 priv fn describe_swaps(notice: Notice, swaps: Vec<Swap>) -> Notice {
     let n = notice.clone()
-    // The first edit, someone undoing it, and someone undoing that.
-    for s in swaps {
-        if s.turns < 2 { continue }
-        n.reason = "${n.reason} An edit in ${s.file} keeps being undone and made again: ${quoted_line(s.old)} and ${quoted_line(s.new)} have taken turns ${s.turns} times."
+    // The first edit, someone undoing it, someone making it again, and someone undoing that.
+    if swaps.find_index({ s => s.turns > 2 }) is .Some(i) {
+        let (old, new) = first_difference(swaps[i])
+        let file = swaps[i].file
+        n.reason = "${n.reason} An edit in $file keeps being undone and made again: ${quoted_line(old)} and ${quoted_line(new)} have taken turns ${swaps[i].turns} times."
         n.next = "Decide which of the two is right, and tell every agent there. ${n.next}"
-        if !n.files.contains(s.file) { n.files.push(s.file.clone()) }
-        break
+        if !n.files.contains(file) { n.files.push(file.clone()) }
     }
     n
 }
 
-/// The first line of some code, short enough for a sentence.
+/// Some code in quotes, short enough for a sentence.
 priv fn quoted_line(code: str) -> str {
-    if code.trim().is_empty() { return "nothing" }
-    let line = printable(code.trim().lines()[0].trim())
+    if code.is_empty() { return "nothing" }
+    let line = printable(code)
     let end = batatui.min(line.len(), 48)
     while !line.is_char_boundary(end) { end -= 1 }
     "\"${line[0..end]}${if end < line.len() { "…" } else { "" }}\""
