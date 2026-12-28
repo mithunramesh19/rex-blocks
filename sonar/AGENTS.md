@@ -143,15 +143,16 @@ For each agent that passes alone, Sonar looks for test files that it deleted or 
 `test`, `tests`, `spec` or `specs` as a word in its path. Sonar puts main's version back in its own copy and runs your
 test command on that. A failure counts if it happens twice and main still passes.
 
-- That costs one more test run for such an agent, or three if the tests fail. Later checks remember the result,
-  unless the tests ran out of time.
+- That costs one more test run for such an agent, or three if the tests fail, and about as much again for each agent
+  waiting for it. Later checks remember the result, unless the tests ran out of time.
 - If most of the lines are now in another test file, or a new one has the old one's name and more, the tests were
   moved and Sonar says nothing. The same goes if the agent also deleted a code file whose name is in the tests.
 - It doesn't notice a test that was changed or set to be skipped, or one taken out of a file where the agent
   also added a line. That includes Rust tests beside the code they test. It also misses test files over 1 MB.
 - It can't tell whether you asked for the change.
 - If another agent's work is waiting only because this one took the tests out, the notice names both. Sort that out before
-  you follow `merge_first`. There's no such notice if the other agent changed the same test file.
+  you follow `merge_first`. It leaves out test files that any of the others changed too. There's no such
+  notice if this agent's own work fails the tests as well, or if the two need each other.
 
 ### How it notices a shared port
 
@@ -248,7 +249,7 @@ each other's plan.
 | [check.blood](app/check.blood) | Runs the six steps in order, and repeats them when files change |
 | [ports.blood](app/ports.blood) | Notices agents that want the same port |
 | [filenames.blood](app/filenames.blood) | Notices new files that Git keeps, but that can't live together |
-| [removed.blood](app/removed.blood) | Notices tests that an agent took out and its work fails |
+| [removed.blood](app/removed.blood) | Notices tests that an agent took out and that its work, or work waiting for it, fails |
 | [databases.blood](app/databases.blood) | Notices agents that use one database |
 | [panes.blood](app/panes.blood) | Asks Rex which pane each agent is in, and whether it needs you |
 | [shared.blood](app/shared.blood) | Notices a switched branch, or a commit that took in everything, in a folder that agents share |

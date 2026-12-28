@@ -108,14 +108,13 @@ priv fn put_back(repo: Repo, tree: str, files: Vec<str>) -> str needs { std.sys.
 pub fn notice_removed_tests(repo: Repo, mut report: Report, last: Option<Report>)
     needs { std.sys.Process, std.sys.Fs, std.sys.Stdio } fails { Trouble, std.sys.IoError } {
     for a in report.agents.clone() {
-        if a.alone != .Passes || !a.changed_files.any({ f => is_test(f) }) { continue }
+        if !a.changed_files.any({ f => is_test(f) }) { continue }
         let files = removed_tests(edits_in(work_in(repo, a.snapshot, [])?))
         if files.is_empty() { continue }
-        let took = "${a.name} took tests out of ${names(files)}."
-        if fails_tests(repo, report, [a.name.clone()], files, last)? {
+        if a.alone == .Passes && fails_tests(repo, report, [a.name.clone()], files, last)? {
             report.noticed.push(Notice {
                 kind: .RemovedTest, agents: [a.name.clone()], files: files.clone()
-                reason: "$took With them back, its work fails, so something they checked has changed."
+                reason: "${a.name} took tests out of ${names(files)}. With them back, its work fails, so something they checked has changed."
                 next: "If ${a.name} wasn't asked to change that, it should put the tests back and fix its code."
             })
             continue
@@ -124,15 +123,17 @@ pub fn notice_removed_tests(repo: Repo, mut report: Report, last: Option<Report>
             if p.kind != .Waits || !p.needs.contains(a.name) { continue }
             let group = p.needs.clone()
             group.append_cloned(p.agents)
-            // If someone else changed these tests too, main's version would undo that and fail for it.
-            if report.agents.any({ b => b.name != a.name && group.contains(b.name) && files.any({ f => b.changed_files.contains(f) }) }) { continue }
-            if !fails_tests(repo, report, group, files, last)? { continue }
+            // Not the tests that someone else changed too: main's version would undo that and fail for it.
+            let back = [f.clone() for f in files if !report.agents.any({ b => b.name != a.name && group.contains(b.name) && b.changed_files.contains(f) })]
+            if back.is_empty() || !fails_tests(repo, report, group, back, last)? { continue }
+            // If the needed work fails them without these agents, it isn't their doing.
+            if p.needs.len() > 1 && fails_tests(repo, report, p.needs, back, last)? { continue }
             let who: Vec<str> = [a.name.clone()]
             who.append_cloned(p.agents)
             report.noticed.push(Notice {
-                kind: .RemovedTest, agents: who, files: files.clone(), label: "removed test"
-                reason: "$took ${names(p.agents)} only ${if p.agents.len() == 1 { "passes" } else { "pass" }} without them."
-                next: "Before anyone merges ${a.name}: if it wasn't asked to take the tests out, it should put them back, and ${names(p.agents)} should fix the code."
+                kind: .RemovedTest, agents: who, files: back.clone(), label: "removed test"
+                reason: "${a.name} took tests out of ${names(back)}. ${names(p.agents)} only ${if p.agents.len() == 1 { "passes" } else { "pass" }} without those tests."
+                next: "Before anyone merges ${a.name}: if it wasn't asked to take the tests out, it should put them back, and ${if p.agents.len() == 1 { p.agents[0].clone() } else { "whoever broke them" }} should fix the code."
             })
         }
     }
