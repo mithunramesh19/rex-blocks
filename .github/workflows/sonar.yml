@@ -13,6 +13,11 @@ jobs:
     # Ubuntu 24.04 has Clang 18 and Git 2.38 or later, which Sonar needs.
     runs-on: ubuntu-24.04
     timeout-minutes: 15
+    # The end-to-end tests take over ten minutes, so three computers share them.
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3]
     defaults:
       run:
         working-directory: sonar
@@ -30,3 +35,5 @@ jobs:
       - run: blood build sonar.main -o ./sonar
       # The fake Rex runs here. The two tests that need the real one are skipped.
       - run: python3 check_everything.py -v
+        env:
+          PART: ${{ matrix.part }}/3
