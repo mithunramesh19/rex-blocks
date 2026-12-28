@@ -1289,6 +1289,62 @@ sys.exit(code)
                     self.assertEqual(file.read_text(), work)
                     until(lambda r: not r["noticed"])
 
+    def test_watch_says_whose_folder_a_stash_was_popped_in(self):
+        file = pathlib.Path(self.shop, "search/search.py")
+        work = file.read_text()
+        # pricing has its own version of the file, so what it gets isn't the same file, only the same change.
+        self.sh("echo '# pricing' | cat - search.py > new; mv new search.py; git commit -qam Mine", "pricing")
+        with self.answers() as until:
+            until(lambda r: True)
+            self.sh("git stash -q", "search")
+            [notice] = until(lambda r: r["noticed"])["noticed"]
+            self.assertEqual(notice["agents"], ["search"])  # pricing changed that file, but doesn't have this change
+            self.sh("git stash pop -q", "pricing")
+            [notice] = until(lambda r: len(str(r["noticed"])) != len(str([notice])))["noticed"]
+            self.assertEqual((notice["agents"], notice["label"]), (["search", "pricing"], "moved"))
+            self.assertIn("pricing's folder has them now", notice["reason"])
+            self.sh(notice["command"])
+            self.assertEqual(file.read_text(), work)
+            until(lambda r: not r["noticed"])
+            # pricing does what the notice said. It loses nothing of its own.
+            self.sh("git checkout -q .", "pricing")
+            time.sleep(2.5)
+            self.sh("echo 1 > new.txt", "checkout")
+            self.assertEqual(until(lambda r: "new.txt" in str(r))["noticed"], [])
+
+    def test_watch_says_when_a_stash_was_popped_in_the_main_folder(self):
+        with self.answers() as until:
+            until(lambda r: True)
+            self.sh("git stash -q; cd ../main; git stash pop -q", "search")
+            [notice] = until(lambda r: r["noticed"])["noticed"]
+            self.assertEqual(notice["agents"], ["search"])
+            self.assertIn("The main folder has them now", notice["reason"])
+
+    def test_a_stash_from_the_main_folder_is_still_mains_loss(self):
+        self.sh("git commit -qam Mine", "pricing")
+        self.sh("echo '# main' >> search.py")
+        with self.answers() as until:
+            until(lambda r: True)
+            self.sh("git stash -q; cd ../pricing; git stash pop -q")
+            [notice] = until(lambda r: r["noticed"])["noticed"]
+            self.assertEqual(notice["agents"], [])
+            self.assertIn("in the main folder are gone", notice["reason"])
+            self.assertIn("pricing's folder has them now", notice["reason"])
+
+    def test_only_a_folder_that_just_got_the_edits_is_named(self):
+        # pricing has the same edits already. main has moved the file, and Git would follow it there.
+        self.sh("git commit -qam Mine; cp ../search/search.py ../search/test_shop.py .; git -C ../main mv search.py find.py", "pricing")
+        with self.answers() as until:
+            until(lambda r: True)
+            self.sh("git checkout -q .", "search")
+            [notice] = until(lambda r: r["noticed"])["noticed"]
+            self.sh("echo '# more' | cat - search.py > new; mv new search.py", "pricing")  # the same file, and it still has them
+            time.sleep(2.5)
+            self.sh("echo 1 > new.txt", "checkout")
+            self.assertEqual(until(lambda r: "new.txt" in str(r))["noticed"], [notice])
+            self.assertEqual(notice["agents"], ["search"])
+            self.assertNotIn("has them now", notice["reason"])
+
     def test_watch_notices_work_erased_in_the_main_folder(self):
         self.edit("main", "prices.py", '"mug": 9', '"mug": 10')
         with self.answers() as until:

@@ -146,6 +146,11 @@ with the work inside. If several are gone, choose one with ↑ and ↓ to see it
 
 ![Before: search's folder was deleted and Sonar only says all clear. After: it says which unfinished work went with it, with the command that brings the folder back.](demo/deleted-folder.png)
 
+All worktrees share one list of stashes, so an agent that runs `git stash pop` can get someone else's work.
+Then Sonar says whose folder it ended up in.
+
+![Before: search's edits are gone and Sonar doesn't say where to. After: a dotted line labelled "moved" joins search and pricing, and the list says that pricing's folder has them now.](demo/stash-popped-elsewhere.png)
+
 Commits get lost too. After `git reset --hard HEAD~1`, the last commit may be on no branch at all. Sonar gives
 you its title and a command that puts it back.
 
