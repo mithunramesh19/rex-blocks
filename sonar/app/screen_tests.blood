@@ -217,3 +217,9 @@ test "only the agents it's about are told, and an agent's notice opens with it" 
     report.problems = []
     assert in_order(report) == ["checkout", "pricing", "search"]
 }
+test "work lost in the main folder is open whoever is selected, with its command" {
+    let report = sample()
+    notice(mut report, [Notice { kind: .LostWork, agents: [], reason: "Unfinished changes are gone.", command: "git restore" }])
+    let screen = shown(report, "checkout", 120, 34)
+    for words in ["◇ The main folder", "Unfinished changes are gone.", "git restore"] { assert screen.contains(words) }
+}

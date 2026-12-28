@@ -677,6 +677,192 @@ class Shop(InShop):
             pathlib.Path(self.root, "docker-is-up").touch()  # no file in the repo changes
             self.assertEqual(next(answers), "Clear")  # takes another 60 seconds
 
+    @contextlib.contextmanager
+    def answers(self, agent="main"):
+        """Runs `sonar watch`, and gives a function that reads on until a finished report passes a test."""
+        with self.watch(agent) as report:
+            yield lambda wanted: next(r for r in iter(report, None) if not r["testing"] and r["verdict"] != "Testing" and wanted(r))
+
+    def test_watch_says_how_to_get_erased_work_back(self):
+        file = pathlib.Path(self.shop, "search/search.py")
+        work = file.read_text()
+        with self.answers() as until:
+            until(lambda r: True)
+            for erase in ("git checkout -q .", "git stash -q", "git reset -q --hard"):
+                with self.subTest(erase=erase):
+                    self.sh(erase, "search")
+                    [notice] = until(lambda r: r["noticed"])["noticed"]
+                    self.assertEqual((notice["kind"], notice["agents"], notice["files"]), ("LostWork", ["search"], ["search.py", "test_shop.py"]))
+                    self.sh(notice["command"])
+                    self.assertEqual(file.read_text(), work)
+                    until(lambda r: not r["noticed"])
+
+    def test_watch_notices_work_erased_in_the_main_folder(self):
+        self.edit("main", "prices.py", '"mug": 9', '"mug": 10')
+        with self.answers() as until:
+            until(lambda r: True)
+            self.sh("git checkout -q .")
+            [notice] = until(lambda r: r["noticed"])["noticed"]
+            self.assertEqual((notice["agents"], notice["files"]), ([], ["prices.py"]))
+            self.assertIn("in the main folder", notice["reason"])
+            self.sh(notice["command"])
+            self.assertIn('"mug": 10', pathlib.Path(self.shop, "main/prices.py").read_text())
+
+    def test_the_command_that_brings_work_back_copes_with_odd_names(self):
+        odd = " it's \"q\"; touch oops $(touch oops).py"
+        pathlib.Path(self.shop, "search", odd).write_text("1")
+        self.sh("git add .; git commit -qm odd", "search")
+        pathlib.Path(self.shop, "search", odd).write_text("2")
+        with self.answers() as until:
+            until(lambda r: True)
+            self.sh("git checkout -q .", "search")
+            self.sh(until(lambda r: r["noticed"])["noticed"][0]["command"])
+        self.assertEqual(pathlib.Path(self.shop, "search", odd).read_text(), "2")
+        self.assertFalse(pathlib.Path(self.shop, "main/oops").exists())
+
+    def test_the_command_only_touches_the_files_it_names(self):
+        # To Git, a[1].py is also a pattern that matches a1.py.
+        named, other = pathlib.Path(self.shop, "search/a[1].py"), pathlib.Path(self.shop, "search/a1.py")
+        for f in (named, other): f.write_text("1")
+        self.sh("git add .; git commit -qm brackets", "search")
+        named.write_text("2")
+        with self.answers() as until:
+            until(lambda r: True)
+            self.sh("git checkout -q .", "search")
+            command = until(lambda r: r["noticed"])["noticed"][0]["command"]
+            other.write_text("someone's newer work")
+            self.sh(command)
+        self.assertEqual((named.read_text(), other.read_text()), ("2", "someone's newer work"))
+
+    def test_shows_no_command_when_it_cannot_print_the_name(self):
+        odd = pathlib.Path(self.shop, "search/a\x1bb.py")
+        odd.write_text("1")
+        self.sh("git add .; git commit -qm odd", "search")
+        odd.write_text("2")
+        with self.answers() as until:
+            until(lambda r: True)
+            self.sh("git checkout -q .", "search")
+            [notice] = until(lambda r: r["noticed"])["noticed"]
+        self.assertEqual(notice["command"], "")
+        copy = notice["next"].split("in commit ")[1].split()[0].strip(".")
+        self.assertIn("+2", self.sh(f"git diff HEAD {copy}", "search"))
+
+    def test_watch_only_mentions_work_that_is_really_gone(self):
+        with self.answers() as until:
+            until(lambda r: True)
+            def changed(files):
+                """Waits until Sonar has seen search change exactly these files, and gives back what it noticed."""
+                return until(lambda r: next(a for a in r["agents"] if a["name"] == "search")["changed_files"] == files)["noticed"]
+            self.sh("echo x > scratch.txt", "search")
+            self.assertEqual(changed(["scratch.txt", "search.py", "test_shop.py"]), [])
+            self.sh("rm scratch.txt", "search")  # agents make and delete their own files all the time
+            self.assertEqual(changed(["search.py", "test_shop.py"]), [])
+            self.sh("git commit -qam 'Ignore capitals'; echo y > other.txt", "search")
+            self.assertEqual(changed(["other.txt", "search.py", "test_shop.py"]), [])
+            # Backing out of a merge that didn't work puts every merged file back.
+            self.sh("git switch -qc side HEAD~1; echo '# side' >> search.py; git commit -qam side; echo '# side' >> prices.py; git commit -qam side; git switch -q search; git merge -q side || true", "search")
+            self.assertEqual(changed(["other.txt", "prices.py", "search.py", "test_shop.py"]), [])
+            self.sh("git merge --abort", "search")
+            self.assertEqual(changed(["other.txt", "search.py", "test_shop.py"]), [])
+
+    def test_the_notice_outlasts_somebody_elses_commit(self):
+        with self.answers() as until:
+            until(lambda r: True)
+            self.sh("git stash -q; echo x > x.txt; git add x.txt; git commit -qm 'Something else'", "search")
+            report = until(lambda r: r["agents"][-1]["changed_files"] == ["x.txt"])
+            self.assertEqual(report["noticed"][0]["files"], ["search.py", "test_shop.py"])
+
+    def test_the_command_never_replaces_newer_work(self):
+        file = pathlib.Path(self.shop, "search/search.py")
+        with self.answers() as until:
+            until(lambda r: True)
+            self.sh("git checkout -q .", "search")
+            command = until(lambda r: r["noticed"])["noticed"][0]["command"]
+            file.write_text("newer")
+            with self.assertRaises(subprocess.CalledProcessError):
+                self.sh(command)
+            self.assertEqual(file.read_text(), "newer")
+            self.sh("git commit -qam newer", "search")  # someone may have copied the command before this
+            with self.assertRaises(subprocess.CalledProcessError):
+                self.sh(command)
+        self.assertEqual(file.read_text(), "newer")
+
+    def test_a_loss_never_changes_the_verdict(self):
+        self.fix_the_clash()
+        with self.answers("search") as until:
+            until(lambda r: True)
+            self.sh("git checkout -q .", "search")
+            report = until(lambda r: r["noticed"])
+        self.assertEqual((report["verdict"], report["problems"]), ("Clear", []))
+
+    def test_a_loss_is_shown_while_the_tests_are_still_running(self):
+        self.fix_the_clash()
+        self.set_tests("sleep 1")
+        with self.watch() as report:
+            while report()["verdict"] != "Clear":
+                pass
+            self.sh("git checkout -q .", "search")
+            first = report()
+        self.assertTrue(first["testing"])
+        self.assertEqual(first["noticed"][0]["files"], ["search.py", "test_shop.py"])
+
+    def test_notices_edits_lost_when_a_commit_is_dropped_too(self):
+        self.sh("git commit -qam 'Ignore capitals'; echo '# more' >> search.py", "search")
+        with self.answers() as until:
+            until(lambda r: True)
+            self.sh("git reset -q --hard HEAD~1", "search")
+            [notice] = until(lambda r: r["noticed"])["noticed"]
+            self.assertEqual(notice["files"], ["search.py"])
+            self.sh(notice["command"])
+        self.assertTrue(pathlib.Path(self.shop, "search/search.py").read_text().endswith("# more\n"))
+
+    def test_work_that_was_committed_and_left_behind_is_not_lost(self):
+        self.edit("main", "prices.py", '"mug": 9', '"mug": 10')
+        with self.answers() as until:
+            until(lambda r: True)
+            self.sh("git switch -qc feature; git commit -qam feature; git switch -q main")
+            self.sh("git commit -qam done; git switch -qc next main", "search")
+            report = until(lambda r: "next" in [a["name"] for a in r["agents"]])
+        self.assertEqual(report["noticed"], [])
+
+    def test_a_commit_that_was_dropped_right_away_saved_nothing(self):
+        with self.answers() as until:
+            until(lambda r: True)
+            self.sh("git commit -qam 'Ignore capitals'; git reset -q --hard HEAD~1", "search")
+            [notice] = until(lambda r: r["noticed"])["noticed"]
+            self.sh(notice["command"])
+        self.assertIn("word.lower()", pathlib.Path(self.shop, "search/search.py").read_text())
+
+    def test_still_notices_after_a_rebase_with_a_conflict(self):
+        self.edit("main", "search.py", "if word in name", "if word in name.strip()")
+        self.sh("git commit -qam 'Strip names'")
+        self.sh("git commit -qam 'Ignore capitals'; git rebase main || (git checkout -q --theirs . && git add . && GIT_EDITOR=true git rebase --continue); echo '# more' >> search.py", "search")
+        with self.answers() as until:
+            until(lambda r: True)
+            self.sh("git checkout -q .", "search")
+            self.assertEqual(until(lambda r: r["noticed"])["noticed"][0]["files"], ["search.py"])
+
+    def test_undoing_a_rename_is_not_offered_as_lost_edits(self):
+        self.sh("git mv prices.py costs.py", "search")
+        with self.answers() as until:
+            until(lambda r: True)
+            self.sh("git reset -q --hard", "search")
+            # Bringing back only the old name's deletion would leave the folder with neither file.
+            self.assertEqual(until(lambda r: r["noticed"])["noticed"][0]["files"], ["search.py", "test_shop.py"])
+
+    def test_renaming_an_edited_file_is_not_a_loss(self):
+        with self.answers() as until:
+            until(lambda r: True)
+            self.sh("git mv search.py find.py", "search")
+            report = until(lambda r: "find.py" in next(a for a in r["agents"] if a["name"] == "search")["changed_files"])
+        self.assertEqual(report["noticed"], [])
+
+    def test_a_main_folder_git_cannot_save_does_not_stop_the_check(self):
+        self.fix_the_clash()
+        self.sh("rm .git/index")
+        with self.answers() as until:
+            self.assertEqual(until(lambda r: True)["verdict"], "Clear")
+
     def check_panes(self, rex):
         self.env = rex.env
         first = rex.open(self.shop + "/main")

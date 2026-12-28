@@ -70,6 +70,7 @@ pub enum Sign { LostWork, SamePort }
 @derive(std.Json, Eq)
 pub struct Notice {
     pub kind: Sign
+    /// Empty when it's about the main folder.
     pub agents: Vec<str>
     pub reason: str
     /// What the agents named should do. `Report.next` repeats it for the agent asking.
