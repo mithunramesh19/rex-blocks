@@ -68,7 +68,7 @@ pub fn git_status(folder: str, index: str, args: Vec<str>) -> Finished needs { s
     for a in ["git", "-c", "user.name=sonar", "-c", "user.email=sonar@localhost", "-c", "core.quotePath=false", "-c", "core.safecrlf=false"] {
         all.push(a.clone())
     }
-    for a in args { all.push(a.clone()) }
+    all.append_cloned(args)
     run("env", move all, folder, false)?
 }
 pub fn git(folder: str, index: str, args: Vec<str>) -> str needs { std.sys.Process } fails { Trouble } {
@@ -101,7 +101,7 @@ pub fn open_repo(folder: str, scratch: str) -> Repo needs { std.sys.Process } fa
     if !order.ok && order.code != 1 { fail Trouble { message: "sonar.order has to be true or false." } }
     // Agents' worktrees can be inside the main folder. Git lists each as one name ending in "/".
     let changed = git(main_folder, "", ["status", "--porcelain", "--untracked-files=all"])?
-    let uncommitted = [l.clone() for l in changed.lines() if !l.is_empty() && !l.ends_with("/")].len()
+    let uncommitted = changed.lines().count { l => !l.is_empty() && !l.ends_with("/") }
     let git_folder = git(folder, "", ["rev-parse", "--path-format=absolute", "--git-common-dir"])?
     Repo {
         seconds, uncommitted
@@ -228,24 +228,29 @@ pub fn remembered(repo: Repo, tree: str) -> Option<Tested> needs { std.sys.Fs } 
 priv fn lock_file(repo: Repo) -> str { "${repo.git_folder}/sonar.lock" }
 priv fn no_lock(repo: Repo) -> Trouble { Trouble { message: "Couldn't lock ${printable(lock_file(repo))}." } }
 
-/// The earlier result, if it needs no more test runs. `sure` asks for a failure that was confirmed.
-pub fn settled(repo: Repo, tree: str, sure: bool) -> Option<Tested> needs { std.sys.Fs } {
-    if remembered(repo, tree) is .Some(old) {
-        if old.passed || old.confirmed || (!sure && no_answer(old.code, repo.seconds).is_empty()) { return .Some(old) }
+/// Which earlier results will do instead of a new test run. `Confirmed` takes a failure only if a
+/// second run failed too, and `Never` always runs the tests.
+@derive(Eq, Copy)
+pub enum Reuse { Any, Confirmed, Never }
+
+/// The earlier result, if it needs no more test runs.
+pub fn settled(repo: Repo, tree: str, reuse: Reuse) -> Option<Tested> needs { std.sys.Fs } {
+    if reuse != .Never && remembered(repo, tree) is .Some(old) {
+        if old.passed || old.confirmed || (reuse == .Any && no_answer(old.code, repo.seconds).is_empty()) { return .Some(old) }
     }
     .None
 }
 
 /// Runs the tests, one run at a time for the whole repo. Other Sonars, such as the ones your agents
 /// start, wait here. That keeps test runs from fighting over ports or memory, and whoever waited
-/// for the same files gets the finished result. `again` runs the tests even so, to repeat a failure.
-pub fn test_in_turn(repo: Repo, tree: str, sure: bool, again: bool) -> Tested needs { std.sys.Process, std.sys.Fs } fails { Trouble } {
+/// for the same files gets the finished result.
+pub fn test_in_turn(repo: Repo, tree: str, reuse: Reuse) -> Tested needs { std.sys.Process, std.sys.Fs } fails { Trouble } {
     std.sys.Fs.with_lock(lock_file(repo), .Exclusive) {
-        if !again { if settled(repo, tree, sure) is .Some(old) { return old } }
+        if settled(repo, tree, reuse) is .Some(old) { return old }
         run_tests(repo, tree)?
     } catch {
         std.sys.IoError { .. } => fail no_lock(repo)
-        Trouble { message } => fail Trouble { message }
+        _ => ?
     }
 }
 
@@ -256,7 +261,7 @@ pub fn remember_more(repo: Repo, tree: str, tested: Tested) needs { std.sys.Proc
         if remembered(repo, tree) is .Some(saved) { if saved.passed == tested.passed { remember(repo, tree, tested)? } }
     } catch {
         std.sys.IoError { .. } => fail no_lock(repo)
-        Trouble { message } => fail Trouble { message }
+        _ => ?
     }
 }
 
@@ -265,7 +270,7 @@ pub fn remember_more(repo: Repo, tree: str, tested: Tested) needs { std.sys.Proc
 pub fn forget(repo: Repo) needs { std.sys.Process, std.sys.Fs } fails { Trouble } {
     std.sys.Fs.with_lock(lock_file(repo), .Exclusive) { must("rm", ["-rf", "${repo.git_folder}/sonar"])?; () } catch {
         std.sys.IoError { .. } => fail no_lock(repo)
-        Trouble { message } => fail Trouble { message }
+        _ => ?
     }
 }
 
