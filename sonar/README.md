@@ -4,7 +4,9 @@ New here? Start with [the overview](../README.md). It shows what Sonar does and 
 This page is for setting it up on your own repo and reading what it shows.
 
 [Set it up](#set-it-up) · [Read the screen](#read-the-screen) · [When main moves on](#when-main-moves-on) ·
-[Lock files](#when-only-a-lock-file-conflicts) · [Merge in the right order](#merge-in-the-right-order) · [Same port](#when-two-agents-want-the-same-port) · [Get lost work back](#get-lost-work-back) ·
+[Lock files](#when-only-a-lock-file-conflicts) · [Merge in the right order](#merge-in-the-right-order) ·
+[Same port](#when-two-agents-want-the-same-port) · [New files](#when-two-new-files-cant-live-together) ·
+[Get lost work back](#get-lost-work-back) ·
 [Stop clashes before they start](#stop-clashes-before-they-start) · [What it can miss](#what-it-can-miss)
 
 ## Set it up
@@ -133,6 +135,17 @@ You need `lsof` for this. Macs have it, and on Linux you may have to install it.
 
 It doesn't see servers inside Docker, or visits made by a script. With coding agents other than Claude Code,
 it only sees connections that are open at that moment, and two servers on one port.
+
+## When two new files can't live together
+
+`pricing` and `checkout` both add a database migration, and both take the next number, 0002. Git keeps both
+files and the tests pass. The trouble starts when someone runs the migrations.
+
+![Before: pricing and checkout both add migration 0002, and Sonar says nothing. After: a dotted line labelled "number 0002" joins them.](demo/new-files.png)
+
+Sonar notices when two new files take the same number in a numbered folder. It also notices names that
+differ only in small and capital letters, such as `Icon.png` and `icon.png`, because on most Macs and on
+Windows that's one file. It checks agents against each other and against main.
 
 ## Get lost work back
 
