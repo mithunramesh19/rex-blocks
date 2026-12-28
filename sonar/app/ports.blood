@@ -8,12 +8,12 @@ namespace sonar
 
 @derive(std.Json) priv struct Entry { cwd: str = "", timestamp: str = "", message: Message = Message {} }
 @derive(std.Json) priv struct Message { content: Vec<Block> = [] }
-@derive(std.Json) priv struct Block { input: Input = Input {} }
+@derive(std.Json) priv struct Block { id: str = "", tool_use_id: str = "", input: Input = Input {} }
 @derive(std.Json) priv struct Input { command: str = "", url: str = "" }
 
 /// A step an agent took: the web addresses it opened, the whole line Claude Code wrote about it, and
-/// when, in seconds since 1970.
-priv struct Step { agent: str, opened: Vec<str>, line: str, at: u64 }
+/// when, in seconds since 1970. If the line is a result, `command` is what the agent ran to get it.
+priv struct Step { agent: str, opened: Vec<str>, line: str, command: str, at: u64 }
 
 /// One end of a connection, or a server waiting for some, and the agent whose folder it was started in.
 priv struct Socket { agent: str, name: str, listening: bool, pid: str }
@@ -91,8 +91,7 @@ priv fn same(a: Shared, b: Shared) -> bool {
 
 /// Adds one, unless these two agents are already known to share this port.
 priv fn add(mut list: Vec<Shared>, move one: Shared) {
-    for s in list { if same(s, one) { return } }
-    list.push(one)
+    if !list.any({ s => same(s, one) }) { list.push(one) }
 }
 
 /// The ports that connect two agents, or that both have a server on.
@@ -126,8 +125,7 @@ priv fn shared_sockets(sockets: Vec<Socket>) -> Vec<Shared> {
 }
 
 priv fn holds(sockets: Vec<Socket>, agent: str, port: str) -> bool {
-    for s in sockets { if s.listening && s.agent == agent && address_and_port(s.name).1 == port { return true } }
-    false
+    sockets.any { s => s.listening && s.agent == agent && address_and_port(s.name).1 == port }
 }
 
 /// Whether `line` has `number` in it, which may have words around it, and not only as part of a longer number.
@@ -165,8 +163,8 @@ priv fn commands(ran: str) -> Vec<Vec<str>> {
         } else if c == "'" || c == "\"" {
             quote = c.clone()
         } else if " \t\n;|&()".contains(c) {
-            if !word.is_empty() { words.push(word.clone()); word = "" }
-            if c != " " && c != "\t" { result.push(words.clone()); words = [] }
+            if !word.is_empty() { words.push(std.mem.take(mut word)) }
+            if c != " " && c != "\t" { result.push(std.mem.take(mut words)) }
         } else {
             word.push(c)
             // What follows is usually text for a file, not something that runs.
@@ -195,40 +193,66 @@ priv fn opened_by(words: Vec<str>) -> Vec<str> {
 }
 
 priv fn without_scheme(address: str) -> str {
-    for scheme in ["http://", "https://"] { if address.starts_with(scheme) { return address[scheme.len()..address.len()].clone() } }
-    address.clone()
+    std.text.strip_prefix(address, "http://") ?? std.text.strip_prefix(address, "https://") ?? address
 }
 
 /// Whether one of these web addresses leads to a server that has `port` at `address`.
 priv fn leads_to(opened: Vec<str>, address: str, port: str) -> bool {
     for (host, only) in [("localhost", ""), ("127.0.0.1", "127.0.0.1"), ("0.0.0.0", "127.0.0.1"), ("[::1]", "[::1]")] {
         if !is_local(address) || !(only == "" || address == "*" || address == only) { continue }
-        for o in opened { if o.starts_with("$host:$port") && has_number(o, "$host:$port") { return true } }
+        if opened.any({ o => o.starts_with("$host:$port") && has_number(o, "$host:$port") }) { return true }
     }
     false
 }
 
 /// Whether the result of a step says that a server couldn't start because `port` is taken. The port has
-/// to be in the message itself. Code that handles this error often has a port in it too.
-priv fn says_taken(line: str, port: str) -> bool {
+/// to be in the message itself. Code that handles this error often has a port in it too. Python
+/// leaves it out, so then the command has to ask for it, as in "python3 -m http.server 8123".
+priv fn says_taken(line: str, command: str, port: str) -> bool {
     if !line.contains("\"tool_result\"") { return false }
-    for words in [
+    let messages: Vec<str> = [
         // Node, then Go, Docker, Python's asyncio, and tools with a message of their own.
         "address already in use :::$port", "address already in use 0.0.0.0:$port", "address already in use 127.0.0.1:$port", "address already in use ::1:$port"
         ":$port: bind: address already in use", ":$port failed: port is already allocated"
         "$port): address already in use", "$port): [errno", "ort $port is in use", "ort $port is already in use"
-    ] {
-        if has_number(line, words) { return true }
-    }
-    false
+    ]
+    if messages.any({ words => has_number(line, words) }) { return true }
+    // The number of this error is 98 on Linux and 48 on a Mac.
+    (line.contains("[Errno 98] Address already in use") || line.contains("[Errno 48] Address already in use")) && commands(command).any({ words => asks_for(words, port) })
 }
 
-/// Lists what the agents did lately that has one of these ports in it. Claude Code keeps a file for
-/// each session and each subagent, with the folder it was in on every line. Only the end of the files
-/// that changed lately is read, because they can be very long.
+/// Whether this command starts a Python server on this port.
+priv fn asks_for(words: Vec<str>, port: str) -> bool {
+    let servers: Vec<str> = ["uvicorn", "gunicorn", "flask"]
+    let .Some(i) = words.find_index({ w =>
+        let program = std.path.file_name(w) ?? ""
+        program.starts_with("python") || servers.contains(program)
+    }) else { return false }
+    let args = words.slice(i, words.len())
+    if args.find_index({ w => w == "--port" || w == "-p" }) is .Some(at) { return at + 1 < args.len() && args[at + 1] == port }
+    if args.any({ w => w.starts_with("--port=") }) { return args.contains("--port=$port") }
+    // An address with "://" in it is one to visit, not to serve.
+    words.slice(0, i).contains("PORT=$port") || args.any({ w => w == port || (w.ends_with(":$port") && !w.contains("://")) })
+}
+
+/// The folder a command works in. One session can work in many: its subagents often start with
+/// "cd /its/worktree". A cd that goes up, back or to a variable, or isn't the first command, is too hard
+/// to follow, and then it's nobody's folder.
+priv fn folder_for(ran: Vec<Vec<str>>, cwd: str) -> str {
+    let moves = ran.count { words => !words.is_empty() && words[0] == "cd" }
+    if moves == 0 { return cwd.clone() }
+    if moves > 1 || ran[0].len() != 2 || ran[0][0] != "cd" { return "" }
+    let to = ran[0][1]
+    if to.starts_with("-") || to.starts_with("~") || to.contains("..") || to.contains("$$") { return "" }
+    if to.starts_with("/") { to.clone() } else { "$cwd/$to" }
+}
+
+/// Lists what the agents did lately that has one of these ports in it, or Python's error, or a command
+/// with cd. Claude Code keeps a file for each session and each subagent, with the folder it was in on
+/// every line. Only the end of the files that changed lately is read, because they can be very long.
 priv const FIND_STEPS: str = """
 find -H "$${CLAUDE_CONFIG_DIR:-$$HOME/.claude}/projects" -type f -name '*.jsonl' -mmin "-$$1" -exec tail -c 300000 {} + 2>/dev/null |
-  grep -aE "[^0-9]($$2)([^0-9]|$$)" | grep -aF '"cwd"' | grep -aE '"tool_(use|result)"'
+  grep -aE "[^0-9]($$2)([^0-9]|$$)|Errno [49]8] Address already in use|.command.:(.|.*[^a-zA-Z]n?)cd " | grep -aF '"cwd"' | grep -aE '"tool_(use|result)"'
 """
 
 priv fn recent_steps(agents: Vec<Agent>, sockets: Vec<Socket>, since: u64, now: u64) -> Vec<Step> needs { std.sys.Process } {
@@ -242,16 +266,24 @@ priv fn recent_steps(agents: Vec<Agent>, sockets: Vec<Socket>, since: u64, now: 
 /// Reads Claude Code's lines. One that looks different, such as from a later version, is skipped.
 priv fn steps_in(list: str, agents: Vec<Agent>) -> Vec<Step> {
     let result: Vec<Step> = []
+    // Each command's ID, text and folder. Its result comes later, on a line of its own.
+    let ran: Vec<(str, str, str)> = []
     for line in list.lines() {
         let entry = std.json.decode<Entry>(line) catch { std.json.Bad { .. } => { continue } }
-        let .Some(i) = agent_at(entry.cwd, agents) else { continue }
-        let at = std.time.parse_rfc3339(entry.timestamp) catch { std.Malformed => { continue } }
-        let opened: Vec<str> = []
+        let time = std.time.parse_rfc3339(entry.timestamp) catch { std.Malformed => { continue } }
+        let at = (time.ns / 1000000000).to_u64()
         for b in entry.message.content {
-            if !b.input.url.is_empty() { opened.push(without_scheme(b.input.url)) }
-            for words in commands(b.input.command) { for o in opened_by(words) { opened.push(o.clone()) } }
+            let words = commands(b.input.command)
+            let folder = folder_for(words, entry.cwd)
+            let opened: Vec<str> = if b.input.url.is_empty() { [] } else { [without_scheme(b.input.url)] }
+            for w in words { opened.append_cloned(opened_by(w)) }
+            if !b.input.command.is_empty() { ran.push((b.id.clone(), b.input.command.clone(), folder.clone())) }
+            let command = ""
+            for (id, text, its_folder) in ran { if id == b.tool_use_id { command = text.clone(); folder = its_folder.clone() } }
+            if opened.is_empty() && b.tool_use_id.is_empty() { continue }
+            let .Some(i) = agent_at(folder, agents) else { continue }
+            result.push(Step { agent: agents[i].name.clone(), opened, line: line.clone(), command, at })
         }
-        result.push(Step { agent: agents[i].name.clone(), opened, line: line.clone(), at: (at.ns / 1000000000).to_u64() })
     }
     result
 }
@@ -275,7 +307,7 @@ priv fn started(sockets: Vec<Socket>) -> Vec<(str, u64)> needs { std.sys.Process
     let now = wall_seconds()
     let result: Vec<(str, u64)> = []
     for line in done.output.lines() {
-        let words = [w.clone() for w in line.split(" ") if !w.is_empty()]
+        let words = line.split_whitespace()
         if words.len() == 2 { result.push((words[0].clone(), batatui.sub(now, seconds_in(words[1])))) }
     }
     result
@@ -297,8 +329,7 @@ priv fn held_since(sockets: Vec<Socket>, memory: Memory) -> Vec<(str, u64)> {
 
 /// Whether `list` has `key` with a time that isn't after `at`.
 priv fn by(list: Vec<(str, u64)>, key: str, at: u64) -> bool {
-    for (k, from) in list { if k == key && from <= at { return true } }
-    false
+    list.any { held => held.0 == key && held.1 <= at }
 }
 
 /// Agents that used a port, or were refused it, while another agent's server had it.
@@ -311,7 +342,7 @@ priv fn add_steps(steps: Vec<Step>, sockets: Vec<Socket>, starts: Vec<(str, u64)
         if !by(starts, s.pid, step.at) || !by(held, held_by(s.agent, port), step.at) { continue }
         if leads_to(step.opened, address, port) {
             add(mut result, shared(s.agent, step.agent, port, "${step.agent} opened localhost:$port, where ${s.agent}'s server is running, so it may have tried out ${s.agent}'s work and not its own."))
-        } else if is_local(address) && says_taken(step.line, port) {
+        } else if is_local(address) && says_taken(step.line, step.command, port) {
             add(mut result, shared(s.agent, step.agent, port, "${step.agent} was told that port $port is taken. ${s.agent}'s server has it, so localhost:$port shows ${s.agent}'s work."))
         }
     } }
@@ -320,15 +351,8 @@ priv fn add_steps(steps: Vec<Step>, sockets: Vec<Socket>, starts: Vec<(str, u64)
 /// Adds what was found now to what was noticed lately, and gives back what's still worth showing.
 /// Once a look finds that a server has stopped, its notice goes.
 priv fn remind(mut recent: Vec<Recent>, found: Vec<Shared>, held: Vec<(str, u64)>, now: u64) -> Vec<Notice> {
-    let next: Vec<Recent> = []
-    for r in recent {
-        let keep = now < r.until
-        for f in found { if same(f, r.shared) { keep = false } }
-        for server in r.shared.servers { if !by(held, server, now) { keep = false } }
-        if keep { next.push(r.clone()) }
-    }
-    for f in found { next.push(Recent { shared: f.clone(), until: now + KEEP_FOR }) }
-    recent = move next
+    recent.retain { r => now < r.until && !found.any({ f => same(f, r.shared) }) && r.shared.servers.all({ server => by(held, server, now) }) }
+    for f in found { recent.push(Recent { shared: f.clone(), until: now + KEEP_FOR }) }
     [r.shared.notice.clone() for r in recent]
 }
 

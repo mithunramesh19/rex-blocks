@@ -94,14 +94,51 @@ test "an agent with a server of its own on the port isn't said to have opened th
 test "an agent whose server couldn't have the port is noticed" {
     for said in ["Error: listen EADDRINUSE: address already in use :::8123", "listen tcp :8123: bind: address already in use", "bind on address ('127.0.0.1', 8123): address already in use"
         "Bind for 0.0.0.0:8123 failed: port is already allocated", "Port 8123 is in use, trying another one..."] {
-        let got = found_in(wrote("tool_result", "\"content\":\"Exit code 1\\n$said\",\"is_error\":true"), 1)
+        let got = found_in(wrote("tool_result", "\"tool_use_id\":\"t0\",\"content\":\"Exit code 1\\n$said\",\"is_error\":true"), 1)
         assert got.len() == 1 && got[0].notice.reason.contains("was told that port 8123 is taken")
         // An agent that only talks about it wasn't told.
         assert found_in(wrote("text", "\"text\":\"$said\""), 1).is_empty()
     }
     for said in ["Serving on port 8123", "const PORT = 8123; if (e.code === 'EADDRINUSE') exit()", "Port 18123 is in use", "bind on address ('127.0.0.1', 18123): address already in use"
         "proxy to http://localhost:8123\\nError: listen EADDRINUSE: address already in use :::5000"] {
-        assert found_in(wrote("tool_result", "\"content\":\"$said\""), 1).is_empty()
+        assert found_in(wrote("tool_result", "\"tool_use_id\":\"t0\",\"content\":\"$said\""), 1).is_empty()
+    }
+}
+/// A command from this folder and what came back, which Claude Code writes on two lines.
+priv fn ran_and_got(cwd: str, command: str, result: str) -> str {
+    let both = "${wrote("tool_use", "\"id\":\"t1\",\"input\":{\"command\":\"$command\"}")}\n${wrote("tool_result", "\"content\":\"$result\",\"tool_use_id\":\"t1\"")}"
+    both.replace("/w/checkout/src", cwd)
+}
+test "Python's error has no port, so the command has to name it" {
+    for number in ["98", "48"] {
+        let error = "OSError: [Errno $number] Address already in use"
+        let got = found_in(ran_and_got("/w/checkout", "python3 -m http.server 8123", error), 1)
+        assert got.len() == 1 && got[0].notice.reason.contains("checkout was told that port 8123 is taken")
+        for command in ["PORT=8123 python3 app.py", ".venv/bin/python3 -m http.server 8123", ".venv/bin/flask run --port 8123", "flask run --port 8123", "uvicorn app:app --port=8123", "gunicorn -b 0.0.0.0:8123 app"] {
+            assert found_in(ran_and_got("/w/checkout", command, error), 1).len() == 1
+        }
+        for command in ["python3 -m http.server 8124", "python3 app.py", "DB_PORT=8123 python3 app.py", "timeout 8123 python3 app.py", "tail -n 8123 old.log", "echo 8123; python3 -m http.server 9000"
+            "python3 app.py --port 9000 --wait 8123", "flask run -p 9000 --api localhost:8123", "python3 app.py --port=9000 8123", "python3 app.py http://localhost:8123"] {
+            assert found_in(ran_and_got("/w/checkout", command, error), 1).is_empty()
+        }
+        // The command that matters is the one with this result.
+        let another = "\n${ran("python3 -m http.server 8123")}\n"
+        assert found_in(ran_and_got("/w/checkout", "python3 app.py", error).replace("\n", another), 1).is_empty()
+    }
+    assert found_in(ran_and_got("/w/checkout", "python3 -m http.server 8123", "Serving HTTP on 0.0.0.0 port 8123"), 1).is_empty()
+}
+test "a session that moves to an agent's folder works for that agent" {
+    let error = "OSError: [Errno 98] Address already in use"
+    for (command, result, count) in [("cd /w/checkout && curl localhost:8123", "", 1u64), ("cd \\\"/w/checkout\\\"; python3 -m http.server 8123", error, 1)
+        ("cd /w/checkout && npm start", "Error: listen EADDRINUSE: address already in use :::8123", 1), ("curl localhost:8123", "", 0)
+        // These end up somewhere else, or it's too hard to say where.
+        ("(cd /w/checkout && git log); curl localhost:8123", "", 0), ("cd /w/checkout && ls; cd - && curl localhost:8123", "", 0)
+        ("cd /w/checkout && ls; cd ../pricing && curl localhost:8123", "", 0), ("cd /w/pricing && curl localhost:8123", "", 0)] {
+        assert found_in(ran_and_got("/w/main", command, result), 1).len() == count
+    }
+    // From an agent's own folder, a folder inside it is still that agent's.
+    for (command, count) in [("cd app && curl localhost:8123", 1u64), ("cd ../pricing && curl localhost:8123", 0), ("cd - && curl localhost:8123", 0), ("cd ~/app && curl localhost:8123", 0), ("cd $$APP && curl localhost:8123", 0)] {
+        assert found_in(ran_and_got("/w/checkout", command, ""), 1).len() == count
     }
 }
 test "ps's four ways to write how long a program has run" {
