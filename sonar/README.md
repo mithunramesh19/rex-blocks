@@ -120,8 +120,11 @@ If someone runs `git checkout .`, `git stash` or `git reset --hard` in an agent'
 edits vanish, and nothing fails. While Sonar's screen is open it notices. Under **Noticed** it says whose
 edits are gone, from which files, and gives a command that brings them back. It doesn't run the command.
 
+![Before: search's edits were wiped and Sonar only says all clear. After: it says which files lost edits, with the command that brings them back.](demo/lost-edits.png)
+
 - It can't tell who removed them, and also speaks up when an agent undoes its own edits.
-- If someone has changed those files since, the command does nothing and prints nothing.
+- If someone has changed those files since, the command does nothing and prints nothing. If the folder had
+  already moved on when Sonar noticed, you get the saved commit's ID and no command.
 - It works on whole files. If a file goes back to an earlier edit, such as the staged one, Sonar says nothing.
 - It looks about once a second, but not during a check. It misses an edit that came and went in between.
 - It ignores new and renamed files that aren't committed, because agents delete their own all the time.
