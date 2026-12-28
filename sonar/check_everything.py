@@ -622,6 +622,21 @@ class Shop(InShop):
             watch.wait()
             watch.stdout.close()
 
+    def test_watch_shows_each_step_and_who_is_still_a_suspect(self):
+        self.sh("git worktree add -q -b red ../red")  # a fourth agent, so that half can be ruled out
+        pathlib.Path(self.shop, "red", "red.txt").write_text("")
+        with self.watch() as report:
+            seen = [report()]
+            while seen[-1]["verdict"] == "Testing":
+                seen.append(report())
+        scans = [r["scan"] for r in seen]
+        steps = [s["step"] for s in scans]
+        self.assertEqual(list(dict.fromkeys(steps)), ["Main", "Alone", "Together", "Narrowing", "Finished"])
+        self.assertEqual([s["done"] for s in scans if s["step"] == "Alone"], [0, 1, 2, 3])
+        # Agents are in the order of the report: checkout, pricing, red, search.
+        self.assertEqual(scans[steps.index("Narrowing")]["tried"], ["breaks xxxx"])
+        self.assertEqual(seen[-1]["problems"][0]["tried"], ["breaks xxxx", "works ..xx", "breaks xx..", "works .x..", "works x..."])
+
     def test_watch_never_gives_an_answer_about_old_files(self):
         self.fix_the_clash()
         self.set_tests("sleep 1; test ! -e broken")

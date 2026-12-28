@@ -60,6 +60,24 @@ pub struct Problem {
     pub conflict_files: Vec<str> = []
     /// The end of the test output.
     pub evidence: Vec<str> = []
+    /// How Sonar found who's in a clash. See `Scan.tried`.
+    pub tried: Vec<str> = []
+}
+
+/// The steps of a scan, in order. Narrowing only happens if everyone's work breaks together.
+@derive(std.Json, Eq, Copy)
+pub enum Step { Main, Alone, Together, Narrowing, Finished }
+
+/// How far the scan has got. The rest of the report can still be the last scan's answer.
+@derive(std.Json, Eq)
+pub struct Scan {
+    pub step: Step = .Main
+    /// How many agents have been tested alone, out of how many that changed something.
+    pub done: u64 = 0
+    pub of: u64 = 0
+    /// Each group tested while narrowing down a clash, such as "breaks xx..". There's a character for
+    /// each agent, in the report's order, and an x means that its work was in.
+    pub tried: Vec<str> = []
 }
 
 @derive(std.Json, Eq)
@@ -82,6 +100,8 @@ pub struct Report {
     pub fit: Vec<str> = []
     /// Work in the main folder that isn't committed, so wasn't checked. Empty if there's none.
     pub unchecked: str = ""
+    /// How far the scan has got.
+    pub scan: Scan = Scan {}
     /// Whose work is in the test run happening now. Until it ends, the rest is the last answer.
     pub testing: Vec<str> = []
     pub main: str = ""

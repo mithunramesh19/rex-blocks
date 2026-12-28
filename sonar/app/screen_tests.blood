@@ -184,3 +184,45 @@ test "three agents that only break as a trio are drawn as one group, not as pair
         for screen in [wide, shown(report, "a1", 60, 20)] { assert screen.contains("✕ $who") }
     }
 }
+
+/// Four agents while Sonar looks for the two that clash.
+priv fn hunt() -> Report {
+    let report = Report { verdict: .Testing, summary: "", main: "main", testing: ["a1", "a2"] }
+    report.agents = [Agent { name: "a${i + 1}", folder: "/a$i", alone: .Passes } for i in 0..4]
+    report.scan = Scan { step: .Narrowing, done: 4, of: 4, tried: ["breaks xxxx", "works ..xx"] }
+    report
+}
+test "a scan shows its steps, and the suspects running out" {
+    let screen = shown(hunt(), "a1", 120, 34)
+    for words in ["✓ main ── ✓ alone 4 of 4 ── ✕ together ── ◌ narrowing, 4 left", "WHO BREAKS IT", "● ● ● ●  ✕ breaks", "· · ● ●  ✓ works", "● ● · ·  ◌ testing"] {
+        assert screen.contains(words)
+    }
+}
+test "the steps say how each part of a scan ended" {
+    let report = hunt()
+    report.testing = []
+    report.scan.step = .Finished
+    report.problems = [
+        Problem { kind: .Clash, agents: ["a1", "a2"], reason: "", tried: ["breaks xxxx", "works ..xx", "breaks xx.."] }
+        Problem { kind: .Fails, agents: ["a3"], reason: "" }
+    ]
+    report.fit = ["a4"]
+    conclude(mut report)
+    let screen = shown(report, "a1", 120, 34)
+    assert screen.contains("✓ main ── ✕ alone 3 of 4 ── ✕ together 1 of 3 ── ✓ 1 clash named")
+    assert screen.contains("● ● · ·  ✕ breaks")
+    // It's proof for the clash, so it's shown with the clash.
+    assert !shown(report, "a3", 120, 34).contains("✕ breaks")
+    report.problems = []
+    report.fit = ["a1", "a2", "a3", "a4"]
+    conclude(mut report)
+    assert shown(report, "a1", 120, 34).contains("✓ main ── ✓ alone 4 of 4 ── ✓ together 4 of 4")
+    report.problems = [Problem { kind: .Fails, reason: "" }]
+    assert shown(report, "a1", 120, 34).contains(" ✕ main\n") || shown(report, "a1", 120, 34).contains(" ✕ main  ")
+}
+test "with 50 agents, the suspects are counted, because their dots don't fit" {
+    let report = crowd()
+    report.problems[0].tried = ["breaks ${batatui.repeat("x", 50)}", "works ${batatui.repeat("x", 25)}${batatui.repeat(".", 25)}"]
+    let screen = shown(report, "agent-48", 120, 40)
+    assert screen.contains("50 agents  ✕ breaks") && screen.contains("25 agents  ✓ works")
+}

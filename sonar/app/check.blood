@@ -85,10 +85,20 @@ priv fn try_group(repo: Repo, agents: Vec<Agent>, group: Vec<str>, last: Option<
 }
 
 /// What to show while tests run: the last answer if it found a problem, or else what's been found
-/// so far. An old "all clear" isn't shown, because someone could take it for the new answer.
+/// so far. An old "all clear" isn't shown, because someone could take it for the new answer. The
+/// steps are always this scan's.
 priv fn meanwhile(report: Report, last: Option<Report>) -> Option<Report> {
-    if last is .Some(l) && (l.verdict == .Testing || l.verdict == .Clear) { return .Some(report.clone()) }
-    last.clone()
+    let .Some(shown) = last.clone() else { return .None }
+    if shown.verdict == .Testing || shown.verdict == .Clear { shown = report.clone() }
+    shown.scan = report.scan.clone()
+    .Some(shown)
+}
+
+/// Notes who was in a test run and how it went, once. See `Scan.tried`.
+priv fn note_try(mut report: Report, group: Vec<str>, breaks: bool) {
+    let who = std.text.join([if group.contains(a.name) { "x" } else { "." } for a in report.agents], "")
+    let line = "${if breaks { "breaks" } else { "works" }} $who"
+    if !report.scan.tried.contains(line) { report.scan.tried.push(line) }
 }
 
 /// Checks main, then each agent alone, then everyone who passed alone together. While that last
@@ -104,9 +114,12 @@ priv fn find_problems(repo: Repo, mut report: Report, last: Option<Report>)
         return
     }
     let ready: Vec<str> = []
+    report.scan.step = .Alone
+    report.scan.of = [a.name.clone() for a in report.agents if a.alone != .NoChanges].len()
     for i in 0..report.agents.len() {
         let name = report.agents[i].name.clone()
         if report.agents[i].alone == .NoChanges { continue }
+        defer { report.scan.done += 1 }
         if report.agents[i].alone == .CouldNotCheck {
             report.problems.push(Problem { kind: .CouldNotCheck, agents: [name], reason: "Sonar can't read this folder. ${report.agents[i].trouble}" })
             continue
@@ -124,6 +137,8 @@ priv fn find_problems(repo: Repo, mut report: Report, last: Option<Report>)
         report.problems.push(Problem { kind, agents: [name], reason, conflict_files: alone.conflict_files.clone(), evidence: alone.evidence.clone() })
     }
     while ready.len() > 1 {
+        report.scan.step = .Together
+        report.scan.tried = []
         let together = try_group(repo, report.agents, ready, meanwhile(report, last), true)?
         if together.flaky { note_flaky(mut report, ready, together) }
         if together.answer == .Works { break }
@@ -132,12 +147,14 @@ priv fn find_problems(repo: Repo, mut report: Report, last: Option<Report>)
                 reason: "${together.reason} Each one finishes alone." })
             return
         }
+        report.scan.step = .Narrowing
+        note_try(mut report, ready, true)
         // One step without an answer would make the search blame someone it shouldn't.
         let stuck = false
         let clash = smallest_clash(ready) { group =>
             if stuck { false } else {
                 let answer = try_group(repo, report.agents, group, meanwhile(report, last), false)?.answer
-                if answer == .Unknown { stuck = true }
+                if answer == .Unknown { stuck = true } else { note_try(mut report, group, answer == .Breaks) }
                 answer == .Breaks
             }
         }?
@@ -154,7 +171,7 @@ priv fn find_problems(repo: Repo, mut report: Report, last: Option<Report>)
         }
         let reason = if proof.conflict_files.is_empty() { "Each passes alone, but they ${how_they_break(clash.len())}, twice in a row." }
             else { "Git can't combine them because of ${names(proof.conflict_files)}." }
-        report.problems.push(Problem { kind: .Clash, agents: clash.clone(), reason, conflict_files: proof.conflict_files.clone(), evidence: proof.evidence.clone() })
+        report.problems.push(Problem { kind: .Clash, agents: clash.clone(), reason, conflict_files: proof.conflict_files.clone(), evidence: proof.evidence.clone(), tried: report.scan.tried.clone() })
         ready = [a.clone() for a in ready if !clash.contains(a)]
     }
     report.fit = ready
@@ -198,6 +215,9 @@ pub fn check(repo: Repo, move agents: Vec<Agent>, last: Option<Report>) -> Repor
         for p in report.problems { if p.kind == kind { sorted.push(p.clone()) } }
     }
     report.problems = sorted
+    // The clash keeps its own list, so agents don't have to read it twice.
+    report.scan.step = .Finished
+    report.scan.tried = []
     report.unchecked = unchecked_sentence(repo.uncommitted).trim().clone()
     conclude(mut report)
     report
