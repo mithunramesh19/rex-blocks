@@ -1250,15 +1250,33 @@ class Shop(InShop):
         pathlib.Path(self.shop, "red", "red.txt").write_text("")
         with self.watch() as report:
             seen = [report()]
-            while seen[-1]["verdict"] == "Testing":
+            while seen[-1]["scan"]["step"] != "Finished":
                 seen.append(report())
         scans = [r["scan"] for r in seen]
         steps = [s["step"] for s in scans]
         self.assertEqual(list(dict.fromkeys(steps)), ["Main", "Alone", "Together", "Narrowing", "Following", "Finished"])
         self.assertEqual([s["done"] for s in scans if s["step"] == "Alone"], [0, 1, 2, 3])
+        # The clash is the answer as soon as it's proven, and it stays that while Sonar looks for others involved.
+        self.assertEqual([(r["verdict"], r["summary"]) for r in seen[steps.index("Following"):]],
+            [("Clash", "checkout and pricing break together. red and search work together.")] * steps.count("Following") + [("Clash", seen[-1]["summary"])])
         # Agents are in the order of the report: checkout, pricing, red, search.
         self.assertEqual(scans[steps.index("Narrowing")]["tried"], ["breaks xxxx"])
         self.assertEqual(seen[-1]["problems"][0]["tried"], ["breaks xxxx", "works ..xx", "breaks xx..", "works .x..", "works x..."])
+
+    def test_a_known_clash_never_loses_an_agent_while_sonar_checks_again(self):
+        for name in ("checkout", "pricing", "search"):
+            pathlib.Path(self.shop, name, name + ".mark").write_text("")
+        self.set_tests("! { [ -e checkout.mark ] && { [ -e pricing.mark ] || [ -e search.mark ]; }; }")
+        self.sh("git worktree add -q -b blue ../blue")
+        with self.watch() as report:
+            while report()["scan"]["step"] != "Finished":
+                pass
+            pathlib.Path(self.shop, "blue", "blue.txt").write_text("")
+            seen = [report()]
+            while seen[-1]["scan"]["step"] != "Finished":
+                seen.append(report())
+        self.assertIn("Following", [r["scan"]["step"] for r in seen])
+        self.assertEqual({(r["verdict"], *r["problems"][0]["agents"]) for r in seen}, {("Clash", "checkout", "pricing", "search")})
 
     def test_a_new_agent_keeps_the_search_in_line_with_its_names(self):
         with self.watch() as report:
@@ -2790,6 +2808,31 @@ class Plans(InShop):
         self.fix_the_clash()
         self.wait_until(lambda: self.plan("pricing", None, "check")["problems"] == [], "the block kept the old answer")
         self.rex.close_sonar()
+
+    def test_a_clash_is_told_early_and_not_again_when_someone_else_saves(self):
+        # checkout breaks with pricing and with search. blue and red fit, so there's more to test after the proof.
+        for name in ("blue", "red"):
+            self.sh(f"git worktree add -q -b {name} ../{name}")
+            pathlib.Path(self.shop, name, name + ".txt").write_text("")
+        for name in ("checkout", "pricing", "search"):
+            pathlib.Path(self.shop, name, name + ".mark").write_text("")
+        self.set_tests("sleep 0.2; ! { [ -e checkout.mark ] && { [ -e pricing.mark ] || [ -e search.mark ]; }; }")
+        events = subprocess.Popen(["rex", "events", "-s", "shop", "--json"], env=self.env, stdout=subprocess.PIPE, text=True)
+        self.addCleanup(events.stdout.close)
+        time.sleep(0.5)
+        self.rex.start_sonar()
+        self.wait_until(lambda: self.plan("checkout", None, "check").get("problems"), "the block never heard", 30)
+        self.assertIn("looking further", self.rex.screen())
+        final = ["checkout", "pricing", "search"]
+        self.wait_until(lambda: self.plan("search", None, "check")["problems"][:1] and self.plan("search", None, "check")["problems"][0]["agents"] == final, "no final answer", 30)
+        before = self.plan("checkout", None, "check")["seconds_ago"]
+        time.sleep(1.1)
+        pathlib.Path(self.shop, "blue", "blue.txt").write_text("more")
+        self.wait_until(lambda: self.plan("checkout", None, "check")["seconds_ago"] <= before, "it didn't scan again", 30)
+        self.rex.close_sonar()
+        events.terminate()
+        told = [json.loads(line)["payload"]["event"]["payload"]["payload"]["agents"] for line in events.communicate()[0].splitlines() if '"clash"' in line]
+        self.assertEqual([len(agents) for agents in told], [2, 3])
 
     def test_refuses_callers_from_outside_the_repo(self):
         self.plan("pricing", "Rename total()")

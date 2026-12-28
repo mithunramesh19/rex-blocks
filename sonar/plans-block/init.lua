@@ -62,7 +62,7 @@ local function done(block, _, caller)
   return { you = name_of(folder) }
 end
 
--- Sonar's screen calls this each time a scan ends. The block keeps the report for `check`, and sends
+-- Sonar's screen calls this when a scan ends, and earlier when it has proven a new clash. The block keeps the report for `check`, and sends
 -- a "clash" event for each clash that wasn't in the last one. Anyone can listen for that:
 --
 --   rex events -s SESSION --json
@@ -141,7 +141,7 @@ rex.block_type({
       run = check,
     },
     hear = {
-      description = "Sonar's screen reports here after each scan.",
+      description = "Sonar's screen reports here after each scan, and as soon as it has proven a new clash.",
       args = { report = "object", next = "any" },
       run = hear,
     },
