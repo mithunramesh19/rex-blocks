@@ -2333,6 +2333,16 @@ sys.exit(code)
         self.assertIn("put the tests back", seen["next"])
         # The agent's files are as it left them.
         self.assertFalse((shop / "search/test_refund.py").exists())
+        # search takes out only the test, and checkout breaks what it checked. checkout passes with search's work,
+        # but merging search first is no way to fix that.
+        (shop / "search/refund.py").write_text((shop / "main/refund.py").read_text())
+        self.commit_work("checkout")
+        subprocess.run(["git", "merge", "-q", "--no-edit", "main"], cwd=shop / "checkout", check=True)
+        (shop / "checkout/refund.py").write_text("def refund(amount, paid):\n    return amount\n")
+        seen = self.sonar("checkout", code=2)
+        self.assertEqual([(p["kind"], p["agents"], p["needs"]) for p in seen["problems"]], [("Waits", ["checkout"], ["search"])])
+        self.assertEqual([(n["kind"], n["agents"], n["files"]) for n in seen["noticed"]], [("RemovedTest", ["search", "checkout"], ["test_refund.py"])])
+        self.assertIn("Before anyone merges search", seen["next"])
 
     def test_notices_new_files_that_cannot_live_together(self):
         self.fix_the_clash()

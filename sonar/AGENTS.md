@@ -90,8 +90,8 @@ screen.
   - Both need the screen or `sonar watch`, and are only noticed while more than one agent is there.
 - `SameNumber` and `SameName`: new `files` that Git keeps side by side, but that take one number or are one
   file on a Mac. Rename your own.
-- `RemovedTest`: this agent took tests out of `files`, and its work fails them. If nobody asked you to change
-  what they check, put them back and fix your code.
+- `RemovedTest`: the first agent took tests out of `files`. If it's the only one, its own work fails them. If others are named,
+  theirs does. Unless someone asked for it, the first should put them back, and whoever fails them should fix their code.
 - `SharedDatabase`: programs of these agents have the same database open. Use one of your own if you can, and never empty or delete the shared one.
 - `LostWork`: `files` lost unfinished edits or commits, and `command`, unless it's empty, brings them back. **Ask the person before you run
   it.** `sonar --json` checks once and has nothing to compare with, so only the screen and `sonar watch`
@@ -150,6 +150,8 @@ test command on that. A failure counts if it happens twice and main still passes
 - It doesn't notice a test that was changed or set to be skipped, or one taken out of a file where the agent
   also added a line. That includes Rust tests beside the code they test. It also misses test files over 1 MB.
 - It can't tell whether you asked for the change.
+- If another agent's work is waiting only because this one took the tests out, the notice names both. Sort that out before
+  you follow `merge_first`. There's no such notice if the other agent changed the same test file.
 
 ### How it notices a shared port
 

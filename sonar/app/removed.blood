@@ -102,19 +102,45 @@ priv fn put_back(repo: Repo, tree: str, files: Vec<str>) -> str needs { std.sys.
 
 /// Puts back the tests that an agent took out, and runs them on its work. If they fail, that's
 /// noticed and not a problem, because the agent may have been asked to change what they check.
+///
+/// Others can fail those tests too. Then they pass only with this agent's work, so Sonar says that they're
+/// waiting for it. That's no reason to merge it, so this runs the tests on their work as well.
 pub fn notice_removed_tests(repo: Repo, mut report: Report, last: Option<Report>)
     needs { std.sys.Process, std.sys.Fs, std.sys.Stdio } fails { Trouble, std.sys.IoError } {
     for a in report.agents.clone() {
         if a.alone != .Passes || !a.changed_files.any({ f => is_test(f) }) { continue }
         let files = removed_tests(edits_in(work_in(repo, a.snapshot, [])?))
         if files.is_empty() { continue }
-        let .Tree(tree) = combine(repo, [a.snapshot.clone()])? else { continue }
-        let with_tests = put_back(repo, tree, files)?
-        if try_files(repo, with_tests, [a.name.clone()], meanwhile(report, last), true)?.answer != .Breaks { continue }
-        report.noticed.push(Notice {
-            kind: .RemovedTest, agents: [a.name.clone()], files: files.clone()
-            reason: "${a.name} took tests out of ${names(files)}. With them back, its work fails, so something they checked has changed."
-            next: "If ${a.name} wasn't asked to change that, it should put the tests back and fix its code."
-        })
+        let took = "${a.name} took tests out of ${names(files)}."
+        if fails_tests(repo, report, [a.name.clone()], files, last)? {
+            report.noticed.push(Notice {
+                kind: .RemovedTest, agents: [a.name.clone()], files: files.clone()
+                reason: "$took With them back, its work fails, so something they checked has changed."
+                next: "If ${a.name} wasn't asked to change that, it should put the tests back and fix its code."
+            })
+            continue
+        }
+        for p in report.problems.clone() {
+            if p.kind != .Waits || !p.needs.contains(a.name) { continue }
+            let group = p.needs.clone()
+            group.append_cloned(p.agents)
+            // If someone else changed these tests too, main's version would undo that and fail for it.
+            if report.agents.any({ b => b.name != a.name && group.contains(b.name) && files.any({ f => b.changed_files.contains(f) }) }) { continue }
+            if !fails_tests(repo, report, group, files, last)? { continue }
+            let who: Vec<str> = [a.name.clone()]
+            who.append_cloned(p.agents)
+            report.noticed.push(Notice {
+                kind: .RemovedTest, agents: who, files: files.clone(), label: "removed test"
+                reason: "$took ${names(p.agents)} only ${if p.agents.len() == 1 { "passes" } else { "pass" }} without them."
+                next: "Before anyone merges ${a.name}: if it wasn't asked to take the tests out, it should put them back, and ${names(p.agents)} should fix the code."
+            })
+        }
     }
+}
+
+/// Whether this group's work fails with main's version of these tests.
+priv fn fails_tests(repo: Repo, report: Report, group: Vec<str>, files: Vec<str>, last: Option<Report>) -> bool
+    needs { std.sys.Process, std.sys.Fs, std.sys.Stdio } fails { Trouble, std.sys.IoError } {
+    let .Tree(tree) = combine(repo, [a.snapshot.clone() for a in report.agents if group.contains(a.name)])? else { return false }
+    try_files(repo, put_back(repo, tree, files)?, group, meanwhile(report, last), true)?.answer == .Breaks
 }
