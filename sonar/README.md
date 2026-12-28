@@ -57,6 +57,9 @@ say main is broken, and keep saying so until you run `sonar --fresh`.
 git config sonar.test 'docker rm -f shop-test; docker run --rm --name shop-test -p 5433:5432 my-tests'
 ```
 
+For Go, add `-trimpath` to `go test`. Without it, Go builds your packages and runs their tests again each time
+Sonar starts.
+
 Then run `sonar` in the repo. When an agent saves a file, it checks again as soon as the current
 check ends.
 
@@ -97,7 +100,7 @@ it.** In the main folder, the exit code is about everyone: 0 only if nothing is 
 | `not_tested_with` | If your work passes: the agents it hasn't been tested with, because they have a problem of their own. You may still clash with them |
 | `verdict` | For everyone: `Clear`, `Clash`, `NotReady`, `MainBroken` or `CouldNotCheck` |
 | `summary` | Everything in a sentence or two |
-| `problems` | Each has a `kind`, the `agents` it's about, a `reason`, and `evidence` (the end of the test output) or `conflict_files`. The kinds are `Clash`, `Conflicts` (with main), `Fails` (alone), `CouldNotCheck` and `Flaky`. No `agents` means it's about main or the computer. If main is flaky, `agents` has main's name |
+| `problems` | Each has a `kind`, the `agents` it's about, a `reason`, and `evidence` (the end of the test output, without Go's and TAP's lines about what passed) or `conflict_files`. The kinds are `Clash`, `Conflicts` (with main), `Fails` (alone), `CouldNotCheck` and `Flaky`. No `agents` means it's about main or the computer. If main is flaky, `agents` has main's name |
 | `fit` | The agents whose work passes when it's all combined |
 | `agents` | Each agent's `folder`, `changed_files`, and how its work does `alone` |
 
@@ -218,8 +221,11 @@ which Docker uses on Apple silicon Macs, but nobody has tried them here.
 - **Main is whatever branch the main folder is on.** Changes there are left out until they're
   committed, and `summary` says so. Agents working there need a worktree to be checked.
 - **It has to write to the repo's `.git`.** An agent in a sandbox that forbids this can't run it.
-- **Every check starts from a clean copy,** so slow installs make slow checks. In our trials, three
+- **Every test run starts from a clean copy,** so slow installs make slow checks. In our trials, three
   agents took 5 test runs when all was clear and 8 when two clashed. Eight agents took 10 and 14.
+- **Tests that write files where they run get a new copy for every run.** Otherwise the next run uses the
+  same folder and Git only writes the files that differ, which is much faster in a big repo. A program
+  that your tests start with `setsid` and leave running could still write to it.
 - **Submodules are left empty,** and so are repos inside the repo.
 - **Saved work stays in the repo's Git storage** until `git gc` removes it, once it's two weeks old. That
   includes new files Git isn't ignoring. It's on no branch, so an ordinary push doesn't send it.
