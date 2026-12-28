@@ -50,8 +50,9 @@ priv fn all_blocks() -> Vec<RexBlock> needs { std.sys.Process } {
 /// Gives back a notice for each folder with more than one agent in it. Only a pane that reports a
 /// status counts there, because the others are mostly plain shells.
 pub fn add_panes(repo: Repo, mut agents: Vec<Agent>) -> Vec<Notice> needs { std.sys.Process } {
-    let in_main: u64 = 0
-    let in_folder: Vec<u64> = [0 for a in agents]
+    // Where the panes in the main folder are that report a status, and those in each agent's folder.
+    let in_main: Vec<str> = []
+    let in_folder: Vec<Vec<str>> = [[] for a in agents]
     for block in all_blocks() {
         // Rex 1.0 doesn't say what kind of block it is. Its other blocks have no process to answer with.
         if !block.ui.is_empty() && !block.ui.contains("terminal") { continue }
@@ -63,9 +64,11 @@ pub fn add_panes(repo: Repo, mut agents: Vec<Agent>) -> Vec<Notice> needs { std.
         let said = std.json.decode<StatusList>(ask(["block", "call", "-b", "$id", "program_status"])) ?? StatusList {}
         // Sonar's own screen, opened in this agent's folder.
         if !said.records.is_empty() && said.records[0].app == "sonar" { continue }
-        let speaks: u64 = if said.records.is_empty() { 0 } else { 1 }
-        let .Some(i) = place else { in_main += speaks; continue }
-        in_folder[i] += speaks
+        let .Some(i) = place else {
+            if !said.records.is_empty() { in_main.push(process.cwd.clone()) }
+            continue
+        }
+        if !said.records.is_empty() { in_folder[i].push(process.cwd.clone()) }
         let status = if said.records.is_empty() { "" } else { printable(said.records[0].state) }
         if agents[i].pane.is_empty() || agents[i].status.is_empty() {
             agents[i].pane = id.clone()
@@ -73,11 +76,20 @@ pub fn add_panes(repo: Repo, mut agents: Vec<Agent>) -> Vec<Notice> needs { std.
         }
     }
     let notices: Vec<Notice> = []
-    if in_main > 1 { notices.push(shared_folder(in_main, "the main folder", [])) }
+    let count = really_in(repo.folder, in_main)
+    if count > 1 { notices.push(shared_folder(count, "the main folder", [])) }
     for i in 0..agents.len() {
-        if in_folder[i] > 1 { notices.push(shared_folder(in_folder[i], "${agents[i].name}'s folder", [agents[i].name.clone()])) }
+        count = really_in(agents[i].folder, in_folder[i])
+        if count > 1 { notices.push(shared_folder(count, "${agents[i].name}'s folder", [agents[i].name.clone()])) }
     }
     notices
+}
+
+/// How many of these places belong to the worktree in `folder`. Another repo can be inside it, such as a
+/// submodule, and agents there share nothing.
+priv fn really_in(folder: str, places: Vec<str>) -> u64 needs { std.sys.Process } {
+    if places.len() < 2 { return 0 }
+    places.count { p => (git(p, "", ["rev-parse", "--show-toplevel"]) catch { Trouble { .. } => "" }) == folder }
 }
 
 priv fn shared_folder(count: u64, place: str, move agents: Vec<str>) -> Notice {

@@ -1943,6 +1943,14 @@ sys.exit(code)
         self.env = rex.env
         self.assertEqual(self.sonar(code=1)["noticed"], [])
 
+    def test_agents_in_another_repo_inside_main_do_not_share_main(self):
+        self.sh("git init -q vendor/a; git init -q vendor/b")
+        rex = FakeRex(self)
+        rex.open(self.shop + "/main/vendor/a", "working")
+        rex.open(self.shop + "/main/vendor/b", "working")
+        self.env = rex.env
+        self.assertEqual(self.sonar(code=1)["noticed"], [])
+
     def test_watch_notices_an_agent_that_joins_and_leaves_a_folder(self):
         rex = FakeRex(self)
         rex.open(self.shop + "/search", "working")
