@@ -158,6 +158,65 @@ priv fn find_problems(repo: Repo, mut report: Report, last: Option<Report>)
         ready = [a.clone() for a in ready if !clash.contains(a)]
     }
     report.fit = ready
+    name_everyone(repo, mut report, last)?
+}
+
+/// A clash names two agents, but one of them may break with others too. This looks for them, by
+/// adding each of the two to everyone who works together (`fit`).
+priv fn name_everyone(repo: Repo, mut report: Report, last: Option<Report>)
+    needs { std.sys.Process, std.sys.Fs, std.sys.Stdio } fails { Trouble, std.sys.IoError } {
+    for i in 0..report.problems.len() {
+        let pair = report.problems[i].agents.clone()
+        if report.problems[i].kind != .Clash || pair.len() != 2 { continue }
+        let fit = report.fit.clone()
+        let center = ""
+        let partners: Vec<str> = []
+        for one in pair {
+            // No answer isn't a reason to blame anyone, so the search ends there.
+            let stuck = false
+            let found = who_else(one, fit) { group =>
+                if stuck { false } else {
+                    let answer = try_group(repo, report.agents, group, meanwhile(report, last), false)?.answer
+                    if answer == .Unknown { stuck = true }
+                    answer == .Breaks
+                }
+            }?
+            if found.len() > partners.len() { center = one.clone(); partners = found }
+        }
+        if partners.is_empty() { continue }
+        let other = if pair[0] == center { pair[1].clone() } else { pair[0].clone() }
+        partners.push(other.clone())
+
+        let by_git: Vec<str> = []
+        let by_tests: Vec<str> = []
+        let files: Vec<str> = []
+        let evidence: Vec<str> = []
+        // In the report's order, not the order they were found in.
+        for agent in report.agents {
+            if !partners.contains(agent.name) { continue }
+            let two: Vec<str> = [center.clone(), agent.name.clone()]
+            let proof = try_group(repo, report.agents, two, meanwhile(report, last), true)?
+            if proof.flaky { note_flaky(mut report, two, proof) }
+            if proof.answer != .Breaks { continue }
+            if proof.conflict_files.is_empty() { by_tests.push(agent.name.clone()) } else { by_git.push(agent.name.clone()) }
+            if evidence.is_empty() { evidence = proof.evidence.clone() }
+            for file in proof.conflict_files { if !files.contains(file) { files.push(file.clone()) } }
+        }
+        // The first two are already proven, so more than one means that somebody was added.
+        if by_git.len() + by_tests.len() < 2 { continue }
+        let reasons: Vec<str> = []
+        if !by_git.is_empty() { reasons.push("Git can't combine $center with ${names(by_git)} because of ${names(files)}.") }
+        if !by_tests.is_empty() { reasons.push("Each passes alone. The tests fail when $center is combined with ${if by_tests.len() > 1 { "each of " } else { "" }}${names(by_tests)}, twice in a row.") }
+        report.problems[i].reason = std.text.join(reasons, " ")
+        report.problems[i].conflict_files = files
+        report.problems[i].evidence = evidence
+        report.problems[i].center = center.clone()
+        report.problems[i].agents = [center]
+        for a in report.agents { if by_git.contains(a.name) || by_tests.contains(a.name) { report.problems[i].agents.push(a.name.clone()) } }
+        // The other one was set aside with the center, and may fit with the rest after all.
+        let rest = [a.name.clone() for a in report.agents if fit.contains(a.name) || a.name == other]
+        if try_group(repo, report.agents, rest, meanwhile(report, last), true)?.answer == .Works { report.fit = rest }
+    }
 }
 
 priv fn note_flaky(mut report: Report, group: Vec<str>, seen: Outcome) {

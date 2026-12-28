@@ -509,21 +509,65 @@ class Shop(InShop):
         self.edit("search", "search.py", "not in name", "in name")
         self.assertEqual(self.sonar("pricing", code=0)["next"], "Your work fits with everyone's.")
 
-    def test_an_agent_is_not_all_clear_if_it_was_not_tested_with_everyone(self):
-        """a breaks with b, and also with c. Whichever pair Sonar finds, the third agent has to know."""
-        self.fix_the_clash()
-        for name in "abc":
+    def add_agents(self, *names):
+        """Adds agents that each have one new file, named after them."""
+        for name in names:
             self.sh(f"git worktree add -q -b {name} ../{name}; touch ../{name}/{name}")
-        self.set_tests("test ! -f a || (test ! -f b && test ! -f c)")
+
+    def test_an_agent_is_not_all_clear_if_it_was_not_tested_with_everyone(self):
+        """a breaks with b, and a, c and d break as a trio. Sonar names one clash, and the rest have to know."""
+        self.fix_the_clash()
+        self.add_agents(*"abcd")
+        self.set_tests("test ! -f a || { test ! -f b && { test ! -f c || test ! -f d; }; }")
         clash = self.sonar("main", code=1)["problems"][0]["agents"]
-        left_out = ({"b", "c"} - set(clash)).pop()
+        left_out = ({"b", "c", "d"} - set(clash)).pop()
         report = self.sonar(left_out, code=2)
         self.assertEqual(report["not_tested_with"], clash)
         self.assertIn(left_out, report["fit"])
         self.assertIn("a and", report["next"])
-        # Undoing one side of that pair shows the clash that was hidden behind it.
-        pathlib.Path(self.shop, (set(clash) - {"a"}).pop(), (set(clash) - {"a"}).pop()).unlink()
-        self.assertEqual(self.sonar(left_out, code=1)["problems"][0]["agents"], ["a", left_out])
+
+    def test_names_everyone_that_one_agent_breaks_with(self):
+        """a breaks the tests with b and with c, and Git can't merge it with d or with e."""
+        self.fix_the_clash()
+        self.add_agents(*"abcde")
+        for agent, text in (("a", "1"), ("d", "2"), ("e", "3")):
+            pathlib.Path(self.shop, agent, "same.txt" if agent != "e" else "too.txt").write_text(text)
+        pathlib.Path(self.shop, "a", "too.txt").write_text("1")
+        self.set_tests("test ! -f a || { test ! -f b && test ! -f c; }")
+        report = self.sonar("a", code=1)
+        [clash] = report["problems"]
+        self.assertEqual((clash["center"], clash["agents"], sorted(clash["conflict_files"])), ("a", list("abcde"), ["same.txt", "too.txt"]))
+        self.assertIn("Git can't combine a with d and e because of", clash["reason"])
+        self.assertIn("The tests fail when a is combined with each of b and c", clash["reason"])
+        self.assertEqual(report["fit"], ["b", "c", "checkout", "d", "e", "pricing", "search"])
+        self.assertIn("Read what b, c, d and e changed", report["next"])
+        # The others only have to look at a.
+        for partner in "be":
+            self.assertIn("Read what a changed", self.sonar(partner, code=1)["next"])
+        # What's left is right too: without a, everyone fits.
+        for file in ("a", "same.txt", "too.txt"):
+            pathlib.Path(self.shop, "a", file).unlink()
+        self.assertEqual(self.sonar(code=0)["problems"], [])
+
+    def test_two_agents_can_each_break_with_several(self):
+        self.fix_the_clash()
+        self.add_agents(*"abcdef")
+        self.set_tests("{ test ! -f a || { test ! -f b && test ! -f c; }; } && { test ! -f d || { test ! -f e && test ! -f f; }; }")
+        report = self.sonar(code=1)
+        self.assertEqual(sorted((p["center"], p["agents"]) for p in report["problems"]), [("a", list("abc")), ("d", list("def"))])
+        self.assertEqual(report["fit"], ["b", "c", "checkout", "e", "f", "pricing", "search"])
+
+    def test_a_failure_that_does_not_repeat_names_no_extra_agent(self):
+        """a breaks with b. When Sonar looks for others, a and z fail together once, then pass."""
+        for agent in ("checkout", "pricing", "search"):
+            self.sh(f"git worktree remove --force ../{agent}")
+        self.add_agents(*"abyz")
+        once = self.root + "/once"
+        self.set_tests(f"test ! -f a || {{ test ! -f b && {{ test ! -f z || {{ test ! -f y && test -f {once}; }} || {{ touch {once}; false; }}; }}; }}")
+        report = self.sonar(code=1)
+        self.assertEqual((self.kinds(report), report["fit"]), ([("Clash", ["a", "b"])], ["y", "z"]))
+        # Otherwise this test proves nothing.
+        self.assertTrue(os.path.exists(once))
 
     def test_asks_for_a_test_command(self):
         self.sh("git config --unset sonar.test")

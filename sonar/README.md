@@ -68,6 +68,7 @@ as all clear, and never blames an agent for it.
 | On screen | What it means | Who acts |
 | --- | --- | --- |
 | `✕` red | These agents pass alone and break together, or main fails | You, or the agents named |
+| `≠` orange | One agent's work breaks with each of several others', which work together without it | You, or that agent |
 | `!` yellow | One agent fails by itself, or conflicts with main | That agent |
 | `?` purple | No answer: the tests hung, were killed or couldn't start, or Git couldn't read a folder | You |
 | `~` grey | Failed, then passed on the same files. Counted as passing | Nobody yet |
@@ -97,8 +98,8 @@ it.** In the main folder, the exit code is about everyone: 0 only if nothing is 
 | `not_tested_with` | If your work passes: the agents it hasn't been tested with, because they have a problem of their own. You may still clash with them |
 | `verdict` | For everyone: `Clear`, `Clash`, `NotReady`, `MainBroken` or `CouldNotCheck` |
 | `summary` | Everything in a sentence or two |
-| `problems` | Each has a `kind`, the `agents` it's about, a `reason`, and `evidence` (the end of the test output) or `conflict_files`. The kinds are `Clash`, `Conflicts` (with main), `Fails` (alone), `CouldNotCheck` and `Flaky`. No `agents` means it's about main or the computer. If main is flaky, `agents` has main's name |
-| `fit` | The agents whose work passes when it's all combined |
+| `problems` | Each has a `kind`, the `agents` it's about, a `reason`, and `evidence` (the end of the test output) or `conflict_files`. In a clash where one agent breaks with each of the others, `center` has its name. The kinds are `Clash`, `Conflicts` (with main), `Fails` (alone), `CouldNotCheck` and `Flaky`. No `agents` means it's about main or the computer. If main is flaky, `agents` has main's name |
+| `fit` | The agents whose work passes when it's all combined. It can include agents that only break with a `center` |
 | `agents` | Each agent's `folder`, `changed_files`, and how its work does `alone` |
 
 If you're in a clash, read the other agent's changed files in its `folder`. Fix the problem in your
@@ -212,7 +213,9 @@ which Docker uses on Apple silicon Macs, but nobody has tried them here.
   An agent whose tests hang costs that wait in every check.
 - **If everyone's work hangs when combined, it doesn't look for who's responsible.** Each step of that
   search could hang too.
-- **An agent is in one clash at a time.** Fix that one and any other it's in appears.
+- **An agent is in one clash at a time.** Fix that one and any other it's in appears. If one agent breaks
+  with several others, one by one, they're all named together. Two kinds are still left for later: a clash
+  that needs three or more agents, and one with an agent that's already in another clash.
 - **It only sees this repo's worktrees.** Agents that share a folder count as one, and separate clones
   are missed.
 - **Main is whatever branch the main folder is on.** Changes there are left out until they're

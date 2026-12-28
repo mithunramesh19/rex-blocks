@@ -86,6 +86,15 @@ def verify(scratch, evidence):
             file.write("\n\ndef total(items):\n    return total_cents(items) // 100\n")
         wait_for(lambda: "ALL CLEAR" in rex("capture", "-b", screen), "the screen turns to all clear after the fix", "5-all-clear")
         ask_as_pricing(0, [], "6-pricing-is-cleared")
+
+        # A fourth agent uses the old name too, and pricing takes it away again. Both have to be named.
+        run("git", "worktree", "add", "-q", "-b", "gifts", "../gifts", folder=shop / "main", env=env)
+        (shop / "gifts/test_gifts.py").write_text((shop / "checkout/test_checkout.py").read_text().replace("from checkout", "from gifts"))
+        shutil.copy(shop / "checkout/checkout.py", shop / "gifts/gifts.py")
+        prices = shop / "pricing/prices.py"
+        prices.write_text(prices.read_text().split("\n\ndef total(")[0])
+        wait_for(lambda: "≠ pricing against checkout and gifts" in rex("capture", "-b", screen), "the screen names both agents that pricing breaks with", "7-one-against-two")
+        ask_as_pricing(1, [("Clash", ["pricing", "checkout", "gifts"])], "8-pricing-is-told-of-both")
     finally:
         rex("server", "stop")
 

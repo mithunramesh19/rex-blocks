@@ -55,6 +55,8 @@ pub struct Problem {
     pub kind: Kind
     /// Empty when it's about main or this computer, and so about everyone.
     pub agents: Vec<str> = []
+    /// The agent that breaks with each of the others in `agents`, one by one. Empty if there's none.
+    pub center: str = ""
     pub reason: str
     /// Files Git couldn't merge. Empty when the merge was clean but the tests failed.
     pub conflict_files: Vec<str> = []
@@ -75,10 +77,10 @@ pub struct Report {
     /// `you` has a problem to fix first.
     pub not_tested_with: Vec<str> = []
     /// What Sonar found, worst first. An agent is in one clash at most, so there may be another
-    /// one behind it.
+    /// one behind it. Only an agent that breaks with several others, one by one, has them all named.
     pub problems: Vec<Problem> = []
     /// The agents whose work passes the tests when it's all combined. It wasn't tested with anyone
-    /// who isn't in this list.
+    /// who isn't in this list, or it breaks with them: see `problems`.
     pub fit: Vec<str> = []
     /// Work in the main folder that isn't committed, so wasn't checked. Empty if there's none.
     pub unchecked: str = ""
@@ -109,13 +111,17 @@ pub fn how_they_break(count: u64) -> str {
     if count < 3 { "break together" } else { "break when all $count are combined" }
 }
 
+/// Everyone else in the problem.
+pub fn others_in(p: Problem, name: str) -> Vec<str> { [a.clone() for a in p.agents if a != name] }
+
 /// Fills in the verdict, the summary and the advice from the problems.
 pub fn conclude(mut r: Report) {
     let parts: Vec<str> = []
     let everyone = ""
     for p in r.problems {
         if p.agents.is_empty() { everyone = p.reason.clone() }
-        if p.kind == .Clash { parts.push("${names(p.agents)} ${how_they_break(p.agents.len())}.") }
+        if !p.center.is_empty() { parts.push("${p.center} breaks with each of ${names(others_in(p, p.center))}.") }
+        else if p.kind == .Clash { parts.push("${names(p.agents)} ${how_they_break(p.agents.len())}.") }
     }
     let conflicts = involved(r.problems, .Conflicts)
     let fails = involved(r.problems, .Fails)
@@ -133,7 +139,9 @@ pub fn conclude(mut r: Report) {
     if !everyone.is_empty() { parts = [everyone] }
     r.summary = if parts.is_empty() { "No agent has changed anything yet." } else { std.text.join(parts, " ") }
     if !r.unchecked.is_empty() { r.summary.push(" ${r.unchecked}") }
-    r.not_tested_with = [a.name.clone() for a in r.agents if r.fit.contains(r.you) && a.alone != .NoChanges && !r.fit.contains(a.name)]
+    // An agent that breaks with a center can still fit with the rest. Its clash is what matters to it.
+    let clear = r.fit.contains(r.you) && !involved(r.problems, .Clash).contains(r.you)
+    r.not_tested_with = [a.name.clone() for a in r.agents if clear && a.alone != .NoChanges && !r.fit.contains(a.name)]
     r.next = advice(r)
 }
 
@@ -167,7 +175,9 @@ priv fn advice(r: Report) -> str {
     }
     match p.kind {
         .Clash => {
-            let others = [a.clone() for a in p.agents if a != r.you]
+            // The others around a center work together, so each of them only has to look at the center.
+            let others = others_in(p, r.you)
+            if !p.center.is_empty() && p.center != r.you { others = [p.center.clone()] }
             "Read what ${names(others)} changed, fix your side in your own folder, then run sonar --json again."
         }
         .Conflicts => "Bring the latest ${r.main} into your branch, then run sonar --json again."
