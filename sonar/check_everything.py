@@ -1985,6 +1985,14 @@ sys.exit(code)
         rex.open(folder, "working")
         self.env = rex.env
 
+    def test_agents_can_share_a_folder_that_git_keeps_no_log_of(self):
+        self.sh("git config core.logAllRefUpdates false; rm -r .git/logs .git/worktrees/*/logs")
+        self.two_agents_in(self.shop + "/search")
+        with self.answers() as until:
+            until(lambda r: self.shared_folders(r["noticed"]))
+            self.sh("echo hi > new.txt", "search")
+            until(lambda r: "new.txt" in str(r["agents"]) and self.shared_folders(r["noticed"]))
+
     def test_watch_says_when_the_branch_was_switched_under_an_agent(self):
         self.two_agents_in(self.shop + "/search")
         with self.answers() as until:
@@ -2288,6 +2296,44 @@ sys.exit(code)
     def names_noticed(self, agent="main"):
         return [(n["kind"], sorted(n["agents"]), n["label"]) for n in self.sonar(agent)["noticed"]]
 
+    def test_notices_a_removed_test_that_the_work_fails(self):
+        self.fix_the_clash()
+        shop = pathlib.Path(self.shop)
+        guard = "    if amount > paid:\n        raise ValueError\n"
+        (shop / "main/refund.py").write_text(f"def refund(amount, paid):\n{guard}    return amount\n")
+        checks = "import unittest\nfrom refund import refund\n\nclass Refund(unittest.TestCase):\n    def test_refund(self):\n        self.assertEqual(refund(2, 3), 2)\n"
+        limit = "\n    def test_limit(self):\n        with self.assertRaises(ValueError):\n            refund(5, 3)\n"
+        (shop / "main/test_refund.py").write_text(checks + limit)
+        self.commit("main")
+        subprocess.run(["git", "merge", "-q", "--no-edit", "main"], cwd=shop / "search", check=True)
+        # Taking out a test that still passes is fine.
+        (shop / "search/test_refund.py").write_text(checks)
+        self.assertEqual(self.sonar()["noticed"], [])
+        with self.watch() as report:
+            while report()["verdict"] != "Clear":
+                pass
+            (shop / "search/refund.py").write_text("def refund(amount, paid):\n    return amount\n")
+            while not (seen := report())["noticed"]:
+                pass
+            self.assertEqual([(n["kind"], n["agents"], n["files"]) for n in seen["noticed"]], [("RemovedTest", ["search"], ["test_refund.py"])])
+            self.assertEqual(seen["verdict"], "Clear")
+            # It stays while other work changes, and goes when the guard is back.
+            (shop / "pricing/note.txt").write_text("hello")
+            while "note.txt" not in str((seen := report())["agents"]) or seen["testing"] or seen["verdict"] == "Testing":
+                pass
+            self.assertEqual(len(seen["noticed"]), 1)
+            (shop / "search/refund.py").write_text((shop / "main/refund.py").read_text())
+            # Sonar also notices that this undid search's edit.
+            while seen["verdict"] == "Testing" or "RemovedTest" in [n["kind"] for n in seen["noticed"]]:
+                seen = report()
+        (shop / "search/refund.py").write_text("def refund(amount, paid):\n    return amount\n")
+        os.remove(shop / "search/test_refund.py")
+        seen = self.sonar("search")
+        self.assertEqual((seen["verdict"], len(seen["noticed"])), ("Clear", 1))
+        self.assertIn("put the tests back", seen["next"])
+        # The agent's files are as it left them.
+        self.assertFalse((shop / "search/test_refund.py").exists())
+
     def test_notices_new_files_that_cannot_live_together(self):
         self.fix_the_clash()
         self.add("main", "migrations/0001_start.sql", "odd/001_a.txt", "odd/001_b.txt")
@@ -2359,6 +2405,49 @@ sys.exit(code)
         subprocess.run("git merge -q --no-edit main && git merge -q --no-edit pricing", cwd=self.shop + "/search", shell=True, check=True)
         subprocess.run("git merge -q --no-edit main && git mv migrations/0002_a.sql migrations/0002_better.sql && git mv Icon.txt icon.txt", cwd=self.shop + "/pricing", shell=True, check=True)
         self.assertEqual(self.names_noticed(), [])
+
+    def run_in(self, agent, code, *args):
+        """Starts a Python program in an agent's folder, which goes on until the test ends. Returns the first line it prints."""
+        program = subprocess.Popen(["python3", "-uc", code + "\nprint(); import time; time.sleep(99)", *args], cwd=f"{self.shop}/{agent}", stdout=subprocess.PIPE, text=True)
+        self.addCleanup(program.communicate)
+        self.addCleanup(program.kill)
+        return program.stdout.readline().strip()
+
+    @unittest.skipUnless(shutil.which("lsof"), "lsof isn't installed")
+    def test_notices_agents_that_use_one_database(self):
+        self.fix_the_clash()
+        shared = self.root + "/shop data.db"
+        opens = "import sqlite3, sys; db = sqlite3.connect(sys.argv[1]); db.execute('create table if not exists t (x)'); db.commit()"
+        self.run_in("pricing", opens, self.root + "/shop/pricing/own.db")
+        self.run_in("checkout", opens, shared)
+        self.assertEqual(self.sonar()["noticed"], [])
+        self.run_in("search", opens, shared)
+        [seen] = self.sonar()["noticed"]
+        self.assertEqual((seen["kind"], seen["agents"], seen["files"]), ("SharedDatabase", ["checkout", "search"], [shared]))
+        self.assertIn("each use a database of their own", self.sonar("search")["next"])
+        self.assertEqual(self.sonar()["verdict"], "Clear")
+
+        # PostgreSQL puts the database's name in its process's title. Two programs with such a title stand in for it.
+        with socket.create_server(("127.0.0.1", 0)) as server:
+            port = server.getsockname()[1]
+            connects = "import socket, sys; s = socket.create_connection(('127.0.0.1', int(sys.argv[1]))); print(s.getsockname()[1])"
+            for agent in ("pricing", "search"):
+                title = f"postgres: me shop 127.0.0.1({self.run_in(agent, connects, str(port))}) idle"
+                backend = subprocess.Popen(["bash", "-c", 'exec -a "$0" sleep 60', title])
+                self.addCleanup(backend.wait)
+                self.addCleanup(backend.kill)
+            self.wait_until(lambda: len(self.running("^postgres: me shop")) == 2, "The stand-ins didn't start")
+            with self.watch() as report:
+                while (seen := report())["verdict"] != "Clear":
+                    pass
+                self.assertEqual({(tuple(n["agents"]), n["label"]) for n in seen["noticed"]},
+                                 {(("checkout", "search"), "database shop data.db"), (("pricing", "search"), "database shop")})
+                # Agents that take turns share a database too. This one has closed it before the other opens it.
+                turns = self.root + "/turns.db"
+                subprocess.run(["python3", "-c", opens + "; import time; time.sleep(3)", turns], cwd=self.shop + "/pricing", check=True)
+                self.run_in("checkout", opens, turns)
+                while (("checkout", "pricing"), "database turns.db") not in {(tuple(n["agents"]), n["label"]) for n in report()["noticed"]}:
+                    pass
 
     def test_works_without_lsof(self):
         os.mkdir(self.root + "/no-lsof")

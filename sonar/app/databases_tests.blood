@@ -1,0 +1,51 @@
+// Fast tests of what counts as one database. The lists are what lsof and PostgreSQL 16 print.
+namespace sonar
+
+priv fn three_agents() -> Vec<Agent> {
+    [Agent { name: "${n}", folder: "/w/.claude/worktrees/$n" } for n in ["checkout", "pricing", "search"]]
+}
+/// What Sonar notices if each agent's program has this open. An empty one has nothing.
+priv fn noticed_for(open: Vec<str>, processes: str) -> Vec<Notice> {
+    let agents = three_agents()
+    let folders = ""
+    let files = ""
+    for i in 0..open.len() {
+        folders.push("p$i\nfcwd\nn${agents[i].folder}/src\n")
+        files.push("p$i\nfcwd\na \nn${agents[i].folder}/src\nf3\n${open[i]}\n")
+    }
+    shared_databases(uses_in(files, programs_in(folders, agents), processes, agents), agents)
+}
+priv const POSTGRES: str = """
+postgres: walwriter 
+postgres: me shop 127.0.0.1(39948) idle
+postgres: 16/main: other shop ::1(39954) SELECT
+postgres: me stock 127.0.0.1(39960) idle in transaction
+postgres: me my shop 127.0.0.1(39968) idle
+postgres: walsender shop 127.0.0.1(1111) streaming 0/3000148
+"""
+
+test "agents with the same PostgreSQL database are noticed, and not with another one" {
+    let to = "->127.0.0.1:5432"
+    let got = noticed_for(["au\nn127.0.0.1:39948$to", "au\nn[::1]:39954->[::1]:5432", "au\nn127.0.0.1:39960$to"], POSTGRES)
+    assert got.len() == 1 && got[0].label == "database shop" && got[0].files.is_empty()
+    assert got[0].reason.starts_with("checkout and pricing are using the PostgreSQL database shop on port 5432.")
+    // Another server, a database with a space in its name, a copy of the server, and one that isn't PostgreSQL.
+    for other in ["127.0.0.1:39954->127.0.0.1:5433", "127.0.0.1:39968$to", "127.0.0.1:1111$to", "127.0.0.1:9948$to"] {
+        assert noticed_for(["au\nn127.0.0.1:39948$to", "au\nn$other"], POSTGRES).is_empty()
+    }
+}
+test "agents with the same SQLite file are noticed, once for all of them" {
+    for file in ["/data/shop.db", "/w/shop.sqlite3", "/w/.claude/worktrees/checkout/db.sqlite"] {
+        let got = noticed_for(["au\nn$file", "au\nn$file\nf4\nau\nn$file", "aw\nn$file"], "")
+        assert got.len() == 1 && got[0].agents.len() == 3 && got[0].files == ["$file"]
+        // One that only reads gets the other's changes too. If both only read, nothing changes.
+        assert noticed_for(["au\nn$file", "ar\nn$file"], "").len() == 1
+        assert noticed_for(["ar\nn$file\nfmem\na \nn$file", "ar\nn$file"], "").is_empty()
+        // Two files, each in a sandbox where it has this path.
+        assert noticed_for(["au\nD0x2b\ni2\nn$file", "au\nD0x2c\ni2\nn$file"], "").is_empty()
+    }
+    // A tool's own, or no database at all.
+    for file in ["/home/me/.codex/state.sqlite", "/Users/me/Library/Caches/a.db", "/data/shop.db-journal", "/data/shop.txt"] {
+        assert noticed_for(["au\nn$file", "au\nn$file"], "").is_empty()
+    }
+}
