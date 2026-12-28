@@ -26,6 +26,19 @@ pub struct Repo {
     pub in_worktree: bool
     /// Sonar's temporary folder.
     pub scratch: str
+    /// Other repos to check together with this one, as folders. From `sonar.with`.
+    pub with: Vec<str>
+    /// This repo and the others, once `join_repos` has put them together. Otherwise empty.
+    pub sides: Vec<Side>
+}
+
+/// One of the repos that are checked together. In the joined files it has a folder of its own.
+pub struct Side {
+    pub name: str
+    pub folder: str
+    pub main: str
+    /// The work of this repo's agents.
+    pub snapshots: Vec<str>
 }
 
 /// What happened when some agents' work was added to main.
@@ -90,6 +103,12 @@ priv fn reason(done: Finished) -> str { std.text.join(last_lines(done.errors, 3)
 
 pub fn after(line: str, prefix: str) -> str { line[prefix.len()..line.len()].clone() }
 
+/// How many files in a main folder have work that isn't committed.
+pub fn uncommitted_in(folder: str) -> u64 needs { std.sys.Process } fails { Trouble } {
+    // Agents' worktrees can be inside the main folder. Git lists each as one name ending in "/".
+    git(folder, "", ["status", "--porcelain", "--untracked-files=all"])?.lines().count { l => !l.is_empty() && !l.ends_with("/") }
+}
+
 /// Finds the repository around `folder`.
 pub fn open_repo(folder: str, scratch: str) -> Repo needs { std.sys.Process } fails { Trouble } {
     let listing = git_status(folder, "", ["worktree", "list", "--porcelain"])?
@@ -107,10 +126,10 @@ pub fn open_repo(folder: str, scratch: str) -> Repo needs { std.sys.Process } fa
     let order = git_status(folder, "", ["config", "--type=bool", "sonar.order"])?
     // Git exits with 1 if it isn't set.
     if !order.ok && order.code != 1 { fail Trouble { message: "sonar.order has to be true or false." } }
-    // Agents' worktrees can be inside the main folder. Git lists each as one name ending in "/".
-    let changed = git(main_folder, "", ["status", "--porcelain", "--untracked-files=all"])?
-    let uncommitted = changed.lines().count { l => !l.is_empty() && !l.ends_with("/") }
+    let uncommitted = uncommitted_in(main_folder)?
     let git_folder = git(folder, "", ["rev-parse", "--path-format=absolute", "--git-common-dir"])?
+    let with = git_status(main_folder, "", ["config", "--type=path", "--get-all", "sonar.with"])?
+    if !with.ok && with.code != 1 { fail Trouble { message: "Git couldn't read sonar.with. ${reason(with)}" } }
     Repo {
         seconds, uncommitted
         order: order.output.trim() == "true"
@@ -120,7 +139,8 @@ pub fn open_repo(folder: str, scratch: str) -> Repo needs { std.sys.Process } fa
         branch: git(main_folder, "", ["rev-parse", "--abbrev-ref", "HEAD"])?
         main: git(main_folder, "", ["rev-parse", "HEAD"])?
         here: git(folder, "", ["rev-parse", "--show-toplevel"])?
-        folder: main_folder, test_command, scratch: scratch.clone()
+        with: with.output.trim().lines()
+        folder: main_folder, test_command, scratch: scratch.clone(), sides: []
     }
 }
 
@@ -193,20 +213,41 @@ pub fn title_of(repo: Repo, commit: str) -> str needs { std.sys.Process } fails 
     printable(git(repo.folder, "", ["show", "--no-patch", "--no-show-signature", "--format=\"%s\" (%h)", "$commit"])?)
 }
 
-/// Merges the snapshots into main one after another, without checking anything out.
+/// Merges the snapshots into main one after another, without checking anything out. With more than one
+/// repo, each is merged with its own history, and gets its own folder in the result.
 pub fn combine(repo: Repo, snapshots: Vec<str>) -> Combined needs { std.sys.Process } fails { Trouble } {
-    let commit = repo.main.clone()
+    if repo.sides.is_empty() { return merge(repo.folder, repo.main, snapshots)? }
+    let entries: Vec<str> = []
+    for side in repo.sides {
+        match merge(side.folder, side.main, [s.clone() for s in snapshots if side.snapshots.contains(s)])? {
+            .Conflict(files) => return .Conflict(["${side.name}/$f" for f in files])
+            .Tree(tree) => entries.push("040000 tree $tree\t${side.name}")
+        }
+    }
+    .Tree(make_tree(repo.folder, entries)?)
+}
+
+/// Saves a folder as Git lists it.
+pub fn make_tree(folder: str, entries: Vec<str>) -> str needs { std.sys.Process } fails { Trouble } {
+    let script = "printf '%s\\n' \"$$1\" | env -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE git mktree"
+    let done = run("sh", ["-c", "$script", "sh", std.text.join(entries, "\n")], folder, false)?
+    if !done.ok { fail Trouble { message: "Git couldn't put the repos together. ${reason(done)}" } }
+    done.output.trim().clone()
+}
+
+priv fn merge(folder: str, main: str, snapshots: Vec<str>) -> Combined needs { std.sys.Process } fails { Trouble } {
+    let commit = main.clone()
     for snapshot in snapshots {
-        let merge = git_status(repo.folder, "", ["merge-tree", "--write-tree", "--name-only", "--no-messages", "$commit", "$snapshot"])?
+        let merge = git_status(folder, "", ["merge-tree", "--write-tree", "--name-only", "--no-messages", "$commit", "$snapshot"])?
         // Git exits with 1 for a conflict, and lists the files after the tree's ID.
         if merge.code == 1 {
             let lines = merge.output.trim().lines()
             return .Conflict([printable(lines[i]) for i in 1..lines.len()])
         }
         if !merge.ok { fail Trouble { message: "git merge-tree failed. Sonar needs Git 2.38 or later." } }
-        commit = git(repo.folder, "", ["commit-tree", "${merge.output.trim()}", "-p", "$commit", "-p", "$snapshot", "-m", "sonar merge"])?
+        commit = git(folder, "", ["commit-tree", "${merge.output.trim()}", "-p", "$commit", "-p", "$snapshot", "-m", "sonar merge"])?
     }
-    .Tree(git(repo.folder, "", ["rev-parse", "$commit^{tree}"])?)
+    .Tree(git(folder, "", ["rev-parse", "$commit^{tree}"])?)
 }
 
 /// What an agent changed in these files, or in all of them if there are none, as Git prints it.
@@ -214,10 +255,12 @@ pub fn work_in(repo: Repo, snapshot: str, files: Vec<str>) -> str needs { std.sy
     // Three dots: since the agent started, so what others added to main meanwhile isn't in it.
     // Git calls a file binary if it's over the limit. Nobody reads a change that big, and it could
     // fill the memory.
-    let args: Vec<str> = ["-c", "core.bigFileThreshold=1m", "diff", "--no-color", "--no-ext-diff", "--no-textconv", "--no-renames", "--submodule=short", "--src-prefix=a/", "--dst-prefix=b/", "${repo.main}...$snapshot", "--"]
+    let (folder, main, prefix) = (repo.folder.clone(), repo.main.clone(), "")
+    for side in repo.sides { if side.snapshots.contains(snapshot) { folder = side.folder.clone(); main = side.main.clone(); prefix = "${side.name}/" } }
+    let args: Vec<str> = ["-c", "core.bigFileThreshold=1m", "diff", "--no-color", "--no-ext-diff", "--no-textconv", "--no-renames", "--submodule=short", "--src-prefix=a/$prefix", "--dst-prefix=b/$prefix", "$main...$snapshot", "--"]
     // A * in a name is only a *.
-    for file in files { args.push(":(top,literal)$file") }
-    let done = git_status(repo.folder, "", args)?
+    for file in files { args.push(":(top,literal)${after(file, prefix)}") }
+    let done = git_status(folder, "", args)?
     if !done.ok { fail Trouble { message: "Git couldn't show a change. ${reason(done)}" } }
     // As it is, because the last line of a change can be blank.
     done.output
@@ -274,6 +317,24 @@ pub fn remember_more(repo: Repo, tree: str, tested: Tested) needs { std.sys.Proc
     }
 }
 
+/// The hidden repo for files that are checked together. It has none of its own, and borrows from `stores`.
+pub fn borrow_from(repo: Repo, stores: Vec<str>) -> str needs { std.sys.Process, std.sys.Fs } fails { Trouble } {
+    let folder = "${repo.git_folder}/sonar-with"
+    let list = "$folder/.git/objects/info/alternates"
+    if !(std.sys.Fs.exists(list) ?? false) {
+        // Only the first time, because Git can't make one repo twice at the same moment.
+        std.sys.Fs.with_lock("${repo.git_folder}/sonar-with.lock", .Exclusive) { git("/", "", ["init", "-q", "$folder"])?; () } catch {
+            std.sys.IoError { .. } => fail no_lock(repo)
+            _ => ?
+        }
+    }
+    std.sys.write_text(list, "${std.text.join(stores, "\n")}\n") catch { _ => fail Trouble { message: "Sonar couldn't write to ${printable(folder)}." } }
+    folder
+}
+
+/// Where Git finds the files to test.
+priv fn store(repo: Repo) -> str { if repo.sides.is_empty() { repo.git_folder.clone() } else { "${repo.folder}/.git" } }
+
 /// Deletes the earlier results. It waits its turn, or a test run that's already going would save an
 /// old result afterwards.
 pub fn forget(repo: Repo) needs { std.sys.Process, std.sys.Fs } fails { Trouble } {
@@ -307,12 +368,12 @@ GIT_DIR="$$2" GIT_INDEX_FILE="$$1.index" git diff-index --cached --quiet "$$3" -
 /// only writes the files that differ. If they didn't, this starts again with a new folder.
 priv fn clean_copy(repo: Repo, tree: str) -> str needs { std.sys.Process } fails { Trouble } {
     let folder = "${repo.scratch}/run"
-    if !run("env", ["-u", "GIT_WORK_TREE", "sh", "-c", UNTOUCHED, "sh", "$folder", "${repo.git_folder}", "$tree"], "/", false)?.ok {
+    if !run("env", ["-u", "GIT_WORK_TREE", "sh", "-c", UNTOUCHED, "sh", "$folder", "${store(repo)}", "$tree"], "/", false)?.ok {
         // Tests may have put a link where the folder was. chmod would follow it.
         must("sh", ["-c", "[ -L \"$$1\" ] || chmod -R u+w \"$$1\" 2>/dev/null; rm -rf \"$$1\" \"$$1.index\"; mkdir -m 700 \"$$1\"", "sh", "$folder"])?
     }
     // The main folder may hide some files (a sparse checkout). The tests need them all.
-    git(folder, "$folder.index", ["-c", "core.sparseCheckout=false", "--git-dir", "${repo.git_folder}", "--work-tree", "$folder", "read-tree", "--reset", "-u", "$tree"])?
+    git(folder, "$folder.index", ["-c", "core.sparseCheckout=false", "--git-dir", "${store(repo)}", "--work-tree", "$folder", "read-tree", "--reset", "-u", "$tree"])?
     // The pause keeps the tests' first change from getting the same time as the stamp.
     must("sh", ["-c", "touch \"$$1.stamp\" && sleep 0.05", "sh", "$folder"])?
     folder
@@ -341,7 +402,7 @@ priv fn run_tests(repo: Repo, tree: str) -> Tested needs { std.sys.Process, std.
     let log = "$folder.log"
     // In a Git hook, these settings would point the tests' own git commands at the agent's repo.
     let done = run_for(repo.seconds, "env", ["-u", "GIT_DIR", "-u", "GIT_WORK_TREE", "-u", "GIT_INDEX_FILE",
-        "sh", "-c", KEEP_OUTPUT, "sh", "$group", "${repo.test_command}", "$log"], folder, true)?
+        "sh", "-c", KEEP_OUTPUT, "sh", "$group", "${repo.test_command}", "$log"], if repo.sides.is_empty() { folder.clone() } else { "$folder/${repo.sides[0].name}" }, true)?
     must("sh", ["-c", STOP_TESTS, "sh", "${repo.scratch}"])?
     let tested = Tested { test_command: repo.test_command.clone(), passed: done.ok, code: done.code, evidence: evidence_in(log, folder)? }
     must("rm", ["-f", "$log"])?

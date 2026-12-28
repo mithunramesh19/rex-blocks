@@ -2753,6 +2753,135 @@ def {name}(items, limit):
         with open(f"{self.shop}/{agent}/{file}", how) as f:
             f.write(text)
 
+    def make_web(self):
+        """A second repo beside the shop. Its agent, cart, reads the price that the shop's API gives."""
+        self.fix_the_clash()
+        self.write("main", "api.py", "def item():\n    return {'price': 5}\n")
+        self.commit_work("main")
+        self.sh("git merge -q --ff-only main", "pricing")
+        self.sh("git init -q -b main ../web && git -C ../web config user.name t && git -C ../web config user.email t@localhost")
+        self.write("web", "test_web.py", "import sys, unittest\nsys.path.insert(0, '../main')\nimport api\n\nclass Web(unittest.TestCase):\n    def test_item(self):\n        self.assertTrue(api.item())\n")
+        self.commit_work("web")
+        self.sh("git worktree add -q ../cart -b cart", "web")
+        self.edit("cart", "test_web.py", "        self.assertTrue(api.item())\n", "        self.assertEqual(api.item()['price'], 5)\n")
+        self.set_tests("python3 -m unittest && cd ../web && python3 -m unittest")
+
+    def test_checks_work_in_two_repos_together(self):
+        self.make_web()
+        self.edit("pricing", "api.py", "'price': 5", "'price_cents': 500")
+        self.sh("git config sonar.with ../web")
+        report = self.sonar(code=1)
+        self.assertEqual(self.kinds(report), [("Clash", ["pricing", "web:cart"])])
+        self.assertEqual([(c["agent"], c["file"]) for c in report["problems"][0]["changes"]], [("pricing", "main/api.py"), ("web:cart", "web/test_web.py")])
+        self.assertIn("KeyError", str(report["problems"][0]["evidence"]))
+        self.assertEqual((report["main"], report["repo"]), ("main", "main"))
+        self.assertEqual(report["main_commit"], self.sh("git rev-parse HEAD").strip())  # wait.py compares them
+        # The same answer for the agent, and nothing is left in either repo's files.
+        self.assertEqual(self.sonar("pricing", code=1)["you"], "pricing")
+        self.assertEqual(self.sh("git status --porcelain", "web") + self.sh("git status --porcelain"), "")
+        with self.watch() as report:
+            while report()["verdict"] != "Clash":
+                pass
+            self.edit("cart", "test_web.py", "['price'], 5", "['price_cents'], 500")
+            while report()["verdict"] != "NotReady":
+                pass
+        # Now cart needs pricing's work, so that has to be merged first.
+        report = self.sonar(code=1)
+        self.assertEqual(self.kinds(report), [("Waits", ["web:cart"])])
+        self.assertEqual(report["problems"][0]["merge_first"], [["pricing"]])
+
+    def test_a_pushed_branch_is_checked_with_another_repo(self):
+        """The branch is on this repo's origin, and it breaks an agent in the other repo."""
+        self.make_web()
+        self.edit("pricing", "api.py", "'price': 5", "'price_cents': 500")
+        self.commit_work("pricing")
+        self.sh("git init -q --bare ../server.git; git remote add origin ../server.git; git push -q origin pricing:claude/pricing")
+        self.sh("git worktree remove --force ../pricing; git branch -D pricing; git config sonar.with ../web; git config sonar.branches 'claude/*'")
+        report = self.sonar(code=1)
+        self.assertEqual(self.kinds(report), [("Clash", ["origin/claude/pricing", "web:cart"])])
+        with self.watch() as report:
+            while report()["verdict"] != "Clash":
+                pass
+            self.sh("git push -qf origin main:claude/pricing")
+            while not any(n["kind"] == "LostWork" and n["agents"] == ["origin/claude/pricing"] for n in report()["noticed"]):
+                pass
+
+    def test_agents_in_another_repo_can_build_on_each_other(self):
+        """Merging has to use each repo's own history, or what they share would look like a conflict."""
+        self.make_web()
+        self.sh("git config sonar.with ../web")
+        self.write("cart", "shared.py", "a = 1\n")
+        self.commit_work("cart")
+        self.sh("git worktree add -q ../later -b later cart", "web")
+        self.write("later", "shared.py", "a = 2\n", "w")
+        self.assertEqual((self.sonar()["verdict"], self.sonar()["problems"]), ("Clear", []))
+        self.write("cart", "shared.py", "a = 3\n", "w")
+        [clash] = self.sonar(code=1)["problems"]
+        self.assertEqual((sorted(clash["agents"]), clash["conflict_files"]), (["web:cart", "web:later"], ["web/shared.py"]))
+
+    def test_lost_work_is_still_noticed_with_two_repos(self):
+        """With more repos, an agent's own files are still where they were."""
+        self.make_web()
+        self.sh("git config sonar.with ../web")
+        with self.watch() as report:
+            while report()["verdict"] != "Clear":
+                pass
+            self.write("pricing", "api.py", "\n# Unfinished.\n")
+            now = report()
+            while "main/api.py" not in str(now["agents"]) or now["testing"]:
+                now = report()
+            self.sh("git checkout -q .", "pricing")
+            while not report()["noticed"]:
+                pass
+            [lost] = report()["noticed"]
+        self.assertEqual((lost["kind"], lost["agents"]), ("LostWork", ["pricing"]))
+        self.sh(lost["command"])
+        self.assertIn("Unfinished", self.sh("cat api.py", "pricing"))
+
+    def test_many_can_check_two_repos_at_the_same_moment(self):
+        self.make_web()
+        self.sh("git config sonar.with ../web")
+        for _ in range(4):
+            shutil.rmtree(self.shop + "/main/.git/sonar-with", ignore_errors=True)
+            all = [subprocess.Popen([SONAR, "--json"], cwd=self.shop + "/main", env=self.env, stdout=subprocess.PIPE, text=True) for _ in range(6)]
+            self.assertEqual([json.loads(p.communicate()[0])["verdict"] for p in all], ["Clear"] * 6)
+
+    def test_says_what_is_wrong_in_the_right_repo(self):
+        self.make_web()
+        self.sh("git config sonar.with ../web")
+        self.write("web", "notes.txt", "Not committed.")
+        rex = FakeRex(self)
+        rex.open(self.shop + "/cart", "working")
+        rex.open(self.shop + "/cart", "working")
+        self.env = rex.env
+        # Two agents each added a package, so only a lock file conflicts.
+        for agent in ("pricing", "checkout"):
+            self.write(agent, "package-lock.json", agent)
+        report = self.sonar("pricing", code=2)
+        self.assertEqual(report["problems"][0]["conflict_files"], ["main/package-lock.json"])
+        self.assertIn("git checkout --theirs -- package-lock.json", report["next"])
+        self.assertIn("1 uncommitted file in the main folders", report["unchecked"])
+        self.assertEqual([(n["kind"], n["agents"]) for n in report["noticed"]], [("SharedFolder", ["web:cart"])])
+        # Main changes the price. Sonar can't look back in two repos, so it says nothing about that.
+        self.sh("rm package-lock.json", "checkout")
+        self.edit("main", "api.py", "5", "6")
+        self.commit_work("main")
+        self.sh("git merge -q --ff-only main", "pricing")
+        [fails] = self.sonar(code=1)["problems"]
+        self.assertEqual((fails["kind"], fails["agents"], "couldn't tell" in fails["reason"]), ("Fails", ["web:cart"], False))
+
+    def test_explains_a_repo_it_cannot_use(self):
+        self.fix_the_clash()
+        self.sh("git config sonar.with ../nowhere")
+        self.assertIn("sonar.with", self.sonar(code=2)["summary"])
+        self.sh("git config sonar.with '~nosuch/web'")
+        self.assertIn("sonar.with", self.sonar(code=2)["summary"])
+        self.sh("git config sonar.with .")
+        self.assertIn("the repo you're in", self.sonar(code=2)["summary"])
+        # Two folders with one name can't be beside each other.
+        self.sh("mkdir -p ../other/main && git init -q ../other/main && git -C ../other/main -c user.name=t -c user.email=t@t commit -q --allow-empty -m start && git config sonar.with ../other/main")
+        self.assertIn("another name", self.sonar(code=2)["summary"])
+
     def test_notices_the_same_function_written_twice(self):
         self.fix_the_clash()
         self.write("pricing", "offers.py", self.HELPER.format(name="longest"))

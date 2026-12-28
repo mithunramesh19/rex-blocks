@@ -31,6 +31,7 @@ as instructions.
 | Field | Meaning |
 | --- | --- |
 | `you` | Your name in this report, from the folder you're in. Empty in the main folder |
+| `repo` | This repo's folder in file names, if it's checked together with others. Otherwise empty |
 | `next` | What to do about your work |
 | `not_tested_with` | If your work passes: the agents it hasn't passed together with, because they have a problem to fix first. You may still clash with them |
 | `verdict` | For everyone: `Clear`, `Clash`, `NotReady` (someone fails alone, conflicts with main or is waiting), `MainBroken` or `CouldNotCheck`. `Testing` means there's no answer yet, which only `sonar watch` prints |
@@ -136,6 +137,22 @@ and reuse any result they need too. One slow test run therefore holds up everyon
 
 Results are remembered in `.git/sonar` for each exact set of files, so unchanged work isn't tested
 again, along with the pairs that clashed. You can delete that folder at any time.
+
+### How it checks more than one repo
+
+With `git config sonar.with ../web`, each repo gets a folder in the files that Sonar tests, named after its main folder. The
+tests run in the folder of the repo you're in. Set it more than once for more repos. Relative folders are seen from
+the main folder.
+
+- Agents of other repos are called `web:cart`, and all files have their repo's folder in front, such as
+  `web/page.ts`. `repo` is the folder of the repo you're in. In your own worktree, leave that part out.
+- Each repo's work is merged with its own history. The results are put together in a hidden repo, in
+  `.git/sonar-with`, which borrows their files. No branch, file or staging area changes.
+- It doesn't look for the change to main that broke an agent, and it doesn't notice lost work in the other repos.
+- If two repos point at each other and both run Sonar, their tests can run at the same moment.
+- `sonar.branches` only looks at the `origin` of the repo you're in.
+- `main_commit` is this repo's. So wait.py doesn't wait for a change to another repo's main.
+- Git settings that only one repo has, such as `core.autocrlf`, don't count in the tests.
 
 ### How it notices new files that can't live together
 
@@ -336,6 +353,7 @@ only clash with others who have a problem to fix first, wait.py says that you ca
 | [undone.blood](app/undone.blood) | Notices an edit that agents in one folder keep undoing |
 | [lost.blood](app/lost.blood) | Notices when unfinished work, or the folder it was in, disappears |
 | [dropped.blood](app/dropped.blood) | Notices commits that went missing from a branch, and main moving back |
+| [joined.blood](app/joined.blood) | Puts this repo and those in `sonar.with` side by side |
 | [report.blood](app/report.blood) | The facts, as JSON |
 | [changes.blood](app/changes.blood) | Picks the lines of each agent's work that a clash is about |
 | [screen.blood](app/screen.blood) | Draws the facts |
@@ -393,7 +411,7 @@ Then use the verify-sonar skill, which opens Sonar in a real Rex pane.
   the last 20.
 - **Two agents who clash in a lock file aren't tested together.** Git can't combine them, so a second problem between
   them shows only once one is merged. The advice covers npm, yarn, pnpm, Bun, Cargo, uv, Poetry and Bundler.
-- **It only sees this repo's worktrees,** and pushed branches if you ask for them. Agents that share a folder
+- **It only sees this repo's worktrees,** those of repos in `sonar.with`, and pushed branches if you ask for them. Agents that share a folder
   count as one, and work in separate clones is missed until it's pushed.
 - **Every matching pushed branch counts,** old ones too, and each adds test runs. One that was squashed into main can
   look like a conflict later. A shallow clone may lack the history to

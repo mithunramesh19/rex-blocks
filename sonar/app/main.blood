@@ -198,12 +198,13 @@ priv fn start(args: Vec<str>, scratch: str) -> u8
     if !args.contains("--json") { show_screen(std.sys.Process.self_path()?)?; return 0 }
     let agents = find_agents(repo)?
     let noticed = add_panes(repo, mut agents)
-    // Before the tests, which can take longer than a connection lasts.
-    noticed.append_move(notice_ports(agents, mut Memory {}))
-    noticed.append_move(notice_databases(agents, mut SeenDatabases {}))
     let origin = Origin {}
     ask_origin(repo, mut origin)
     add_pushed(repo, mut origin, mut agents)
+    noticed.append_move(join_repos(mut repo, mut agents)?)
+    // Before the tests, which can take longer than a connection lasts.
+    noticed.append_move(notice_ports(agents, mut Memory {}))
+    noticed.append_move(notice_databases(agents, mut SeenDatabases {}))
     // Failing to notice something mustn't stop the check.
     noticed.append_move(notice_filenames(repo, agents) catch { Trouble { .. } => [] })
     noticed.append_move(notice_copies(repo, agents) catch { Trouble { .. } => [] })

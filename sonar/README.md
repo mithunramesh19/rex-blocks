@@ -4,7 +4,7 @@ New here? Start with [the overview](../README.md). It shows what Sonar does and 
 This page is for setting it up on your own repo and reading what it shows.
 
 [Set it up](#set-it-up) · [Read the screen](#read-the-screen) ·
-[Work on another computer](#when-an-agent-works-on-another-computer) · [When main moves on](#when-main-moves-on) ·
+[Two repos](#check-two-repos-together) · [Work on another computer](#when-an-agent-works-on-another-computer) · [When main moves on](#when-main-moves-on) ·
 [Lock files](#when-only-a-lock-file-conflicts) · [Merge in the right order](#merge-in-the-right-order) ·
 [Worth a look](#when-something-is-worth-a-look) · [Get lost work back](#get-lost-work-back) ·
 [Stop clashes before they start](#stop-clashes-before-they-start) · [What it can miss](#what-it-can-miss)
@@ -77,6 +77,29 @@ check anyone. One agent failing by itself doesn't do that, because it's normal h
 
 During a scan, the tab shows how far it is. Finding out who breaks it comes last, and has no percentage,
 because nobody knows how long it takes.
+
+## Check two repos together
+
+Your backend and your frontend may be in separate repos. An agent in one can break an agent in the other, and Git
+can't see that, because it only knows one repo at a time. Tell Sonar about the other one:
+
+```sh
+git config sonar.with ../web
+```
+
+Give the folder as seen from this repo's main folder. For a third repo, add it with `git config --add sonar.with ../docs`.
+
+Sonar then puts the repos side by side when it runs your tests. They start in this repo and find the other one next to
+it, under its folder's name. So your test command has to use both:
+
+```sh
+git config sonar.test "npm test && cd ../web && npm test"
+```
+
+![Two agents, one in Flask and one in Werkzeug, the library under it. Before, Sonar only sees Flask's agent. After, it tests both repos together and finds that the two agents break together. Flask's agent then fixes its side.](demo/two-repos.gif)
+
+Agents in the other repo show up with its name in front, as in `web:cart`. The setting counts for this repo only. If agents in
+`web` should get the same answers when they run Sonar there, set it up in that repo too.
 
 ## When an agent works on another computer
 

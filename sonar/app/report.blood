@@ -133,6 +133,8 @@ pub struct Report {
     pub summary: str
     /// The agent whose folder Sonar was started in, or empty.
     pub you: str = ""
+    /// This repo's folder in the names of files, if it's checked together with others. Otherwise empty.
+    pub repo: str = ""
     /// What `you` should do about it.
     pub next: str = ""
     /// Agents whose changes haven't passed together with `you`'s. Empty if there are none, or if
@@ -234,7 +236,8 @@ priv fn your_rewrite(r: Report, p: Problem) -> str {
     for clash in r.problems {
         if clash.kind == .Clash && clash.agents.contains(r.you) && (!clash.evidence.is_empty() || how_to_rewrite(clash.conflict_files, r.main).is_empty()) { return "" }
     }
-    how_to_rewrite(p.conflict_files, r.main)
+    // The command runs in your folder, where this repo's files don't have its name in front.
+    how_to_rewrite([(std.text.strip_prefix(f, "${r.repo}/") ?? f).clone() for f in p.conflict_files], r.main)
 }
 
 /// Fills in the verdict, the summary and the advice from the problems.
@@ -410,10 +413,11 @@ pub fn tab_status(r: Report) -> str {
 }
 
 /// Warns about work in the main folder. Without this, agents that share it would seem all clear.
-pub fn unchecked_sentence(files: u64) -> str {
+pub fn unchecked_sentence(files: u64, has_more_repos: bool) -> str {
+    let place = if has_more_repos { "the main folders" } else { "the main folder" }
     match files {
         0 => ""
-        1 => " Not checked: 1 uncommitted file in the main folder."
-        _ => " Not checked: $files uncommitted files in the main folder."
+        1 => " Not checked: 1 uncommitted file in $place."
+        _ => " Not checked: $files uncommitted files in $place."
     }
 }
