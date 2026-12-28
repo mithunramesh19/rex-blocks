@@ -6,7 +6,7 @@ priv const KEEP: u64 = 14
 priv const BEFORE: u64 = 4
 
 /// The names in some text: letters, digits and _, at least 3 long.
-priv fn words_in(text: str) -> Set<str> {
+pub fn words_in(text: str) -> Set<str> {
     let result: Set<str> = Set.new()
     let word = ""
     for c in "$text ".chars() {
@@ -113,7 +113,7 @@ pub fn part_about(agent: str, diff: str, others: str, output: str, git_refused: 
 }
 
 /// How many old and new lines are left in a hunk after this one. "\\ No newline" isn't a line.
-priv fn take(line: str, left: (u64, u64)) -> (u64, u64) {
+pub fn take(line: str, left: (u64, u64)) -> (u64, u64) {
     if line.starts_with("\\") { return left }
     (if line.starts_with("+") { left.0 } else { batatui.sub(left.0, 1) }, if line.starts_with("-") { left.1 } else { batatui.sub(left.1, 1) })
 }
@@ -121,7 +121,7 @@ priv fn take(line: str, left: (u64, u64)) -> (u64, u64) {
 /// The file that a heading names, or the one from before. A name with a quote or a tab in it is
 /// quoted in the later headings, so the first one is a start. A deleted file's new name is /dev/null,
 /// so its old one stays.
-priv fn file_in(line: str, before: str) -> str {
+pub fn file_in(line: str, before: str) -> str {
     if line.starts_with("diff --git ") { return printable(line[11..line.len()]) }
     if line.starts_with("--- a/") || line.starts_with("+++ b/") { return printable(line[6..line.len()]) }
     before.clone()
@@ -134,7 +134,7 @@ priv fn changed_from(heading: str) -> u64 {
 }
 
 /// How many old and new lines a hunk has, from a heading such as "@@ -12,7 +12,9 @@".
-priv fn sizes(heading: str) -> (u64, u64) {
+pub fn sizes(heading: str) -> (u64, u64) {
     let parts = heading.split(" ")
     if parts.len() < 3 { (0, 0) } else { (size(parts[1]), size(parts[2])) }
 }

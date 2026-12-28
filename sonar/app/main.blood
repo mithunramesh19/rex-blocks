@@ -195,6 +195,7 @@ priv fn start(args: Vec<str>, scratch: str) -> u8
     // Failing to notice something mustn't stop the check.
     noticed.append_cloned(notice_filenames(repo, agents) catch { Trouble { .. } => [] })
     let report = check(repo, move agents, .None)?
+    noticed.append_cloned(report.noticed)
     notice(mut report, move noticed)
     print_answer(report)?
     exit_code(report)

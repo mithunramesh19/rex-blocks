@@ -51,6 +51,12 @@ pub fn try_group(repo: Repo, agents: Vec<Agent>, group: Vec<str>, last: Option<R
         .Conflict(files) => { return Outcome { answer: .Breaks, conflict_files: files } }
         .Tree(t) => t
     }
+    try_files(repo, tree, group, last, sure)?
+}
+
+/// Tests exactly these files, which are this group's work. See `try_group`.
+pub fn try_files(repo: Repo, tree: str, group: Vec<str>, last: Option<Report>, sure: bool) -> Outcome
+    needs { std.sys.Process, std.sys.Fs, std.sys.Stdio } fails { Trouble, std.sys.IoError } {
     let reuse: Reuse = if sure { .Confirmed } else { .Any }
     if settled(repo, tree, reuse) is .Some(old) { return from_result(old) }
     if last is .Some(l) {
@@ -199,6 +205,8 @@ priv fn find_problems(repo: Repo, mut report: Report, last: Option<Report>)
     find_waiting(repo, mut report, last)?
     blame_main(repo, mut report, last)?
     find_order(repo, mut report, last)?
+    // Failing to notice something mustn't cost the answer.
+    notice_removed_tests(repo, mut report, last) catch { Trouble { .. } => (), _ => ? }
 }
 
 /// A clash names two agents, but one of them may break with others too. This looks for them, by
@@ -303,7 +311,8 @@ pub fn check(repo: Repo, move agents: Vec<Agent>, last: Option<Report>) -> Repor
     needs { std.sys.Process, std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
     let report = Report {
         verdict: .Testing, summary: "Testing everyone's work together."
-        noticed: if last is .Some(l) { l.noticed.clone() } else { [] }
+        // Only a check can find removed tests, so this one looks for them again.
+        noticed: if last is .Some(l) { [n.clone() for n in l.noticed if n.kind != .RemovedTest] } else { [] }
         main: repo.branch.clone(), test_command: repo.test_command.clone(), agents: move agents
     }
     if last is .Some(l) && l.verdict == .Clear {
@@ -338,8 +347,9 @@ pub fn check(repo: Repo, move agents: Vec<Agent>, last: Option<Report>) -> Repor
     report.scan.agents = []
     report.unchecked = unchecked_sentence(repo.uncommitted).trim().clone()
     conclude(mut report)
-    // Nobody has looked again yet, so what was noticed before still stands.
-    if last is .Some(l) { notice(mut report, l.noticed.clone()) }
+    // Now that there's a conclusion, the advice can include what was noticed.
+    let noticed = report.noticed.clone()
+    notice(mut report, noticed)
     report
 }
 
@@ -396,6 +406,7 @@ pub fn watch(folder: str, scratch: str) needs { std.sys.Process, std.sys.Fs, std
             noticed.append_move(shared)
             noticed.append_cloned(filenames)
             noticed.append_move(notice_ports(agents, mut memory))
+            noticed.append_move([n.clone() for n in answer.noticed if n.kind == .RemovedTest])
             // Before a check, which shows the last answer's notices while it runs.
             notice(mut answer, noticed)
             if work != checked || (worth_retrying(answer) && std.sys.Clock.now() >= retry_at) {

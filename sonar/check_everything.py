@@ -2296,6 +2296,44 @@ sys.exit(code)
     def names_noticed(self, agent="main"):
         return [(n["kind"], sorted(n["agents"]), n["label"]) for n in self.sonar(agent)["noticed"]]
 
+    def test_notices_a_removed_test_that_the_work_fails(self):
+        self.fix_the_clash()
+        shop = pathlib.Path(self.shop)
+        guard = "    if amount > paid:\n        raise ValueError\n"
+        (shop / "main/refund.py").write_text(f"def refund(amount, paid):\n{guard}    return amount\n")
+        checks = "import unittest\nfrom refund import refund\n\nclass Refund(unittest.TestCase):\n    def test_refund(self):\n        self.assertEqual(refund(2, 3), 2)\n"
+        limit = "\n    def test_limit(self):\n        with self.assertRaises(ValueError):\n            refund(5, 3)\n"
+        (shop / "main/test_refund.py").write_text(checks + limit)
+        self.commit("main")
+        subprocess.run(["git", "merge", "-q", "--no-edit", "main"], cwd=shop / "search", check=True)
+        # Taking out a test that still passes is fine.
+        (shop / "search/test_refund.py").write_text(checks)
+        self.assertEqual(self.sonar()["noticed"], [])
+        with self.watch() as report:
+            while report()["verdict"] != "Clear":
+                pass
+            (shop / "search/refund.py").write_text("def refund(amount, paid):\n    return amount\n")
+            while not (seen := report())["noticed"]:
+                pass
+            self.assertEqual([(n["kind"], n["agents"], n["files"]) for n in seen["noticed"]], [("RemovedTest", ["search"], ["test_refund.py"])])
+            self.assertEqual(seen["verdict"], "Clear")
+            # It stays while other work changes, and goes when the guard is back.
+            (shop / "pricing/note.txt").write_text("hello")
+            while "note.txt" not in str((seen := report())["agents"]) or seen["testing"] or seen["verdict"] == "Testing":
+                pass
+            self.assertEqual(len(seen["noticed"]), 1)
+            (shop / "search/refund.py").write_text((shop / "main/refund.py").read_text())
+            # Sonar also notices that this undid search's edit.
+            while seen["verdict"] == "Testing" or "RemovedTest" in [n["kind"] for n in seen["noticed"]]:
+                seen = report()
+        (shop / "search/refund.py").write_text("def refund(amount, paid):\n    return amount\n")
+        os.remove(shop / "search/test_refund.py")
+        seen = self.sonar("search")
+        self.assertEqual((seen["verdict"], len(seen["noticed"])), ("Clear", 1))
+        self.assertIn("put the tests back", seen["next"])
+        # The agent's files are as it left them.
+        self.assertFalse((shop / "search/test_refund.py").exists())
+
     def test_notices_new_files_that_cannot_live_together(self):
         self.fix_the_clash()
         self.add("main", "migrations/0001_start.sql", "odd/001_a.txt", "odd/001_b.txt")
