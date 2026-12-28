@@ -1781,11 +1781,27 @@ class Shop(InShop):
         with self.watch() as report:
             while report()["verdict"] != "Clear":
                 pass
-            self.write_step("search", "tool_result", content=f"Error: listen EADDRINUSE: address already in use :::{port}")
+            self.write_step("search", "tool_result", tool_use_id="t0", content=f"Error: listen EADDRINUSE: address already in use :::{port}")
             seen = report()["noticed"]
             self.assertEqual([(n["agents"], n["label"]) for n in seen], [(["pricing", "search"], f"port {port}")])
-            self.write_step("checkout", "tool_use", **visit)
+            # checkout wants a server there too. This is what Python really says, and it doesn't name the port.
+            command = f"python3 -m http.server {port} --bind 127.0.0.1"
+            refused = subprocess.run(command.split(), cwd=self.shop + "/checkout", capture_output=True, text=True)
+            self.write_step("checkout", "tool_use", id="t1", name="Bash", input={"command": command})
+            self.write_step("checkout", "tool_result", tool_use_id="t1", content=refused.stderr)
             self.assertEqual({n["agents"][1] for n in report()["noticed"]}, {"search", "checkout"})
+        # A subagent logs the session's folder. Only its command says where it works, and only the error has the port.
+        shutil.rmtree(self.root + "/elsewhere")
+        os.mkdir(self.root + "/elsewhere")
+        taken = f"Error: listen EADDRINUSE: address already in use :::{port}"
+        for i, (command, who) in enumerate([
+            # Nobody can say where these three end up, so nobody is named.
+            (f"# start it\ncd {self.shop}/checkout && npm start", []), (f"(cd {self.shop}/checkout && npm start)", []), (f"A=1; cd {self.shop}/checkout && npm start", []),
+            (f"cd {self.shop}/checkout && npm start", [["pricing", "checkout"]]),
+        ]):
+            self.write_step("search", "tool_use", id=f"c{i}", name="Bash", input={"command": command})
+            self.write_step("search", "tool_result", tool_use_id=f"c{i}", content=taken)
+            self.assertEqual([n["agents"] for n in self.sonar()["noticed"]], who, command)
         rex = FakeRex(self)
         rex.open(self.shop + "/main")
         rex.start_sonar()
