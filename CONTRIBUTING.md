@@ -16,11 +16,10 @@ Lua or Rex. Instructions for agents are in [AGENTS.md](AGENTS.md).
 - Other comments give a reason the code can't show, such as a Rex limit or a choice we made.
 - Don't repeat the code in words. Teaching belongs in the walkthrough.
 
-## Automatic checks (planned)
+## Automatic checks
 
-The first pull request with code will add tests and style checks that GitHub runs on every pull
-request, and a rule on `main` that blocks merging while they fail. Automatic releases start when
-there's something to install.
+GitHub builds Sonar and runs its tests on every pull request that changes `sonar/`. The tests that need a
+real Rex are skipped there, so run those on a computer that has it.
 
 ## Independent review
 
@@ -42,3 +41,16 @@ The pull request description lists each finding, and the fix or the reason it st
   requests that don't come from its own page, because any website open in the browser can reach a local
   server. Adding a second machine must not open it to the network.
 - The repository never holds real agent conversations. Tests use made-up ones.
+
+## Skills for Claude Code
+
+[skills/list.txt](skills/list.txt) lists the skills we build with, each fixed to the version we checked.
+To use them in all your Claude Code sessions on a computer, run this there once:
+
+```sh
+skills/install.sh
+```
+
+They go into `~/.claude/skills`. If you already have a skill with the same name, yours stays. If you
+edit one of ours, the next version replaces your edits. Cloud sessions start without your computer's skills,
+so [AGENTS.md](AGENTS.md) tells agents to run the same command.

@@ -176,6 +176,12 @@ class Shop(InShop):
         self.assertIn("+    from prices import total", checkout["lines"])
         self.assertTrue([l for l in pricing["lines"] if l.startswith("-def total(")])
 
+    def test_agents_md_explains_every_field(self):
+        page = pathlib.Path(HERE, "AGENTS.md").read_text()
+        report = self.sonar(code=1)
+        fields = {*report, *report["problems"][0], *report["scan"], *report["agents"][0]}
+        self.assertEqual([f for f in sorted(fields) if f"`{f}`" not in page], [])
+
     def test_a_change_that_is_hard_to_show_is_still_a_clash(self):
         with open(self.shop + "/pricing/huge.txt", "w") as huge:
             huge.writelines("total\n" * 100000 for _ in range(250))  # 150 MB, more than Sonar can read from Git

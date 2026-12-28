@@ -5,73 +5,129 @@
   </picture>
 </h1>
 
-**Catch the bug that only exists when two agents’ changes meet.**
+<p align="center"><b>Catch the bug that only exists when two agents' changes meet.</b></p>
 
-Each agent’s changes can pass every test in isolation. Combine them and a test can fail,
-even when Git merges the files cleanly. One agent may have changed behavior that another
-agent’s code relies on.
+You have five coding agents on one repo. Each says it's done, and each one's tests pass. Then you merge
+them, and the build breaks.
 
-Sonar runs your tests against the combined work **while the agents are still editing**. In
-[Rex](https://www.superlogical.com/rex), you can see which agents clash, read the failing test,
-press Enter to see both changes side by side, and `o` to jump to the selected agent’s pane.
+Sonar finds that out while they're still working. It combines everyone's unfinished changes in a
+temporary folder, runs your tests there, and shows you who breaks whom.
 
-![Sonar draws a red line between the two agents whose changes fail together. The third stays clear. After the fix, all three pass.](sonar/demo/sonar.gif)
+![Sonar's screen: nine agents in a circle around master. Lines light up between the ones that break together: one agent against three others, and two more pairs. One by one the agents fix their work, until all nine lines are green.](sonar/demo/kubernetes.gif)
 
-[Try the three-agent shop demo](sonar/README.md#try-it) ·
-[Set up your repo](sonar/README.md#use-it-on-your-own-repo) ·
-[Give an agent its own report](sonar/README.md#for-agents)
+_Nine Claude agents working on Kubernetes. Sonar named all three clashes in under 3 minutes, and
+everyone fit together after 6, with one decision from outside. We picked jobs that were likely to collide
+and didn't tell the agents. The clip is drawn from a real Rex pane's contents and plays about 30 times
+faster._
 
-## One check, two views
+## Why Git doesn't catch it
 
-- **For you** — Keep Sonar open in a Rex pane. The last result stays visible during a rerun.
-  The tab flags a clash, a failing main branch, or a check that couldn’t run for anyone.
-- **For your agents** — Run `sonar --json` from a worktree to see what to do next and whose
-  changes still need testing together. Use `sonar watch` for a stream of updates.
+One agent renames a function. Another writes a new file that calls the old name. They never touch the
+same line, so Git merges them happily, and the result doesn't run.
 
-Sonar is written in [Blood](https://github.com/anomalyco/blood) and draws its terminal screen
-with [Batatui](https://github.com/orhun/batatui). It snapshots each agent’s worktree, including
-uncommitted changes, and tests combinations against the latest commit in the main folder.
-If a combination fails, Sonar narrows it down to the agents involved.
-Your branches and staging areas stay untouched.
+Your tests would notice, but only once the work is together. Sonar puts it together early, over and over,
+so the agents can fix it before you merge.
 
-Give each agent a separate worktree. Only run Sonar on code you trust. The tests run with
-your permissions and can only catch problems they cover. [Read the limits](sonar/README.md#what-it-doesnt-do).
+## What Sonar tells you
 
-## How the Sonar PRs fit together
-
-These are all merged. Follow the arrows to read them in order. The live screen builds on the first five PRs.
-
-| Stack | What it adds |
+| What happened | What you learn |
 | --- | --- |
-| [#28](https://github.com/mithunramesh19/rex-blocks/pull/28) → [#29](https://github.com/mithunramesh19/rex-blocks/pull/29) → [#30](https://github.com/mithunramesh19/rex-blocks/pull/30) | Find a clash, report it as JSON, then watch for edits |
-| [#31](https://github.com/mithunramesh19/rex-blocks/pull/31) → [#32](https://github.com/mithunramesh19/rex-blocks/pull/32) → [#26](https://github.com/mithunramesh19/rex-blocks/pull/26) | Match agents to Rex panes, check Sonar in Docker, then draw the live screen |
-| [#51](https://github.com/mithunramesh19/rex-blocks/pull/51) → [#52](https://github.com/mithunramesh19/rex-blocks/pull/52) → [#53](https://github.com/mithunramesh19/rex-blocks/pull/53) | Show where a test stalled, distinguish missing results from failures, and retry failures |
-| [#54](https://github.com/mithunramesh19/rex-blocks/pull/54) → [#55](https://github.com/mithunramesh19/rex-blocks/pull/55) → [#56](https://github.com/mithunramesh19/rex-blocks/pull/56) | List problems, keep checking readable worktrees, and give each agent a next step |
-| [#57](https://github.com/mithunramesh19/rex-blocks/pull/57) → [#58](https://github.com/mithunramesh19/rex-blocks/pull/58) → [#59](https://github.com/mithunramesh19/rex-blocks/pull/59) | Keep results visible, fit 50 agents on screen, and flag the Rex tab |
+| **These two break together** | Each passes alone. You see both changes side by side, and the test that failed |
+| **This one breaks with several others** | One agent's work fails with each of them, so you know where to look first |
+| **Git can't merge these** | You hear about the conflict before you try |
+| **This one isn't broken, it's waiting** | It needs another agent's work. Sonar says what to merge first |
+| **These two want the same port** | One may be testing the other's server without knowing |
+| **This work just vanished** | While Sonar is open, it notices when an agent's edits are wiped or its folder is deleted. It usually has a command that brings the work back |
 
-Also merged, after those:
+When Sonar can't tell, it says so. If your tests hang, or can't run on your computer, it reports that it
+couldn't check. It never calls that all clear, and never blames an agent for it.
 
-- [#33](https://github.com/mithunramesh19/rex-blocks/pull/33) reduces test runs, [#34](https://github.com/mithunramesh19/rex-blocks/pull/34) coordinates simultaneous checks,
-  and [#66](https://github.com/mithunramesh19/rex-blocks/pull/66) finds agents’ panes on Rex 1.0.1.
-- [#50](https://github.com/mithunramesh19/rex-blocks/pull/50) lets agents share plans through a Rex block. It needs the Rex 1.1 preview.
+## Try it
 
-Parked for later, and not in Sonar today:
-
-- [#36](https://github.com/mithunramesh19/rex-blocks/pull/36) finds work that needs another agent’s changes, and [#45](https://github.com/mithunramesh19/rex-blocks/pull/45)
-  identifies breakage caused by changes to main.
-- [#46](https://github.com/mithunramesh19/rex-blocks/pull/46) → [#47](https://github.com/mithunramesh19/rex-blocks/pull/47) → [#48](https://github.com/mithunramesh19/rex-blocks/pull/48) → [#49](https://github.com/mithunramesh19/rex-blocks/pull/49)
-  covers pushed branches, shared folders, recovering lost work, and detecting force-pushes.
-
-## Skills for Claude Code
-
-[skills/list.txt](skills/list.txt) lists the skills we build with, each fixed to the version we checked.
-To use them in all your Claude Code sessions on a computer, run this there once:
+You need Git 2.38, Clang 18 and Python 3, or later versions. Sonar is built from source, and so far it has
+only run on Linux with an Intel or AMD processor. Nobody has tried it on a Mac yet.
 
 ```sh
-skills/install.sh
+# Blood, the language Sonar is written in
+curl -fsSLO https://raw.githubusercontent.com/anomalyco/blood/v0.0.19/tools/install/install.sh
+sh install.sh --version 0.0.19
+export PATH="$HOME/.blood/bin:$PATH"
+
+# Sonar
+git clone --recurse-submodules https://github.com/mithunramesh19/rex-blocks
+cd rex-blocks/sonar
+blood build sonar.main -o ./sonar
+export PATH="$PWD:$PATH"
+
+# A made-up shop where three agents have been busy
+sh demo/make-shop.sh /tmp/shop
+cd /tmp/shop/main
+sonar
 ```
 
-They go into `~/.claude/skills`. If you already have a skill with the same name, yours stays. If you
-edit one of ours, the next version replaces your edits. Cloud
-sessions start without your computer's skills, so [AGENTS.md](AGENTS.md) tells agents to run the same
-command.
+In about ten seconds, `checkout` and `pricing` turn red. Choose one with ↑ and ↓, and press Enter to see
+why:
+
+![Both changes side by side: checkout imports total, and pricing has renamed it. Below, the tests' ImportError and the groups Sonar tested.](sonar/demo/look-closer.png)
+
+## Use it on your repo
+
+1. Put the `sonar` you built where every terminal can find it, your agents' too. From `rex-blocks/sonar`:
+
+   ```sh
+   sudo cp sonar /usr/local/bin/
+   ```
+
+2. Give each agent its own [worktree](https://git-scm.com/docs/git-worktree), which is a second folder for
+   the same repo, and start the agent there. Sonar doesn't test unfinished work in your main folder.
+
+   ```sh
+   git worktree add ../new-checkout -b new-checkout
+   ```
+
+3. Tell Sonar how to run your tests. They run in a clean copy, without ignored files such as `.env`, so
+   include any install step:
+
+   ```sh
+   git config sonar.test "npm ci && npm test"
+   ```
+
+4. Run `sonar`.
+
+Any language works, as long as one command runs your tests. Sonar never edits your agents' files, merges
+their branches or types into their terminals. It does run their unfinished code to test it, with your
+permissions, so only use it on code you trust.
+
+[The guide](sonar/README.md) covers tests in Docker, what each symbol means, and what Sonar can miss.
+
+## Let your agents check themselves
+
+Agents get the same answer as you, written for them. Add this to your repo's `CLAUDE.md` or `AGENTS.md`:
+
+```md
+Other agents work on this repo at the same time. Before you say you're done, run `sonar --json` in your
+folder and do what `next` says. Don't change anyone else's folder.
+```
+
+In the shop above, `checkout` is told: "Read what pricing changed, fix your side in your own folder, then
+run sonar --json again."
+
+## Made for Rex
+
+Sonar runs in any terminal. In [Rex](https://www.superlogical.com/rex), a terminal where your agents can
+sit side by side, it does more: press `o` to jump to an agent's pane, and Sonar's tab tells you when you're
+needed. With the Rex 1.1 preview, you can also open a small
+[plans block](sonar/README.md#stop-clashes-before-they-start) where agents say what they're about to change,
+so some clashes never happen.
+
+Sonar is written in [Blood](https://github.com/anomalyco/blood) and drawn with
+[Batatui](https://github.com/orhun/batatui).
+
+## Find your way around
+
+| If you want to | Read |
+| --- | --- |
+| Set Sonar up, or understand what it shows | [The guide](sonar/README.md) |
+| Build on Sonar, or change it | [sonar/AGENTS.md](sonar/AGENTS.md) |
+| See where this is going | [VISION.md](VISION.md) |
+| See how we review changes | [CONTRIBUTING.md](CONTRIBUTING.md) |

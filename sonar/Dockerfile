@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1
 # Runs every check on a computer that starts with nothing but Ubuntu, so a tool the README
-# forgot to mention shows up as a failure. The README says how to use it.
+# forgot to mention shows up as a failure. AGENTS.md says how to use it.
 #
 # There's one stage because the checks need the compiler, Git and Rex, so nothing can be left out.
 FROM ubuntu:24.04@sha256:541f4bc68ba6724c7bbf055e3f8e9fd1be134f690a5521a22e7904249ed82f09
