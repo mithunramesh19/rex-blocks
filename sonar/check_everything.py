@@ -2448,6 +2448,23 @@ sys.exit(code)
         self.assertIn("put the tests back", seen["next"])
         # The agent's files are as it left them.
         self.assertFalse((shop / "search/test_refund.py").exists())
+        # search takes out only the test, and checkout breaks what it checked. checkout passes with search's work,
+        # but merging search first is no way to fix that.
+        (shop / "search/refund.py").write_text((shop / "main/refund.py").read_text())
+        self.commit_work("checkout")
+        subprocess.run(["git", "merge", "-q", "--no-edit", "main"], cwd=shop / "checkout", check=True)
+        (shop / "checkout/refund.py").write_text("def refund(amount, paid):\n    return amount\n")
+        seen = self.sonar("checkout", code=2)
+        self.assertEqual([(p["kind"], p["agents"], p["needs"]) for p in seen["problems"]], [("Waits", ["checkout"], ["search"])])
+        self.assertEqual([(n["kind"], n["agents"], n["files"]) for n in seen["noticed"]], [("RemovedTest", ["search", "checkout"], ["test_refund.py"])])
+        self.assertIn("Before anyone merges search", seen["next"])
+        # pricing needs a new file of checkout's, so it waits for both. It broke nothing, so it isn't named.
+        (shop / "checkout/receipt.py").write_text("LINES = 2\n")
+        (shop / "pricing/test_receipt.py").write_text(
+            "import unittest\nimport receipt\n\nclass Receipt(unittest.TestCase):\n    def test_lines(self):\n        self.assertEqual(receipt.LINES, 2)\n")
+        seen = self.sonar("main", code=1)
+        self.assertEqual({p["agents"][0]: sorted(p["needs"]) for p in seen["problems"]}, {"checkout": ["search"], "pricing": ["checkout", "search"]})
+        self.assertEqual([n["agents"] for n in seen["noticed"]], [["search", "checkout"]])
 
     def test_notices_new_files_that_cannot_live_together(self):
         self.fix_the_clash()
