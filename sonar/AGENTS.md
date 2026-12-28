@@ -98,7 +98,9 @@ check, Sonar checks again and doesn't give an answer about the old files.
 4. **Narrow down.** If that breaks, it leaves out half the agents at a time, then a quarter, and
    finally one, until only the agents that matter remain. The group it names breaks, and leaving any
    one of them out makes the others pass.
-   Then it sets that group aside and checks the rest, until everyone left works together.
+   Then it sets that group aside and checks the rest, until everyone left works together. It remembers
+   which pairs clashed and tests those first next time, so an edit by someone else doesn't repeat the
+   whole search. A clash of three or more that needs all of them is searched for again.
 5. **Look for who's waiting.** It tests each agent that failed alone again, with everyone who works together.
    If that passes, the agent isn't broken: Sonar finds whose work it needs, and what to merge first.
 6. **Look back at main.** For the others that fail alone or conflict with main, it tests their work on the main they
@@ -109,7 +111,7 @@ tests that need a fixed port or a lot of memory don't get in each other's way. T
 and reuse any result they need too. One slow test run therefore holds up everyone.
 
 Results are remembered in `.git/sonar` for each exact set of files, so unchanged work isn't tested
-again. You can delete that folder at any time.
+again, along with the pairs that clashed. You can delete that folder at any time.
 
 ### How it notices a shared port
 

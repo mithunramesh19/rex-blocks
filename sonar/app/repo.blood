@@ -345,3 +345,15 @@ priv fn remember(repo: Repo, tree: str, tested: Tested) needs { std.sys.Process,
     must("mkdir", ["-p", "${repo.git_folder}/sonar"])?
     std.sys.write_text(saved_result(repo, tree), std.json.encode(tested)) ?? ()
 }
+
+priv fn pairs_file(repo: Repo) -> str { "${repo.git_folder}/sonar/clashes" }
+
+/// The pairs that clashed last time. Only a hint about what to test first: the files may have changed
+/// since, or be damaged.
+pub fn known_pairs(repo: Repo) -> Vec<Vec<str>> needs { std.sys.Fs } {
+    std.json.decode<Vec<Vec<str>>>(std.sys.Fs.read_text(pairs_file(repo)) ?? "") catch { std.json.Bad { .. } => [] }
+}
+pub fn remember_pairs(repo: Repo, pairs: Vec<Vec<str>>) needs { std.sys.Process, std.sys.Fs } fails { Trouble } {
+    must("mkdir", ["-p", "${repo.git_folder}/sonar"])?
+    std.sys.write_text(pairs_file(repo), std.json.encode(pairs)) ?? ()
+}

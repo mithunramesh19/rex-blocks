@@ -686,6 +686,65 @@ class Shop(InShop):
         self.sonar()
         self.assertEqual(len(count.read_text().split()), 15)
 
+    def clash_in_pairs(self, *pairs):
+        """Ten agents, where each of these pairs clashes. Gives back a function that counts the runs since its last call."""
+        if not os.path.exists(self.shop + "/a"):
+            self.use_marker_agents(*"abcdefghij")
+        count = pathlib.Path(self.root, "count")
+        self.set_tests(f"echo run >> {count}; test ! -e broken" + "".join(f" && ! {{ test -e {a} && test -e {b}; }}" for a, b in pairs))
+        def runs():
+            ran = len(count.read_text().split())
+            count.write_text("")
+            return ran
+        return runs
+
+    def test_checks_the_pairs_it_knows_first(self):
+        runs = self.clash_in_pairs("af", "cj")
+        both = [("Clash", ["a", "f"]), ("Clash", ["c", "j"])]
+        self.assertCountEqual(self.kinds(self.sonar(code=1)), both)
+        self.assertGreater(runs(), 30)
+        pathlib.Path(self.shop, "e", "e").write_text("more")  # someone else's work
+        self.assertCountEqual(self.kinds(self.sonar(code=1)), both)
+        # e alone, the six others together, and each of the four with those six.
+        self.assertEqual(runs(), 6)
+
+    def test_remembers_each_pair_once(self):
+        self.clash_in_pairs("ab", "ac", "ad")
+        for text in ("", "more", "even more"):
+            pathlib.Path(self.shop, "e", "e").write_text(text)
+            self.assertEqual(self.kinds(self.sonar(code=1)), [("Clash", ["a", "b", "c", "d"])])
+        known = json.loads(pathlib.Path(self.shop, "main/.git/sonar/clashes").read_text())
+        self.assertEqual(known, [["a", "b"], ["a", "c"], ["a", "d"]])
+
+    def test_a_known_pair_is_not_believed_without_testing(self):
+        self.clash_in_pairs("af", "cj")
+        self.sonar(code=1)
+        # f fixes its half, and at the same moment b starts to clash with d.
+        self.sh("mv f fixed", "f")
+        self.clash_in_pairs("af", "cj", "bd")
+        self.assertCountEqual(self.kinds(self.sonar(code=1)), [("Clash", ["b", "d"]), ("Clash", ["c", "j"])])
+
+    def test_remembers_a_pair_while_one_of_them_is_broken(self):
+        runs = self.clash_in_pairs("af", "cj")
+        self.sonar(code=1)
+        broken = pathlib.Path(self.shop, "a", "broken")
+        broken.write_text("")  # halfway through an edit
+        self.assertCountEqual(self.kinds(self.sonar(code=1)), [("Fails", ["a"]), ("Clash", ["c", "j"])])
+        broken.unlink()
+        pathlib.Path(self.shop, "e", "e").write_text("more")
+        runs()
+        self.assertCountEqual(self.kinds(self.sonar(code=1)), [("Clash", ["a", "f"]), ("Clash", ["c", "j"])])
+        self.assertEqual(runs(), 6)
+
+    def test_a_damaged_list_of_known_pairs_only_costs_time(self):
+        self.clash_in_pairs("af")
+        self.sonar(code=1)
+        [known] = pathlib.Path(self.shop, "main/.git/sonar").glob("clashes")
+        for text in ("", "[[", '[["a"], [], ["a", "a"], ["gone", "f"], ["a", "b", "c"]]'):
+            with self.subTest(text=text):
+                known.write_text(text)
+                self.assertEqual(self.kinds(self.sonar(code=1)), [("Clash", ["a", "f"])])
+
     def test_agents_checking_at_once_share_one_run_at_a_time(self):
         self.fix_the_clash()
         count = pathlib.Path(self.root, "count")
@@ -1159,6 +1218,7 @@ class Shop(InShop):
         with self.watch() as report:
             while report()["verdict"] == "Testing":
                 pass
+            os.remove(self.shop + "/main/.git/sonar/clashes")  # or Sonar tries the pair it knows, with no search
             self.sh("git worktree add -q -b aaa ../aaa")
             pathlib.Path(self.shop, "aaa", "aaa.txt").write_text("")
             while (now := report())["scan"]["step"] != "Narrowing":
