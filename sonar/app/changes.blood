@@ -48,7 +48,7 @@ priv fn spans(diff: str) -> Vec<Span> {
     for line in diff.lines() {
         if left.0 > 0 || left.1 > 0 { left = take(line, left); continue }
         file = file_in(line, file)
-        if line.starts_with("@@ ") { left = sizes(line); result.push(Span { file: file.clone(), from: first_line(line), to: first_line(line) + left.0 }) }
+        if line.starts_with("@@ ") { left = sizes(line); result.push(Span { file: file.clone(), from: changed_from(line), to: changed_from(line) + left.0 }) }
     }
     result
 }
@@ -104,7 +104,7 @@ pub fn part_about(agent: str, diff: str, others: str, output: str, git_refused: 
         hunk_score = 0
         if line.starts_with("@@ ") {
             left = sizes(line)
-            let from = first_line(line)
+            let from = changed_from(line)
             same_place = false
             for s in theirs { if s.file == file && from <= s.to && s.from <= from + left.0 { same_place = true } }
         }
@@ -128,7 +128,7 @@ priv fn file_in(line: str, before: str) -> str {
 }
 
 /// The first old line of a hunk: the 12 in "@@ -12,7 +12,9 @@".
-priv fn first_line(heading: str) -> u64 {
+priv fn changed_from(heading: str) -> u64 {
     let part = heading.split(" ")[1].split(",")[0].clone()
     std.num.parse_u64(part[1..part.len()]) ?? 0
 }
