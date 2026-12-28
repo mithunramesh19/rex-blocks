@@ -2011,7 +2011,7 @@ sys.exit(code)
             file.parent.mkdir(exist_ok=True)
             file.write_text("-- " + path)
 
-    def commit(self, agent):
+    def commit_work(self, agent):
         subprocess.run("git add . && git commit -qm work", cwd=f"{self.shop}/{agent}", shell=True, check=True)
 
     def names_noticed(self, agent="main"):
@@ -2020,7 +2020,7 @@ sys.exit(code)
     def test_notices_new_files_that_cannot_live_together(self):
         self.fix_the_clash()
         self.add("main", "migrations/0001_start.sql", "odd/001_a.txt", "odd/001_b.txt")
-        self.commit("main")
+        self.commit_work("main")
         self.add("pricing", "migrations/0002_add_discount.sql", "Icon.txt", "odd/001_c.txt", "img/404_a.png", "Own.txt", "own.txt")
         self.assertEqual(self.names_noticed(), [])
         self.add("checkout", "migrations/0002_add_stock.up.sql", "migrations/0002_add_stock.down.sql", "icon.txt", "odd/001_d.txt", "img/404_b.png")
@@ -2042,19 +2042,19 @@ sys.exit(code)
     def test_notices_a_number_that_main_took(self):
         self.fix_the_clash()
         self.add("main", "migrations/0001_start.sql")
-        self.commit("main")
+        self.commit_work("main")
         self.add("checkout", "migrations/0002_add_stock.sql")
         self.add("main", "migrations/0002_add_discount.sql")
-        self.commit("main")
+        self.commit_work("main")
         # pricing only edits main's file, so this isn't about pricing.
-        self.commit("pricing")
+        self.commit_work("pricing")
         subprocess.run(["git", "merge", "-q", "--no-edit", "main"], cwd=self.shop + "/pricing", check=True)
         pathlib.Path(self.shop, "pricing/migrations/0002_add_discount.sql").write_text("-- edited")
         taken = [("SameNumber", ["checkout"], "number 0002")]
         self.assertEqual(self.names_noticed("checkout"), taken)
         self.assertIn("main has migrations/0002_add_discount.sql and checkout added migrations/0002_add_stock.sql.", self.sonar()["noticed"][0]["reason"])
         # Taking in main brings both files together. That's no reason to stop saying so.
-        self.commit("checkout")
+        self.commit_work("checkout")
         subprocess.run(["git", "merge", "-q", "--no-edit", "main"], cwd=self.shop + "/checkout", check=True)
         self.assertEqual(self.names_noticed("checkout"), taken)
         self.assertIn("next free number", self.sonar("checkout")["next"])
@@ -2067,7 +2067,7 @@ sys.exit(code)
     def test_notices_a_number_although_two_of_its_agents_conflict(self):
         self.fix_the_clash()
         self.add("main", "migrations/0001_start.sql")
-        self.commit("main")
+        self.commit_work("main")
         for agent in ("pricing", "checkout", "search"):
             self.add(agent, f"migrations/0002_{agent}.sql")
         # Git can't merge these two, but checkout still collides with both.
@@ -2080,10 +2080,10 @@ sys.exit(code)
     def test_a_renamed_file_does_not_collide_with_itself(self):
         self.fix_the_clash()
         self.add("main", "migrations/0001_start.sql", "Icon.txt")
-        self.commit("main")
+        self.commit_work("main")
         self.add("pricing", "migrations/0002_a.sql")
-        self.commit("pricing")
-        self.commit("search")
+        self.commit_work("pricing")
+        self.commit_work("search")
         # search builds on pricing's work, and then pricing renames its file.
         subprocess.run("git merge -q --no-edit main && git merge -q --no-edit pricing", cwd=self.shop + "/search", shell=True, check=True)
         subprocess.run("git merge -q --no-edit main && git mv migrations/0002_a.sql migrations/0002_better.sql && git mv Icon.txt icon.txt", cwd=self.shop + "/pricing", shell=True, check=True)
