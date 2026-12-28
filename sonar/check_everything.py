@@ -41,6 +41,9 @@ class RealRex:
     def press_enter(self):
         self.rex("send-key", "-b", self.first, "enter")
 
+    def press(self, key):
+        self.rex("send-key", "-b", self.first, key.decode())
+
     def close_sonar(self):
         self.rex("block", "close", self.first)
 
@@ -168,6 +171,21 @@ class Shop(InShop):
         self.assertIn("what checkout changed", report["next"])
         self.assertEqual({a["alone"] for a in report["agents"]}, {"Passes"})
         self.assertIn("cannot import name 'total'", "\n".join(clash["evidence"]))
+        checkout, pricing = clash["changes"]
+        self.assertEqual((checkout["agent"], checkout["file"], pricing["agent"], pricing["file"]), ("checkout", "checkout.py", "pricing", "prices.py"))
+        self.assertIn("+    from prices import total", checkout["lines"])
+        self.assertTrue([l for l in pricing["lines"] if l.startswith("-def total(")])
+
+    def test_a_change_that_is_hard_to_show_is_still_a_clash(self):
+        with open(self.shop + "/pricing/huge.txt", "w") as huge:
+            huge.writelines("total\n" * 100000 for _ in range(250))  # 150 MB, more than Sonar can read from Git
+        [clash] = self.sonar(code=1)["problems"]
+        self.assertEqual((clash["kind"], [c["file"] for c in clash["changes"]]), ("Clash", ["checkout.py", "prices.py"]))
+        # Both changes are followed by two blank lines, which are easy to lose.
+        for agent in ("pricing", "checkout"):
+            self.sh(f"git reset -q --hard; git clean -qfd; sed -i.old '3s/$/  # {agent}/' test_shop.py; rm test_shop.py.old", agent)
+        [clash] = self.sonar(code=1)["problems"]
+        self.assertEqual([c["lines"][-1] for c in clash["changes"]], [" ", " "])
 
     def test_leaves_the_agents_work_alone(self):
         self.sh("git add prices.py", "pricing")  # a staged change has to survive too
@@ -250,6 +268,55 @@ class Shop(InShop):
     def test_every_run_starts_clean(self):
         self.set_tests("test ! -e cache && mkdir cache && touch cache/left && chmod -w cache")
         self.assertEqual(self.sonar()["verdict"], "Clear")
+
+    def test_every_run_starts_clean_whatever_the_last_one_did(self):
+        # Runs share a folder, so each of these has to be undone. `lib` is a real folder in main.
+        self.fix_the_clash()
+        self.sh("mkdir lib && echo real > lib/a && echo '*.out' > .gitignore && git add . && git commit -qm lib")
+        outside = pathlib.Path(self.root, "outside")
+        outside.mkdir()
+        (outside / "a").write_text("mine")
+        mode = (outside / "a").stat().st_mode
+        # The first run writes down what a new copy looks like, and the others compare. The agents' own
+        # files differ, but they're all .py.
+        look = "{ ls -Ap | grep -v '[.]py$'; ls -ld . lib | cut -c1-10; ls -Aln lib | cut -c1-10; ls -A lib; cat lib/a; }"
+        for mess in ("echo changed > lib/a", "echo fake > lib/a", "rm lib/a", "chmod 444 lib/a", "touch made.out", "mkdir empty",
+                     "git init -q", "git init -q lib", f"rm -r lib && ln -s {outside} lib", f"ln {outside}/a linked", "rm lib/a && mkdir lib/a && touch lib/a/b",
+                     "chmod 700 lib", "chmod 500 lib", "chmod 500 .", "mkfifo pipe", "mkdir LIB && touch LIB/a",
+                     "python3 -c 'import socket; socket.socket(socket.AF_UNIX).bind(\"db\")'",
+                     f"cd .. && rm -r $OLDPWD && ln -s {outside} $OLDPWD", "cd .. && rm -r $OLDPWD", "cd .. && rm -r $OLDPWD && touch $OLDPWD"):
+            with self.subTest(mess):
+                new = pathlib.Path(self.root, "new")
+                new.unlink(missing_ok=True)
+                self.set_tests(f"{look} > ../look; test -e {new} || cp ../look {new}; cmp ../look {new} && {mess}")
+                self.assertEqual(self.sonar()["verdict"], "Clear")
+                self.assertEqual(((outside / "a").read_text(), (outside / "a").stat().st_mode), ("mine", mode))
+
+    def test_line_endings_follow_each_agents_own_settings(self):
+        # Git doesn't rewrite a file when only the settings about it change.
+        self.fix_the_clash()
+        self.sh("mkdir docs && echo hello > docs/notes && git add docs && git commit -qm notes")
+        self.sh("mkdir docs && echo 'notes text eol=crlf' > docs/.gitattributes", "search")
+        self.set_tests("test $(wc -c < docs/notes) = $(test -e docs/.gitattributes && echo 7 || echo 6)")
+        self.assertEqual(self.sonar()["verdict"], "Clear")
+
+    def test_an_empty_submodule_is_empty_in_every_run(self):
+        # Git's own cleaning never looks inside one.
+        self.fix_the_clash()
+        self.sh("git update-index --add --cacheinfo 160000,$(git rev-parse HEAD),parts && mkdir parts && git commit -qm parts")
+        self.set_tests("test -z \"$(ls parts)\" && touch parts/left")
+        self.assertEqual(self.sonar()["verdict"], "Clear")
+
+    def test_writes_only_the_files_that_differ(self):
+        # In a big repo, making and deleting every file for each run takes longer than the tests.
+        self.fix_the_clash()
+        seen = pathlib.Path(self.root, "seen")
+        # No agent edits .gitignore. The time it last changed is there because a new file can get an old one's number.
+        self.set_tests(f"python3 -c 'import os; f = os.stat(\".gitignore\"); print(os.getcwd(), f.st_ino, f.st_ctime_ns)' >> {seen}")
+        self.sonar()
+        runs = seen.read_text().splitlines()
+        self.assertGreater(len(runs), 3)
+        self.assertEqual(len(set(runs)), 1, runs)
 
     def test_each_run_cleans_up_after_itself(self):
         # Only this run's own list of files may be there, or a long `sonar watch` would fill the disk.
@@ -509,21 +576,100 @@ class Shop(InShop):
         self.edit("search", "search.py", "not in name", "in name")
         self.assertEqual(self.sonar("pricing", code=0)["next"], "Your work fits with everyone's.")
 
-    def test_an_agent_is_not_all_clear_if_it_was_not_tested_with_everyone(self):
-        """a breaks with b, and also with c. Whichever pair Sonar finds, the third agent has to know."""
-        self.fix_the_clash()
-        for name in "abc":
+    def add_agents(self, *names):
+        """Adds agents that each have one new file, named after them."""
+        for name in names:
             self.sh(f"git worktree add -q -b {name} ../{name}; touch ../{name}/{name}")
-        self.set_tests("test ! -f a || (test ! -f b && test ! -f c)")
+
+    def test_an_agent_is_not_all_clear_if_it_was_not_tested_with_everyone(self):
+        """a breaks with b, and a, c and d break as a trio. Sonar names one clash, and the rest have to know."""
+        self.fix_the_clash()
+        self.add_agents(*"abcd")
+        self.set_tests("test ! -f a || { test ! -f b && { test ! -f c || test ! -f d; }; }")
         clash = self.sonar("main", code=1)["problems"][0]["agents"]
-        left_out = ({"b", "c"} - set(clash)).pop()
+        left_out = ({"b", "c", "d"} - set(clash)).pop()
         report = self.sonar(left_out, code=2)
         self.assertEqual(report["not_tested_with"], clash)
         self.assertIn(left_out, report["fit"])
         self.assertIn("a and", report["next"])
-        # Undoing one side of that pair shows the clash that was hidden behind it.
-        pathlib.Path(self.shop, (set(clash) - {"a"}).pop(), (set(clash) - {"a"}).pop()).unlink()
-        self.assertEqual(self.sonar(left_out, code=1)["problems"][0]["agents"], ["a", left_out])
+
+    def test_names_everyone_that_one_agent_breaks_with(self):
+        """a breaks the tests with b and with c, and Git can't merge it with d or with e."""
+        self.fix_the_clash()
+        self.add_agents(*"abcde")
+        for agent, text in (("a", "1"), ("d", "2"), ("e", "3")):
+            pathlib.Path(self.shop, agent, "same.txt" if agent != "e" else "too.txt").write_text(text)
+        pathlib.Path(self.shop, "a", "too.txt").write_text("1")
+        for agent in "bc":
+            pathlib.Path(self.shop, agent, agent).write_text("something to show\n")
+        self.set_tests("test ! -f a || { test ! -f b && test ! -f c; }")
+        report = self.sonar("a", code=1)
+        [clash] = report["problems"]
+        self.assertEqual((clash["center"], clash["agents"], sorted(clash["conflict_files"])), ("a", list("abcde"), ["same.txt", "too.txt"]))
+        self.assertEqual(sorted(c["agent"] for c in clash["changes"]), list("abcde"))
+        # Everyone it names has a row that proves it. The report also has checkout, pricing and search.
+        for row in ("xx......", "x.x.....", "x...x...", "x....x.."):
+            self.assertIn(f"breaks {row}", clash["tried"])
+        self.assertIn("Git can't combine a with d and e because of", clash["reason"])
+        self.assertIn("The tests fail when a is combined with each of b and c", clash["reason"])
+        self.assertEqual(report["fit"], ["b", "c", "checkout", "d", "e", "pricing", "search"])
+        self.assertIn("Read what b, c, d and e changed", report["next"])
+        # The others only have to look at a.
+        for partner in "be":
+            self.assertIn("Read what a changed", self.sonar(partner, code=1)["next"])
+        # What's left is right too: without a, everyone fits.
+        for file in ("a", "same.txt", "too.txt"):
+            pathlib.Path(self.shop, "a", file).unlink()
+        self.assertEqual(self.sonar(code=0)["problems"], [])
+
+    def test_two_agents_can_each_break_with_several(self):
+        self.fix_the_clash()
+        self.add_agents(*"abcdef")
+        self.set_tests("{ test ! -f a || { test ! -f b && test ! -f c; }; } && { test ! -f d || { test ! -f e && test ! -f f; }; }")
+        report = self.sonar(code=1)
+        self.assertEqual(sorted((p["center"], p["agents"]) for p in report["problems"]), [("a", list("abc")), ("d", list("def"))])
+        self.assertEqual(report["fit"], ["b", "c", "checkout", "e", "f", "pricing", "search"])
+
+    def only_agents(self, names):
+        """Replaces the shop's agents with one for each letter."""
+        for agent in ("checkout", "pricing", "search"):
+            self.sh(f"git worktree remove --force ../{agent}")
+        self.add_agents(*names)
+
+    def test_a_hang_while_looking_for_more_is_reported(self):
+        """a breaks with b. With c or d instead, a hangs, so nobody knows whether they break."""
+        self.only_agents("abcd")
+        self.sh("git config sonar.timeout 2")
+        self.set_tests("test ! -f a || { test ! -f b && { test ! -f c || sleep 60; }; }")
+        report = self.sonar(code=1)
+        self.assertEqual(self.kinds(report), [("Clash", ["a", "b"]), ("CouldNotCheck", ["a"])])
+        self.assertIn("looked for others", report["problems"][1]["reason"])
+        self.assertIn("may still clash with a and b", self.sonar("c", code=2)["next"])
+
+    def test_agents_around_a_center_may_break_with_each_other_too(self):
+        """a, b and c each break with both others. b can't be in fit beside c."""
+        self.only_agents("abcd")
+        self.set_tests("test $(ls | grep -c '^[abc]$') -lt 2")
+        report = self.sonar(code=1)
+        self.assertEqual((self.kinds(report), report["fit"]), ([("Clash", ["a", "b", "c"])], ["c", "d"]))
+
+    def test_a_flaky_last_step_is_reported(self):
+        """a breaks with b and with c. Everyone without a fails twice, then passes."""
+        self.only_agents("abcd")
+        times = self.root + "/times"
+        self.set_tests(f"if test -f a; then test ! -f b && test ! -f c; elif test -f b && test -f c && test -f d; then echo >> {times}; test $(wc -l < {times}) -gt 2; fi")
+        report = self.sonar(code=1)
+        self.assertEqual((self.kinds(report), report["fit"]), ([("Clash", ["a", "b", "c"]), ("Flaky", ["b", "c", "d"])], ["b", "c", "d"]))
+
+    def test_a_failure_that_does_not_repeat_names_no_extra_agent(self):
+        """a breaks with b. When Sonar looks for others, a and z fail together once, then pass."""
+        self.only_agents("abyz")
+        once = self.root + "/once"
+        self.set_tests(f"test ! -f a || {{ test ! -f b && {{ test ! -f z || {{ test ! -f y && {{ test -f {once} || {{ touch {once}; false; }}; }}; }}; }}; }}")
+        report = self.sonar(code=1)
+        self.assertEqual((self.kinds(report), report["fit"]), ([("Clash", ["a", "b"])], ["y", "z"]))
+        # Otherwise this test proves nothing.
+        self.assertTrue(os.path.exists(once))
 
     def test_asks_for_a_test_command(self):
         self.sh("git config --unset sonar.test")
@@ -574,6 +720,28 @@ class Shop(InShop):
         self.set_tests("head -c 1000000 /dev/zero | tr '\\0' a; false")
         self.assertEqual([len(line) for line in self.sonar(code=1)["problems"][0]["evidence"]], [300])
 
+    def test_the_evidence_is_the_error_and_not_what_passed_after_it(self):
+        # Go prints a line for every package, in order, so the error can be hundreds of lines up.
+        said = ["# shop/till", "till/till.go:6:9: undefined: Total", "FAIL shop/till [build failed]", "FAIL"]
+        passed = ["ok  \tshop/zoo{0}\t(cached)", "ok  \tshop/zoo{0}\t0.012s", "?   \tshop/zoo{0}\t[no test files]",
+                  "    --- PASS: TestZoo{0} (0.00s)", "ok {0} - zoo"]
+        for line in passed:
+            with self.subTest(line):
+                output = pathlib.Path(self.root, "output")
+                output.write_text("\n".join([*said[:3], *(line.format(i) for i in range(5000)), said[3]]) + "\n")
+                self.set_tests(f"cat {output}; false")
+                self.assertEqual(self.sonar(code=1)["problems"][0]["evidence"], said)
+
+    def test_the_evidence_keeps_a_line_that_only_looks_like_a_pass(self):
+        said = ["=== RUN   TestStuck", "ok but the total was 3", "PASS 10 FAIL 1", "ok 3 of 4, 1 failed", "FAILED t.py::t - expected PASSED", "Error: waiting... ok", "not ok 2 - till"]
+        pathlib.Path(self.root, "output").write_text("\n".join(said) + "\n")
+        self.set_tests(f"cat {self.root}/output; false")
+        self.assertEqual(self.sonar(code=1)["problems"][0]["evidence"], said)
+
+    def test_the_evidence_shows_passing_lines_if_there_is_nothing_else(self):
+        self.set_tests("echo ok 1; false")
+        self.assertEqual(self.sonar(code=1)["problems"][0]["evidence"], ["ok 1"])
+
     def test_leaves_its_temporary_folder_out_of_the_evidence(self):
         # On a Mac the usual temporary folder is a link, and tests print the real path.
         os.mkdir(self.root + "/real")
@@ -621,6 +789,33 @@ class Shop(InShop):
             watch.terminate()
             watch.wait()
             watch.stdout.close()
+
+    def test_watch_shows_each_step_and_who_is_still_a_suspect(self):
+        self.sh("git worktree add -q -b red ../red")  # a fourth agent, so that half can be ruled out
+        pathlib.Path(self.shop, "red", "red.txt").write_text("")
+        with self.watch() as report:
+            seen = [report()]
+            while seen[-1]["verdict"] == "Testing":
+                seen.append(report())
+        scans = [r["scan"] for r in seen]
+        steps = [s["step"] for s in scans]
+        self.assertEqual(list(dict.fromkeys(steps)), ["Main", "Alone", "Together", "Narrowing", "Following", "Finished"])
+        self.assertEqual([s["done"] for s in scans if s["step"] == "Alone"], [0, 1, 2, 3])
+        # Agents are in the order of the report: checkout, pricing, red, search.
+        self.assertEqual(scans[steps.index("Narrowing")]["tried"], ["breaks xxxx"])
+        self.assertEqual(seen[-1]["problems"][0]["tried"], ["breaks xxxx", "works ..xx", "breaks xx..", "works .x..", "works x..."])
+
+    def test_a_new_agent_keeps_the_search_in_line_with_its_names(self):
+        with self.watch() as report:
+            while report()["verdict"] == "Testing":
+                pass
+            self.sh("git worktree add -q -b aaa ../aaa")
+            pathlib.Path(self.shop, "aaa", "aaa.txt").write_text("")
+            while (now := report())["scan"]["step"] != "Narrowing":
+                pass
+        self.assertEqual([a["name"] for a in now["agents"]], ["checkout", "pricing", "search"])  # the last answer
+        self.assertEqual(now["scan"]["agents"], ["aaa", "checkout", "pricing", "search"])
+        self.assertEqual(now["scan"]["tried"][0], "breaks xxxx")
 
     def test_watch_never_gives_an_answer_about_old_files(self):
         self.fix_the_clash()
@@ -698,7 +893,13 @@ class Shop(InShop):
             self.wait_until(lambda: said() and said()[0]["state"] == "blocked", "Sonar never told Rex about the clash")
             self.assertEqual((said()[0]["app"], said()[0]["msg"]), ("sonar", "checkout and pricing break together. search passes."))
         rex.press_enter()
-        self.wait_until(lambda: rex.focused() == pane, "Enter didn't open the pane")
+        self.wait_until(lambda: "THE TESTS SAY" in rex.screen(), "Enter didn't open the clash")
+        self.assertEqual(rex.focused(), first)
+        if isinstance(rex, RealRex):
+            rex.press_enter()
+            self.wait_until(lambda: "THE TESTS SAY" not in rex.screen(), "Enter didn't go back")
+        rex.press(b"o")
+        self.wait_until(lambda: rex.focused() == pane, "o didn't open the pane")
         if isinstance(rex, RealRex):
             self.fix_the_clash()
             self.wait_until(lambda: said()[0]["state"] == "idle", "Sonar kept calling after the fix")

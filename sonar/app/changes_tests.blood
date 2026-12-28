@@ -1,0 +1,57 @@
+namespace sonar
+
+priv const RENAME: str = """
+diff --git a/shop/prices.py b/shop/prices.py
+--- a/shop/prices.py
++++ b/shop/prices.py
+@@ -1 +1 @@
+-# Prices
++# All prices
+@@ -10,6 +10,6 @@ PRICES
+ one
+ two
+ three
+-def total(items):
++def total_price(items):
+ \treturn sum(items)
+ six
+"""
+
+test "of all an agent changed, the part the tests complain about is kept" {
+    let .Some(change) = part_about("pricing", RENAME, "+from prices import total", "ImportError: cannot import name 'total' from 'prices'", false) else { assert false; return }
+    assert change.agent == "pricing" && change.file == "shop/prices.py"
+    assert std.text.join(change.lines, "|") == " one| two| three|-def total(items):|+def total_price(items):|     return sum(items)| six"
+}
+test "a line of code that looks like Git's own headings is still code" {
+    let diff = "diff --git a/q.sql b/q.sql\n--- a/q.sql\n+++ b/q.sql\n@@ -1,2 +1,2 @@\n--- a/fake\n+++ b/fake wanted_name\n same\n"
+    let .Some(change) = part_about("a", diff, "", "wanted_name", false) else { assert false; return }
+    assert change.file == "q.sql"
+    assert change.lines == ["--- a/fake", "+++ b/fake wanted_name", " same"]
+}
+test "a deleted file keeps its name, and a long one is cut around what matters" {
+    let old = std.text.join(["-line $i" for i in 0..100], "\n")
+    let diff = "diff --git a/old.go b/old.go\n--- a/old.go\n+++ /dev/null\n@@ -1,101 +0,0 @@\n$old\n-func Special()\n"
+    let .Some(change) = part_about("a", diff, "", "undefined: Special", false) else { assert false; return }
+    assert change.file == "old.go"
+    assert change.lines == ["-line 96", "-line 97", "-line 98", "-line 99", "-func Special()"]
+}
+test "work without any lines, such as a picture, has nothing to show" {
+    assert part_about("a", "diff --git a/x.png b/x.png\nBinary files a/x.png and b/x.png differ\n", "", "x", false) is .None
+}
+test "a name that one agent took away and another uses counts more than the rest of the test output" {
+    let diff = "$RENAME--- a/shop/test_shop.py\n+++ b/shop/test_shop.py\n@@ -1 +1 @@\n-assertEqual(total(tea, mug), expected)\n+assertEqual(total_price(tea, mug), expected)\n"
+    let output = "assertEqual(receipt(tea, mug), expected)\nImportError: cannot import name 'total'"
+    let .Some(change) = part_about("pricing", diff, "+from prices import total\n", output, false) else { assert false; return }
+    assert change.file == "shop/prices.py"
+}
+test "when Git refuses, the lines in the same place as the other agent's are shown" {
+    let mine = "diff --git a/x.py b/x.py\n--- a/x.py\n+++ b/x.py\n@@ -5 +5 @@\n-x=0\n+x=1\n@@ -30 +30 @@\n-a\n+calculate_total_price(shopping_cart)\n"
+    let theirs = "diff --git a/x.py b/x.py\n--- a/x.py\n+++ b/x.py\n@@ -5 +5 @@\n-x=0\n+x=2\n@@ -20 +20 @@\n-b\n+calculate_total_price(shopping_cart)\n"
+    let .Some(change) = part_about("a", mine, theirs, "", true) else { assert false; return }
+    assert change.lines == ["-x=0", "+x=1"]
+}
+test "a very long line is cut" {
+    let diff = "diff --git a/b.js b/b.js\n--- a/b.js\n+++ b/b.js\n@@ -0,0 +1 @@\n+${std.text.repeat("total ", 1000)}\n"
+    let .Some(change) = part_about("a", diff, "", "total", false) else { assert false; return }
+    assert change.lines[0].len() == 300
+}

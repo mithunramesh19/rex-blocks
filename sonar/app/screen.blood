@@ -9,6 +9,7 @@ priv const PLAIN: batatui.Color = .Rgb(228, 238, 234)
 priv const GOOD: batatui.Color = .Rgb(72, 220, 156)
 priv const WAIT: batatui.Color = .Rgb(255, 196, 92)
 priv const BAD: batatui.Color = .Rgb(255, 88, 96)
+priv const AGAINST: batatui.Color = .Rgb(255, 140, 66)
 priv const UNSURE: batatui.Color = .Rgb(196, 160, 255)
 /// For what Sonar noticed but nothing proved wrong. Pale, so that it never looks like a verdict.
 priv const NOTED: batatui.Color = .Rgb(168, 204, 232)
@@ -69,6 +70,23 @@ priv fn draw_curve(mut canvas: batatui.Canvas, a: batatui.Point, b: batatui.Poin
         from = to
     }
     middle
+}
+
+/// Dashed lines from one agent to each agent it breaks with. The others aren't joined, because
+/// nothing here says that they break with each other. Gives back the label.
+priv fn draw_against_many(mut canvas: batatui.Canvas, report: Report, p: Problem, places: Vec<batatui.Point>) -> str {
+    let from = batatui.point(0.0, 0.0)
+    for i in 0..places.len() { if report.agents[i].name == p.center { from = places[i] } }
+    for i in 0..places.len() {
+        if report.agents[i].name == p.center || !p.agents.contains(report.agents[i].name) { continue }
+        let step = batatui.point((places[i].x - from.x) / 24.0, (places[i].y - from.y) / 24.0)
+        for dash in 0..12u64 { for shift in [-0.012f64, 0.0, 0.012] {
+            let start = (dash * 2).to_f64()
+            canvas.segment(batatui.point(from.x + step.x * start + shift, from.y + step.y * start),
+                batatui.point(from.x + step.x * (start + 1.0) + shift, from.y + step.y * (start + 1.0)), AGAINST, .None)
+        } }
+    }
+    " ${short_name(p.center)} against ${p.agents.len() - 1} "
 }
 
 /// Writes text centered on a point of the sonar, `below` rows further down.
@@ -133,8 +151,7 @@ priv fn draw_sonar(report: Report, selected: str, tick: u64, area: batatui.Rect,
             canvas.segment(center, places[i], .Rgb(36, 110, 82), .None)
         }
     }
-    let label = batatui.Style { fg: DEEP, bg: BAD, add: batatui.BOLD }
-    let labels: Vec<(batatui.Point, u64, str)> = []
+    let labels: Vec<(batatui.Point, u64, str, batatui.Color)> = []
     let notes: Vec<(batatui.Point, str)> = []
     // Drawn before the clashes, so that a red line is never covered.
     for n in report.noticed {
@@ -144,9 +161,14 @@ priv fn draw_sonar(report: Report, selected: str, tick: u64, area: batatui.Rect,
     let groups: u64 = 0
     for p in report.problems {
         if p.kind != .Clash { continue }
+        if !p.center.is_empty() {
+            groups += 1
+            labels.push((center, groups, draw_against_many(mut canvas, report, p, places), AGAINST))
+            continue
+        }
         let clashing = [places[i] for i in 0..count if p.agents.contains(report.agents[i].name)]
         if clashing.len() == 2 {
-            labels.push((draw_curve(mut canvas, clashing[0], clashing[1], BAD, false), 0, " break together "))
+            labels.push((draw_curve(mut canvas, clashing[0], clashing[1], BAD, false), 0, " break together ", BAD))
             continue
         }
         // A line between two of three agents would say that those two break, and they don't.
@@ -155,15 +177,15 @@ priv fn draw_sonar(report: Report, selected: str, tick: u64, area: batatui.Rect,
             for shift in [-0.012f64, 0.0, 0.012] { canvas.segment(batatui.point(shift, 0.0), batatui.point(a.x + shift, a.y), BAD, .None) }
         }
         groups += 1
-        labels.push((center, groups, " break as a group of ${clashing.len()} "))
+        labels.push((center, groups, " break as a group of ${clashing.len()} ", BAD))
     }
     canvas.layer(mut b)
     // On a crowded sonar there's no room for a label on every pair's line.
     for (place, words) in notes {
         if count <= ROOM_FOR_NAMES && !words.is_empty() { write_at(canvas, place, 0, " $words ", batatui.Style { fg: DEEP, bg: NOTED }, mut b) }
     }
-    for (place, below, words) in labels {
-        if count <= ROOM_FOR_NAMES || below > 0 { write_at(canvas, place, below, words, label, mut b) }
+    for (place, below, words, color) in labels {
+        if count <= ROOM_FOR_NAMES || below > 0 { write_at(canvas, place, below, words, batatui.Style { fg: DEEP, bg: color, add: batatui.BOLD }, mut b) }
     }
     write_at(canvas, center, 0, " ${report.main} ", bold(if report.verdict == .MainBroken { BAD } else { PLAIN }), mut b)
     // Plain marks go first and clashing agents last, so that nothing covers their names.
@@ -173,11 +195,11 @@ priv fn draw_sonar(report: Report, selected: str, tick: u64, area: batatui.Rect,
         let (words, color) = alone_look(agent.alone)
         let mark = std.text.next_grapheme(words, 0)
         let icon = words[0..mark].clone()
-        if problem is .Some(kind) { let look = problem_look(kind); icon = look.0.clone(); color = look.1 }
+        if problem is .Some(p) { let look = problem_look(p); icon = look.0.clone(); color = look.1 }
         if report.testing.contains(agent.name) { icon = "◌"; color = WAIT }
         let chosen = agent.name == selected
-        let named = count <= ROOM_FOR_NAMES || chosen || agent.status == "blocked" || (problem is .Some(k) && k != .Flaky) || is_noticed(report, agent.name)
-        if layer != (if problem is .Some(kind) && kind == .Clash { 2 } else if named { 1 } else { 0 }) { continue }
+        let named = count <= ROOM_FOR_NAMES || chosen || agent.status == "blocked" || (problem is .Some(p) && p.kind != .Flaky) || is_noticed(report, agent.name)
+        if layer != (if problem is .Some(p) && p.kind == .Clash { 2 } else if named { 1 } else { 0 }) { continue }
         let style = if chosen { batatui.Style { fg: DEEP, bg: color, add: batatui.BOLD } } else { bold(color) }
         write_at(canvas, places[i], 0, if named { " $icon ${short_name(agent.name)} " } else { "$icon" }, style, mut b)
         if agent.status == "blocked" { write_at(canvas, places[i], 1, " needs you ", bold(WAIT), mut b) }
@@ -192,11 +214,12 @@ priv fn write_text(words: str, style: batatui.Style, area: batatui.Rect, mut b: 
     batatui.rect(area.x, area.y + height, area.w, area.h - height)
 }
 
-/// The icon and color for each kind of problem. Red is for broken code that needs a decision,
+/// The icon and color for each problem. Red is for broken code that needs a decision,
 /// yellow for one agent's unfinished work, and purple for "no answer", so that it never looks
-/// like a pass or a failure.
-priv fn problem_look(k: Kind) -> (str, batatui.Color) {
-    match k {
+/// like a pass or a failure. Orange is a clash too, but only one agent is in all of it.
+priv fn problem_look(p: Problem) -> (str, batatui.Color) {
+    match p.kind {
+        .Clash if !p.center.is_empty() => ("≠", AGAINST)
         .Clash => ("✕", BAD)
         .Conflicts | .Fails => ("!", WAIT)
         .CouldNotCheck => ("?", UNSURE)
@@ -205,8 +228,8 @@ priv fn problem_look(k: Kind) -> (str, batatui.Color) {
 }
 
 /// The worst problem that names this agent.
-priv fn problem_of(report: Report, name: str) -> Option<Kind> {
-    for p in report.problems { if p.agents.contains(name) { return .Some(p.kind) } }
+priv fn problem_of(report: Report, name: str) -> Option<Problem> {
+    for p in report.problems { if p.agents.contains(name) { return .Some(p.clone()) } }
     .None
 }
 
@@ -243,6 +266,92 @@ priv fn draw_counts(report: Report, area: batatui.Rect, mut b: batatui.Buffer) {
     }
 }
 
+/// The steps of the scan in one line, such as "✓ main ── ✓ alone 12 of 12 ── ◌ together".
+priv fn draw_steps(report: Report, area: batatui.Rect, mut b: batatui.Buffer) {
+    let scan = report.scan
+    let steps: Vec<(str, str, batatui.Color)> = []
+    let finished = scan.step == .Finished
+    let main_fails = finished && report.verdict == .MainBroken
+    // Trouble with the computer ends a scan early, so there are no steps to show.
+    if finished && !main_fails && [p.reason.clone() for p in report.problems if p.agents.is_empty()].len() > 0 { return }
+    steps.push(if scan.step == .Main { ("◌", "main", WAIT) } else if main_fails { ("✕", "main", BAD) } else { ("✓", "main", GOOD) })
+    if scan.step != .Main && !main_fails && scan.of > 0 {
+        let all = "of ${scan.of}"
+        steps.push(if scan.step == .Alone { ("◌", "alone ${scan.done} $all", WAIT) } else if scan.passed < scan.of { ("!", "alone ${scan.passed} $all", WAIT) } else { ("✓", "alone ${scan.passed} $all", GOOD) })
+        let clashes = [p.reason.clone() for p in report.problems if p.kind == .Clash].len()
+        if scan.step == .Together { steps.push(("◌", "together", WAIT)) }
+        if scan.step == .Narrowing { steps.push(("✕", "together", BAD)); steps.push(("◌", "narrowing, ${suspects(scan.tried)} left", WAIT)) }
+        if scan.step == .Following { steps.push(("◌", "looking further", WAIT)) }
+        if finished && scan.passed > 1 {
+            let words = "together ${report.fit.len()} of ${scan.passed}"
+            // No answer isn't the same as broken.
+            steps.push(if report.fit.len() == scan.passed { ("✓", words, GOOD) } else if clashes > 0 { ("✕", words, BAD) } else { ("?", words, UNSURE) })
+        }
+        if finished && clashes > 0 { steps.push(("✓", "$clashes ${if clashes == 1 { "clash" } else { "clashes" }} named", GOOD)) }
+    }
+    // The newest steps matter most, so in a narrow pane the first ones go.
+    let from: u64 = 0
+    while from + 1 < steps.len() && steps_width(steps.slice(from, steps.len())) > area.w { from += 1 }
+    let x: u64 = 1
+    for i in from..steps.len() {
+        let (icon, words, color) = steps[i]
+        if i > from { b.write(area.column_from(x), "── ", batatui.fg(FAINT)); x += 3 }
+        b.write(area.column_from(x), "$icon $words", bold(color))
+        x += batatui.width("$icon $words") + 1
+    }
+}
+
+/// The columns that these steps take in one line.
+priv fn steps_width(steps: Vec<(str, str, batatui.Color)>) -> u64 {
+    let total: u64 = 0
+    for step in steps { total += batatui.width("${step.0} ${step.1}") + 4 }
+    batatui.sub(total, 2)
+}
+
+/// How many agents a line of `Scan.tried` has in it.
+priv fn how_many(line: str) -> u64 { line.split("x").len() - 1 }
+
+/// How many agents could still be in the clash: everyone in the smallest group that broke.
+priv fn suspects(tried: Vec<str>) -> u64 {
+    let least: u64 = 0
+    for line in tried { if line.starts_with("breaks") && (least == 0 || how_many(line) < least) { least = how_many(line) } }
+    least
+}
+
+/// One row for each group tested, with a dot for each agent, so you can watch the suspects run out.
+priv fn draw_tried(tried: Vec<str>, area: batatui.Rect, mut b: batatui.Buffer) -> batatui.Rect {
+    let rest = write_text("WHO BREAKS IT", bold(QUIET), area, mut b)
+    // Agents still have to fit below, so show the last rows, and always the smallest group that broke.
+    let last: u64 = 0
+    for i in 0..tried.len() { if tried[i].starts_with("breaks") { last = i } }
+    let from = batatui.sub(tried.len(), batatui.max(1, batatui.min(9, rest.h)))
+    for i in from..tried.len() {
+        let line = if i == from { tried[batatui.min(last, from)].clone() } else { tried[i].clone() }
+        let words = line.split(" ")
+        let (icon, color) = match words[0] { "breaks" => ("✕", BAD), "works" => ("✓", GOOD), _ => ("◌", WAIT) }
+        let row = batatui.Rect { h: batatui.min(1, rest.h), ..rest }
+        let marks = words[1].clone()
+        // Two columns for each agent if they fit, or one, or else a number.
+        let apart: u64 = if marks.len() * 2 + 12 <= area.w { 2 } else { 1 }
+        let x: u64 = 0
+        if marks.len() + 12 <= area.w {
+            for i in 0..marks.len() {
+                let on = marks[i..i + 1] == "x"
+                b.write(row.column_from(x), if on { "●" } else { "·" }, batatui.fg(if on { color } else { FAINT }))
+                x += apart
+            }
+            x += 3 - apart
+        } else {
+            let count = if how_many(line) == 1 { "1 agent" } else { "${how_many(line)} agents" }
+            b.write(row, count, batatui.fg(color))
+            x = batatui.width(count) + 2
+        }
+        b.write(row.column_from(x), "$icon ${words[0]}", bold(color))
+        rest = rest.rows_from(1)
+    }
+    rest
+}
+
 /// One agent's line in the list. The files it changed follow if it's selected.
 priv fn draw_agent(report: Report, name: str, selected: str, area: batatui.Rect, mut b: batatui.Buffer) -> batatui.Rect {
     for agent in report.agents {
@@ -269,6 +378,14 @@ priv fn draw_facts(report: Report, selected: str, seconds: u64, area: batatui.Re
     if !report.testing.is_empty() {
         rest = write_text("◌ Checking ${names(report.testing)}. ${seconds}s", batatui.fg(WAIT), rest, mut b)
     }
+    // While an older clash is open, it matters more than the search, so it only gets what's to spare.
+    let searching = report.scan.step == .Narrowing && (report.problems.is_empty() || rest.h >= 34)
+    if searching {
+        let now = std.text.join([if report.testing.contains(name) { "x" } else { "." } for name in report.scan.agents], "")
+        let tried = report.scan.tried.clone()
+        if !report.testing.is_empty() { tried.push("testing $now") }
+        rest = draw_tried(tried, rest.rows_from(1), mut b).rows_from(1)
+    }
     if report.problems.is_empty() {
         rest = write_text(report.summary, batatui.fg(PLAIN), rest, mut b)
     }
@@ -285,8 +402,8 @@ priv fn draw_facts(report: Report, selected: str, seconds: u64, area: batatui.Re
     let drawn: Vec<str> = []
     for p in report.problems {
         let main_fails = p.agents.is_empty() && p.kind == .Fails
-        let (icon, shade) = if main_fails { ("✕", BAD) } else { problem_look(p.kind) }
-        let who = if main_fails { report.main.clone() } else if p.agents.is_empty() { "This computer" } else { names(p.agents) }
+        let (icon, shade) = if main_fails { ("✕", BAD) } else { problem_look(p) }
+        let who = if main_fails { report.main.clone() } else if p.agents.is_empty() { "This computer" } else { who_clashes(p) }
         let start = left.y
         left = write_text("$icon $who", bold(shade), left, mut page)
         if !(p.agents.is_empty() || p.agents.contains(selected) && !drawn.contains(selected)) { continue }
@@ -303,6 +420,8 @@ priv fn draw_facts(report: Report, selected: str, seconds: u64, area: batatui.Re
             drawn.push(name.clone())
             if name == selected { open_from = start; open_to = left.y }
         }
+        // Below the agents, so that in a small pane it's this that goes off the screen.
+        if !p.tried.is_empty() && !searching { left = draw_tried(p.tried, left.rows_from(1), mut page) }
         left = left.rows_from(1)
     }
     if !report.noticed.is_empty() { left = write_text("Noticed", bold(QUIET), left, mut page) }
@@ -346,16 +465,100 @@ priv fn batatui.Rect.rows_from(r: batatui.Rect, n: u64) -> batatui.Rect {
     batatui.rect(r.x, r.y + batatui.min(n, r.h), r.w, batatui.sub(r.h, n))
 }
 
+/// The clash that an agent is in.
+pub fn clash_of(report: Report, name: str) -> Option<Problem> {
+    for p in report.problems { if p.kind == .Clash && p.agents.contains(name) { return .Some(p.clone()) } }
+    .None
+}
+
+/// One agent's side of a clash: its name, the file, and up to `most` of the lines that matter.
+priv fn draw_change(change: Change, selected: str, most: u64, area: batatui.Rect, mut b: batatui.Buffer) {
+    let mine = change.agent == selected
+    b.write(area, if mine { "› ${change.agent}" } else { "  ${change.agent}" }, bold(PLAIN))
+    if change.lines.is_empty() { let _ = write_text(change.file, batatui.fg(QUIET), area.rows_from(1).column_from(2), mut b); return }
+    // The end of a long path says the most.
+    let path = change.file.clone()
+    let room = batatui.sub(area.w, 3)
+    if path.len() > room { path = "…${path[std.text.floor_char_boundary(path, path.len() - room + 1)..path.len()]}" }
+    b.write(area.rows_from(1).column_from(2), path, batatui.fg(QUIET))
+    for i in 0..batatui.min(most, change.lines.len()) {
+        let line = change.lines[i].clone()
+        let color = if line.starts_with("+") { GOOD } else if line.starts_with("-") { BAD } else { QUIET }
+        b.write(area.rows_from(2 + i).column_from(2), line, batatui.fg(color))
+    }
+}
+
+/// The end of what the tests printed, leaving `below` rows free. Nothing if Git couldn't combine the
+/// work, because then the tests never ran.
+priv fn draw_output(p: Problem, below: u64, area: batatui.Rect, mut b: batatui.Buffer) -> batatui.Rect {
+    if p.evidence.is_empty() { return area }
+    let from = batatui.sub(p.evidence.len(), batatui.max(6, batatui.sub(area.h, below + 2)))
+    let rest = write_text(if from == 0 { "THE TESTS SAY" } else { "THE TESTS SAY, AT THE END" }, bold(QUIET), area, mut b)
+    for i in from..p.evidence.len() {
+        b.write(rest.column_from(2), p.evidence[i], batatui.fg(PLAIN))
+        rest = rest.rows_from(1)
+    }
+    rest.rows_from(1)
+}
+
+/// The agents a problem is about, and against whom if one of them breaks with each of the others.
+priv fn who_clashes(p: Problem) -> str {
+    if p.center.is_empty() { names(p.agents) } else { "${p.center} against ${names(others_in(p, p.center))}" }
+}
+
+/// One clash on the whole screen: what each agent changed, what the tests said, and who breaks it.
+pub fn draw_closer(report: Report, p: Problem, selected: str, mut b: batatui.Buffer) {
+    let rest = draw_frame(report, " ↑/↓ choose   Enter back   o open its pane   q quit   Agents: run sonar --json", mut b).inner(1, 1)
+    let (icon, shade) = problem_look(p)
+    rest = write_text("$icon ${who_clashes(p)}", bold(shade), rest, mut b)
+    rest = write_text(p.reason, batatui.fg(PLAIN), rest, mut b).rows_from(1)
+    let changes: Vec<Change> = []
+    for name in p.agents {
+        // A picture, an empty file or a very big one has no lines.
+        let change = Change { agent: name.clone(), file: "No lines to show here.", lines: [] }
+        for a in report.agents { if a.name == name { change.file = "No lines to show. Changed ${names(a.changed_files)}." } }
+        for c in p.changes { if c.agent == name { change = c.clone() } }
+        // The chosen agent first, because with many agents not all of them fit.
+        if name == selected { let others = changes; changes = [change]; for c in others { changes.push(c.clone()) } } else { changes.push(change) }
+    }
+    let across = batatui.max(1, batatui.min(changes.len(), rest.w / 40))
+    let wide = rest.w / across
+    // Leave room for the end of the output and for who breaks it, which say more than the 14th line.
+    let output = if p.evidence.is_empty() { 0 } else { batatui.min(p.evidence.len(), 6) + 2 }
+    let tried = if p.tried.is_empty() { 0 } else { batatui.min(p.tried.len(), 9) + 1 }
+    let most = batatui.max(5, if across == changes.len() { batatui.sub(rest.h, 3 + output + tried) } else { rest.h / 3 })
+    for i in 0..changes.len() {
+        // If they don't fit beside each other, the output comes right after the chosen agent's change.
+        if i == across { rest = draw_output(p, tried, rest, mut b) }
+        let column = i % across
+        draw_change(changes[i], selected, most, batatui.rect(rest.x + column * wide, rest.y, batatui.sub(wide, 2), rest.h), mut b)
+        if column + 1 == across || i + 1 == changes.len() {
+            let tall: u64 = 0
+            for k in (i - column)..=i { tall = batatui.max(tall, batatui.min(changes[k].lines.len(), most)) }
+            rest = rest.rows_from(3 + tall)
+        }
+    }
+    if changes.len() <= across { rest = draw_output(p, tried, rest, mut b) }
+    if !p.tried.is_empty() { let _ = draw_tried(p.tried, rest, mut b) }
+}
+
+/// Draws what's always there, the title, the steps and the keys, and gives back the space between.
+priv fn draw_frame(report: Report, keys: str, mut b: batatui.Buffer) -> batatui.Rect {
+    b.paint(b.area, batatui.Style { fg: PLAIN, bg: DEEP })
+    let rows = batatui.split(b.area, .Vertical, [.Length(1), .Length(1), .Fill(1), .Length(1)], 0)
+    b.write(rows[0], " SONAR  do your agents' changes work together?", bold(GOOD))
+    draw_steps(report, rows[1], mut b)
+    b.write(rows[3], keys, batatui.fg(QUIET))
+    rows[2]
+}
+
 /// Draws the whole screen. `selected` is an agent's name, `tick` only turns the sweep, and
 /// `seconds` is how long the current test run has taken.
 pub fn draw(report: Report, selected: str, tick: u64, seconds: u64, mut b: batatui.Buffer) {
-    let area = b.area
-    b.paint(area, batatui.Style { fg: PLAIN, bg: DEEP })
-    let rows = batatui.split(area, .Vertical, [.Length(1), .Fill(1), .Length(1)], 0)
-    b.write(rows[0], " SONAR  do your agents' changes work together?", bold(GOOD))
-    b.write(rows[2], " ↑/↓ choose   Enter open its pane   q quit   Agents: run sonar --json", batatui.fg(QUIET))
-    if area.w < 84 { draw_facts(report, selected, seconds, rows[1].inner(1, 1), mut b); return }
-    let columns = batatui.split(rows[1], .Horizontal, [.Fill(1), .Length(48)], 1)
+    let looks = clash_of(report, selected) is .Some(_)
+    let body = draw_frame(report, if looks { " ↑/↓ choose   Enter look closer   o open its pane   q quit   Agents: run sonar --json" } else { " ↑/↓ choose   Enter open its pane   q quit   Agents: run sonar --json" }, mut b)
+    if body.w < 84 { draw_facts(report, selected, seconds, body.inner(1, 1), mut b); return }
+    let columns = batatui.split(body, .Horizontal, [.Fill(1), .Length(48)], 1)
     draw_sonar(report, selected, tick, columns[0], mut b)
     draw_facts(report, selected, seconds, columns[1].inner(1, 1), mut b)
 }
