@@ -6,7 +6,7 @@ This page is for setting it up on your own repo and reading what it shows.
 [Set it up](#set-it-up) · [Read the screen](#read-the-screen) · [When main moves on](#when-main-moves-on) ·
 [Lock files](#when-only-a-lock-file-conflicts) · [Merge in the right order](#merge-in-the-right-order) ·
 [Same port](#when-two-agents-want-the-same-port) · [New files](#when-two-new-files-cant-live-together) ·
-[Get lost work back](#get-lost-work-back) ·
+[Removed tests](#when-an-agent-removes-a-test) · [Get lost work back](#get-lost-work-back) ·
 [Stop clashes before they start](#stop-clashes-before-they-start) · [What it can miss](#what-it-can-miss)
 
 ## Set it up
@@ -146,6 +146,16 @@ files and the tests pass. The trouble starts when someone runs the migrations.
 Sonar notices when two new files take the same number in a numbered folder. It also notices names that
 differ only in small and capital letters, such as `Icon.png` and `icon.png`, because on most Macs and on
 Windows that's one file. It checks agents against each other and against main.
+
+## When an agent removes a test
+
+`search` takes out the check that a refund can't be more than was paid, and the test for it. Now every test
+passes, and nobody sees that the promise is gone.
+
+![Before: search removed a safety check with its test, and Sonar only says all clear. After: it says that search's work fails the test it took out.](demo/removed-test.png)
+
+Sonar puts such tests back in its own copy and runs them. If they fail, it tells you. That can be fine, for
+example if you asked for the change, so it's something to look at and not a problem.
 
 ## Get lost work back
 

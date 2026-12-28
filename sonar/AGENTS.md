@@ -80,6 +80,8 @@ screen.
 - `SamePort`: two agents want the same port. Move your own server, and never stop someone else's.
 - `SameNumber` and `SameName`: new `files` that Git keeps side by side, but that take one number or are one
   file on a Mac. Rename your own.
+- `RemovedTest`: this agent took tests out of `files`, and its work fails them. If nobody asked you to change
+  what they check, put them back and fix your code.
 - `LostWork`: `files` lost unfinished edits or commits, and `command`, unless it's empty, brings them back. **Ask the person before you run
   it.** `sonar --json` checks once and has nothing to compare with, so only the screen and `sonar watch`
   can notice a loss.
@@ -123,6 +125,20 @@ Then Sonar merges the agents two by two, or one with main if main already has th
 looks whether both files are left. If Git can't merge a pair, that pair is a clash, and isn't noticed here
 too. With more than two agents, each is merged with the first only. One example is shown for the same agents,
 even if more of their files collide.
+
+### How it notices a removed test
+
+For each agent that passes alone, Sonar looks for test files that it deleted or only took lines out of. A test file has
+`test`, `tests`, `spec` or `specs` as a word in its path. Sonar puts main's version back in its own copy and runs your
+test command on that. A failure counts if it happens twice and main still passes.
+
+- That costs one more test run for such an agent, or three if the tests fail. Later checks remember the result,
+  unless the tests ran out of time.
+- If most of the lines are now in another test file, or a new one has the old one's name and more, the tests were
+  moved and Sonar says nothing. The same goes if the agent also deleted a code file whose name is in the tests.
+- It doesn't notice a test that was changed or set to be skipped, or one taken out of a file where the agent
+  also added a line. That includes Rust tests beside the code they test. It also misses test files over 1 MB.
+- It can't tell whether you asked for the change.
 
 ### How it notices a shared port
 
@@ -203,6 +219,7 @@ each other's plan.
 | [check.blood](app/check.blood) | Runs the six steps in order, and repeats them when files change |
 | [ports.blood](app/ports.blood) | Notices agents that want the same port |
 | [filenames.blood](app/filenames.blood) | Notices new files that Git keeps, but that can't live together |
+| [removed.blood](app/removed.blood) | Notices tests that an agent took out and its work fails |
 | [panes.blood](app/panes.blood) | Asks Rex which pane each agent is in, and whether it needs you |
 | [lost.blood](app/lost.blood) | Notices when unfinished work, or the folder it was in, disappears |
 | [dropped.blood](app/dropped.blood) | Notices commits that went missing from a branch, and main moving back |
