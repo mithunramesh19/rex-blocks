@@ -268,31 +268,59 @@ edits are gone and gives you a command that brings them back.
 
 ![Before: search's edits were wiped and Sonar only says all clear. After: it says which files lost edits, with the command that brings them back.](demo/lost-edits.png)
 
-The same goes for a folder that's deleted with unfinished work in it. The command makes the folder again,
-with the work inside. If several are gone, choose one with ↑ and ↓ to see its command.
+If several things are gone, choose one with ↑ and ↓ to see its command.
+
+Work can also get lost in these ways, and Sonar notices them too. Open a line to see an example:
+
+<details>
+<summary><b>A folder is deleted with unfinished work in it</b></summary>
+
+The command makes the folder again, with the work inside.
 
 ![Before: search's folder was deleted and Sonar only says all clear. After: it says which unfinished work went with it, with the command that brings the folder back.](demo/deleted-folder.png)
+
+</details>
+
+<details>
+<summary><b><code>git stash pop</code> puts the edits in the wrong folder</b></summary>
 
 All worktrees share one list of stashes, so an agent that runs `git stash pop` can get someone else's work.
 Then Sonar says whose folder it ended up in.
 
 ![Before: search's edits are gone and Sonar doesn't say where to. After: a dotted line labelled "moved" joins search and pricing, and the list says that pricing's folder has them now.](demo/stash-popped-elsewhere.png)
 
-Commits get lost too. After `git reset --hard HEAD~1`, the last commit may be on no branch at all. Sonar gives
+</details>
+
+<details>
+<summary><b>A commit is on no branch anymore</b></summary>
+
+After `git reset --hard HEAD~1`, the last commit may be on no branch at all. Sonar gives
 you its title and a command that puts it back.
 
 ![Before: search's commit was dropped and Sonar only says all clear. After: it names the commit, with the command that brings it back.](demo/dropped-commit.png)
 
-It also speaks up when main moves back and merged work goes missing from it.
+</details>
+
+<details>
+<summary><b>Main moves back and loses merged work</b></summary>
+
+Sonar names the commit that main is missing.
 
 ![Before: main lost merged work and Sonar only says all clear. After: it says which commit main is missing, with the command that puts it back.](demo/main-moved-back.png)
 
-If you check [pushed branches](#when-an-agent-works-on-another-computer) too, it also notices when a forced push
+</details>
+
+<details>
+<summary><b>A forced push wipes out what another computer pushed</b></summary>
+
+If you check [pushed branches](#when-an-agent-works-on-another-computer) too, Sonar notices when a forced push
 wipes out what another computer had pushed.
 
 ![Before: a forced push removed Add checkout from claude/checkout and Sonar only says all clear. After: it names the commit, with a command that puts it on a new branch.](demo/forced-push.png)
 
-Sonar never runs these commands itself. The first kind does nothing if someone has changed those files
+</details>
+
+Sonar never runs these commands itself. The one for lost edits does nothing if someone has changed those files
 since, so it can't overwrite newer work. If the folder had already moved on when Sonar noticed, you get
 the ID of the saved commit in place of a command.
 
