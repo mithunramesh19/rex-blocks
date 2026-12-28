@@ -27,7 +27,7 @@ pub fn find_dropped(repo: Repo, mut losses: Losses, branch: str, now: Unfinished
         if !log[i].contains("} reset: ") { continue }
         let tip = log[i + 1].split(" ")[0]
         let files = dropped_files(repo, all_refs(), tip)?
-        if files.all({ f => noticed.contains(printable(f)) }) || has_copies(repo, tip)? || was_in_main(repo, tip, files)? { continue }
+        if files.all({ f => noticed.contains(printable(f)) }) || has_copies(repo, tip)? || was_in(repo, [repo.main.clone()], tip, files)? { continue }
         keep_dropped(repo, mut losses, Dropped { folder: now.folder.clone(), branch: branch.clone(), tip: tip.clone(), target: log[i].split(" ")[0].clone() })?
     }
 }
@@ -157,12 +157,15 @@ priv fn has_copies(repo: Repo, tip: str) -> bool needs { std.sys.Process } fails
     only_in(repo, all_refs(), tip, ["$format"])?.split("\0").all { c => kept.contains(c) }
 }
 
-/// Whether main has had this work, for example squashed into one commit. It may have changed since.
-pub fn was_in_main(repo: Repo, tip: str, files: Vec<str>) -> bool needs { std.sys.Process } fails { Trouble } {
-    let base = git(repo.folder, "", ["merge-base", "$tip", "${repo.main}"])?
-    let args: Vec<str> = ["--literal-pathspecs", "log", "--first-parent", "--format=%H", "$base..${repo.main}", "--"]
-    args.append_cloned(files)
-    git(repo.folder, "", args)?.lines().any { commit => adds_nothing(repo, commit, tip)? }
+/// Whether one of these places ever had this work, for example squashed into one commit. It may have
+/// changed since.
+pub fn was_in(repo: Repo, places: Vec<str>, tip: str, files: Vec<str>) -> bool needs { std.sys.Process } fails { Trouble } {
+    let args: Vec<str> = ["--literal-pathspecs", "log", "--first-parent", "--format=%H"]
+    args.append_cloned(places)
+    args.append_move(["^$tip", "--"])
+    // Naming the files only skips commits that can't have it. Thousands don't fit in one command.
+    if files.len() < 500 { args.append_cloned(files) }
+    git(repo.folder, "", args)?.lines().any { commit => !commit.is_empty() && adds_nothing(repo, commit, tip)? }
 }
 
 /// Whether merging `theirs` into `ours` would change nothing, so the work is already there.
@@ -175,7 +178,7 @@ priv fn is_ancestor(repo: Repo, old: str, new: str) -> bool needs { std.sys.Proc
     git_status(repo.folder, "", ["merge-base", "--is-ancestor", "$old", "$new"])?.ok
 }
 
-priv fn has_commit(repo: Repo, commit: str) -> bool needs { std.sys.Process } {
+pub fn has_commit(repo: Repo, commit: str) -> bool needs { std.sys.Process } {
     let found = git_status(repo.folder, "", ["cat-file", "-e", "$commit"]) catch { Trouble { .. } => { return true } }
     found.ok
 }

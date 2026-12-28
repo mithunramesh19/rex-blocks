@@ -240,14 +240,16 @@ the tests in those branches with your permissions.
 
 If someone's forced push takes commits off one of these branches, the screen and `sonar watch` add a `LostWork` notice.
 
-- The command puts the commits on a new branch here, `BRANCH-before-push`, and changes nothing else.
-- There's no notice if the commits, or copies of them, are on another branch or in main, or if merging them would
-  change nothing. A copy has the same author and title, or, on the branch itself, the same time. It can still have
-  lost an edit, and Sonar doesn't check that.
+- The command puts the commits on a new branch here, `BRANCH-before-push-ID`, and changes nothing else. The notice
+  stays until the commits are on some branch, their work is in main, or you restart Sonar.
+- There's no notice if copies of the commits are on another branch or in main, or if merging them would change nothing. A
+  copy has the same author, time and title. On the branch itself, the same author with the same time or the same
+  title is enough, so that an amend doesn't count. Sonar doesn't check whether the new version lost an edit.
+- It counts work that was merged on origin, also if you haven't pulled main yet.
 - It compares two answers from origin, so it misses commits that were pushed and gone in between. A deleted branch isn't a
   loss, because that's normal after a merge.
-- If a commit was squashed into another one and changed too, it can look lost although it isn't.
-- If the commits had been on a branch that's checked out here, the rules for [lost work](#how-it-notices-lost-work) decide.
+- If a commit was squashed into another one and changed too, it can look lost although it isn't. A conflict that was
+  fixed by hand in a merge isn't counted.
 
 ### How it notices lost work
 

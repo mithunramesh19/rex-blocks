@@ -2,45 +2,55 @@
 // computer, and may not find out until much later. Sonar still has them, because it downloaded them.
 namespace sonar
 
-/// Notes where each branch was before it moved. A branch that's gone keeps its last place, because that's
-/// normal after a merge, but it may come back without its commits.
+/// A place that a branch moved away from, and what's to say about it if that lost something.
+pub struct Move { from: Branch, notice: Option<Notice> = .None }
+
+/// Notes which branches aren't where they were. One that was deleted isn't remembered, because that's
+/// normal after a merge.
 pub fn note_moves(mut origin: Origin, fresh: Vec<Branch>) {
-    for now in fresh {
-        let .Some(i) = origin.last.find_index({ b => b.name == now.name }) else { origin.last.push(now.clone()); continue }
-        if origin.last[i].commit != now.commit { origin.moved.push(origin.last[i].clone()); origin.last[i] = now.clone() }
+    for old in origin.branches {
+        if fresh.any({ now => now.name == old.name && now.commit != old.commit }) { origin.moved.push(Move { from: old.clone() }) }
     }
 }
 
 /// The notices about commits that are still missing. Forgets the moves that lost nothing, or whose
 /// commits are saved by now.
-pub fn notice_forced_pushes(repo: Repo, mut origin: Origin, agents: Vec<Agent>) -> Vec<Notice> needs { std.sys.Process, std.sys.Fs } fails { Trouble } {
+pub fn notice_forced_pushes(repo: Repo, mut origin: Origin, losses: Losses, agents: Vec<Agent>) -> Vec<Notice> needs { std.sys.Process } fails { Trouble } {
     if origin.moved.is_empty() { return [] }
-    // If it was our own version of a branch, `find_dropped` looks after it.
-    let ours = earlier_versions(repo, agents)?
     // Where work is safe. Not origin/..., because that can be from before the forced push.
     let safe: Vec<str> = ["--branches", "--tags", repo.main.clone()]
+    if !origin.main.is_empty() { safe.push(origin.main.clone()) }
     for a in agents { if !a.snapshot.is_empty() { safe.push(a.snapshot.clone()) } }
     for b in origin.branches { safe.push(b.commit.clone()) }
-    let notices: Vec<Notice> = []
-    let left: Vec<Branch> = []
-    // Newest first, so that one notice covers all that was on the branch before.
-    for i in 0..origin.moved.len() {
-        let old = origin.moved[origin.moved.len() - 1 - i].clone()
-        if ours.contains(old.commit) { continue }
-        let titles = lost_titles(repo, origin, safe, old)?
-        if titles.is_empty() { continue }
-        notices.push(describe_forced(repo, agents, old, titles, dropped_files(repo, safe, old.commit)?))
-        safe.push(old.commit.clone())
-        left.push(old)
+    // Commits that an agent here reset away have a notice already.
+    for d in losses.dropped { safe.push(d.tip.clone()) }
+    // Looking for the work in main can take hundreds of Git commands, so only when something changed.
+    let state = "${std.text.join(safe, " ")} ${origin.moved.len()} ${git(repo.folder, "", ["for-each-ref", "refs/heads", "refs/tags"])?}"
+    if state != origin.moves_checked {
+        let left: Vec<Move> = []
+        // Newest first, so that one notice covers all that was on the branch before.
+        for i in 0..origin.moved.len() {
+            let old = origin.moved[origin.moved.len() - 1 - i].clone()
+            // Git may have thrown the commits away. Then there's nothing left to offer.
+            if !has_commit(repo, old.from.commit) { continue }
+            // If Git can't answer now, what was said before still stands.
+            old.notice = describe_loss(repo, origin, safe, agents, old.from) catch { Trouble { .. } => old.notice.clone() }
+            if old.notice is .None { continue }
+            safe.push(old.from.commit.clone())
+            left.push(old)
+        }
+        left.reverse()
+        origin.moved = left
+        origin.moves_checked = state
     }
-    left.reverse()
-    origin.moved = left
+    let notices: Vec<Notice> = []
+    for m in origin.moved { if m.notice is .Some(n) { notices.push(n.clone()) } }
     notices
 }
 
 /// What `git log` says about each commit that these places have and `old` doesn't.
 priv fn new_since(repo: Repo, old: str, places: Vec<str>, format: str) -> Set<str> needs { std.sys.Process } fails { Trouble } {
-    let args: Vec<str> = ["log", "--no-merges", "--no-show-signature", "--format=$format"]
+    let args: Vec<str> = ["log", "--no-merges", "--format=$format"]
     args.append_cloned(places)
     args.append_move(["^$old", "--"])
     let result: Set<str> = Set.new()
@@ -48,30 +58,41 @@ priv fn new_since(repo: Repo, old: str, places: Vec<str>, format: str) -> Set<st
     result
 }
 
-/// The titles of the commits up to `old` that aren't safe anywhere, or nothing if their work is.
-priv fn lost_titles(repo: Repo, origin: Origin, safe: Vec<str>, old: Branch) -> Vec<str> needs { std.sys.Process } fails { Trouble } {
-    let missing = [c.clone() for c in only_in(repo, safe, old.commit, ["--format=%at %ae%n%ae %s"])?.split("\0") if !c.is_empty()]
-    if missing.is_empty() { return [] }
-    let now = [b.commit.clone() for b in origin.branches if b.name == old.name]
+/// The notice about the commits up to `old`, or nothing if they or their work are safe.
+priv fn describe_loss(repo: Repo, origin: Origin, safe: Vec<str>, agents: Vec<Agent>, old: Branch) -> Option<Notice> needs { std.sys.Process } fails { Trouble } {
+    let missing = [c.clone() for c in only_in(repo, safe, old.commit, ["--format=%at%n%ae%n%h%n%s"])?.split("\0") if !c.is_empty()]
+    if missing.is_empty() { return .None }
+    let files = dropped_files(repo, safe, old.commit)?
     // Squashed work has other commits, but merging the old ones would change nothing.
-    if now.any({ tip => adds_nothing(repo, tip, old.commit)? }) || was_in_main(repo, old.commit, dropped_files(repo, safe, old.commit)?)? { return [] }
-    // A rebase or an amend makes a new commit by the same author. The title is the same, or else the time is.
-    // Two agents can commit in the same second, so the time only counts on this branch.
-    let titles = new_since(repo, old.commit, safe, "%ae %s")?
-    let times = if now.is_empty() { Set.new() } else { new_since(repo, old.commit, now, "%at %ae")? }
-    let lost: Vec<str> = []
+    let now = [b.commit.clone() for b in origin.branches if b.name == old.name]
+    if now.any({ tip => adds_nothing(repo, tip, old.commit)? }) { return .None }
+    // The branch may have started again from a main that has the work and isn't here yet.
+    let mains = now.clone()
+    mains.push(repo.main.clone())
+    if !origin.main.is_empty() { mains.push(origin.main.clone()) }
+    if was_in(repo, mains, old.commit, files)? { return .None }
+    // Copies keep the author, the time and the title. On the branch itself, a new version may have only
+    // the same time or only the same title, as after an amend.
+    let copies = new_since(repo, old.commit, safe, "%at %ae %s")?
+    let versions = if now.is_empty() { Set.new() } else { new_since(repo, old.commit, now, "%at %ae%n%ae %s")? }
+    let titles: Vec<str> = []
     for c in missing {
-        let lines = c.lines()
-        if !times.contains(lines[0]) && !titles.contains(lines[1]) { lost.push(printable(after(lines[1], "${lines[1].split(" ")[0]} "))) }
+        let parts = c.split("\n")
+        let by = "${parts[0]} ${parts[1]}"
+        let title = parts[3].clone()
+        if copies.contains("$by $title") || versions.contains(by) || versions.contains("${parts[1]} $title") { continue }
+        titles.push(if title.is_empty() { parts[2].clone() } else { printable(title) })
     }
-    lost
+    if titles.is_empty() { return .None }
+    .Some(forced_notice(repo, agents, old, titles, files))
 }
 
-priv fn describe_forced(repo: Repo, agents: Vec<Agent>, old: Branch, titles: Vec<str>, files: Vec<str>) -> Notice {
+priv fn forced_notice(repo: Repo, agents: Vec<Agent>, old: Branch, titles: Vec<str>, files: Vec<str>) -> Notice {
     let branch = printable(old.name)
     let (are, them) = if titles.len() == 1 { ("1 commit is", "it") } else { ("${titles.len()} commits are", "them") }
-    // A new branch changes nothing that anyone works on, and keeps Git from throwing the commits away.
-    let command = "git -C ${shell_quoted(repo.folder)} branch ${shell_quoted("${old.name}-before-push")} ${old.commit[0..12]}"
+    // A new branch changes nothing that anyone works on, and keeps Git from throwing the commits away. The
+    // ID in its name lets another loss on the same branch have one too.
+    let command = "git -C ${shell_quoted(repo.folder)} branch ${shell_quoted("${old.name}-before-push-${old.commit[0..7]}")} ${old.commit[0..12]}"
     if printable(command) != command { command = "" }
     Notice {
         kind: .LostWork

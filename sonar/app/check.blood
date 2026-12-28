@@ -472,13 +472,13 @@ pub fn watch(folder: str, scratch: str) needs { std.sys.Process, std.sys.Fs, std
             let folders = agents.clone()
             ask_origin(repo, mut origin)
             add_pushed(repo, mut origin, mut agents)
-            erased = notice_forced_pushes(repo, mut origin, agents) catch { Trouble { .. } => erased.clone() }
             // main's own edits aren't tested, but agents working in its folder can still lose them. An
             // empty snapshot means that Git couldn't save it, and that mustn't stop the check.
             folders.push(Agent { name: "", folder: repo.folder.clone(), snapshot: take_snapshot(repo, repo.folder, "--update") catch { Trouble { .. } => "" } })
             // If Git can't answer now, what was noticed earlier still stands.
             shared = add_mix_ups(repo, mut losses, folders, shared, now) catch { Trouble { .. } => shared.clone() }
             lost = notice_losses(repo, mut losses, folders, now) catch { Trouble { .. } => lost.clone() }
+            erased = notice_forced_pushes(repo, mut origin, losses, agents) catch { Trouble { .. } => erased.clone() }
             let work = "${repo.main} ${repo.branch} ${repo.here} ${repo.uncommitted} ${repo.test_command} ${repo.seconds} ${repo.order} ${none_match(repo, origin)} ${std.text.join(["${a.name} ${a.folder} ${a.snapshot} ${a.trouble}" for a in agents], " ")}"
             // Names can only change with the work, unlike ports.
             if work != checked {
