@@ -119,11 +119,19 @@ If someone runs `git checkout .`, `git stash` or `git reset --hard` in an agent'
 edits vanish, and nothing fails. While Sonar's screen is open it notices. Under **Noticed** it says whose
 edits are gone, from which files, and gives a command that brings them back. It doesn't run the command.
 
+The same goes for a whole folder deleted with unfinished work in it, say with `git worktree remove --force`
+or `rm -rf`. The command makes the folder again with the work in it, new files included. It starts on no
+branch, because the branch may have moved on or be in use elsewhere, so `next` says how to switch back.
+Ignored files, edits inside submodules and what was staged don't come back.
+
 - It can't tell who removed them, and also speaks up when an agent undoes its own edits.
 - If someone has changed those files since, the command does nothing and prints nothing.
 - It works on whole files. If a file goes back to an earlier edit, such as the staged one, Sonar says nothing.
 - It looks about once a second, but not during a check. It misses an edit that came and went in between.
-- It ignores new and renamed files that aren't committed, because agents delete their own all the time.
+- In a folder that still exists, it ignores new and renamed files that aren't committed, because agents delete their own all the time.
+- Sonar says nothing about a deleted folder if its files were committed on any branch since the last look,
+  or if the worktree is locked. Otherwise the notice stays until the work is back or in main, or until you
+  restart Sonar.
 - Git keeps the saved copy for about two weeks, unless someone runs `git gc --prune=now`.
 
 ## For agents
@@ -219,7 +227,7 @@ again. You can delete that folder at any time.
 | [check.blood](app/check.blood) | Runs the four steps in order, and repeats them when files change |
 | [ports.blood](app/ports.blood) | Notices agents that want the same port |
 | [panes.blood](app/panes.blood) | Asks Rex which pane each agent is in, and whether it needs you |
-| [lost.blood](app/lost.blood) | Notices when unfinished work disappears |
+| [lost.blood](app/lost.blood) | Notices when unfinished work, or the folder it was in, disappears |
 | [report.blood](app/report.blood) | The facts, as JSON |
 | [screen.blood](app/screen.blood) | Draws the facts |
 | [plans-block/init.lua](plans-block/init.lua) | The plans block. It's separate from the program and runs inside Rex |
