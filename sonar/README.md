@@ -126,6 +126,7 @@ The same goes for a whole folder deleted with unfinished work in it, say with `g
 or `rm -rf`. The command makes the folder again with the work in it, new files included. It starts on no
 branch, because the branch may have moved on or be in use elsewhere, so `next` says how to switch back if
 that's possible. Ignored files, edits inside submodules and what was staged don't come back.
+If several folders are gone, choose one with ↑ and ↓ to see its command.
 
 ![Before: search's folder was deleted and Sonar only says all clear. After: it says which unfinished work went with it, with the command that brings the folder back.](demo/deleted-folder.png)
 

@@ -63,7 +63,7 @@ priv fn Screen.tell_rex(mut s: Screen) {
 
 /// Chooses the agent `steps` further down the list, or the first one if nothing is chosen.
 priv fn Screen.move_by(mut s: Screen, steps: u64) {
-    let order = in_order(s.report)
+    let order = choices(s.report)
     let next: u64 = 0
     for i in 0..order.len() { if order[i] == s.selected { next = (i + steps) % order.len() } }
     s.selected = order[next].clone()
@@ -92,7 +92,7 @@ priv fn Screen.catch_up(mut s: Screen) {
     s.tell_rex()
     s.unread.clear()
     s.unread.push_str(lines[lines.len() - 1])
-    let order = in_order(s.report)
+    let order = choices(s.report)
     if !s.chosen { s.selected = if order.is_empty() { "" } else { order[0].clone() } }
 }
 
@@ -102,7 +102,7 @@ impl batatui.Application for Screen {
         draw(s.report, s.selected, s.tick, ((now.ns - s.since.ns) / 1000000000).to_u64(), mut frame.buffer)
     }
     fn on_event(mut s: Self, event: batatui.Event, area: batatui.Rect) -> batatui.Action {
-        let order = in_order(s.report)
+        let order = choices(s.report)
         let count = order.len()
         let at: u64 = 0
         for i in 0..count { if order[i] == s.selected { at = i } }
