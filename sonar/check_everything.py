@@ -293,7 +293,8 @@ class Shop(InShop):
         # In a big repo, making and deleting every file for each run takes longer than the tests.
         self.fix_the_clash()
         seen = pathlib.Path(self.root, "seen")
-        self.set_tests(f"echo $(pwd) $(ls -i search.py) >> {seen}")
+        # No agent edits .gitignore. The time it last changed is there because a new file can get an old one's number.
+        self.set_tests(f"python3 -c 'import os; f = os.stat(\".gitignore\"); print(os.getcwd(), f.st_ino, f.st_ctime_ns)' >> {seen}")
         self.sonar()
         runs = seen.read_text().splitlines()
         self.assertGreater(len(runs), 3)
