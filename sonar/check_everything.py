@@ -1,12 +1,22 @@
 """Runs the built ./sonar against real Git repositories, a fake Rex, and a real one if it's installed.
 
     blood build sonar.main -o ./sonar && python3 check_everything.py
+
+PART=1/3 runs the first third, so that several computers can share the work.
 """
 import concurrent.futures, contextlib, json, os, pathlib, pty, re, shutil, signal, socket, subprocess, sys, tempfile, threading, time, unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SONAR = HERE + "/sonar"
 ASK = "--autostart=false"  # Sonar passes this so that asking about panes never starts a Rex server.
+
+
+def load_tests(loader, suites, pattern):
+    """unittest calls this to ask which tests to run. Every third one, say, spreads the slow ones out."""
+    part, of = map(int, os.environ.get("PART", "1/1").split("/"))
+    if not 1 <= part <= of:
+        raise ValueError(f"There's no part {part} of {of}")
+    return unittest.TestSuite([test for suite in suites for test in suite][part - 1::of])
 
 
 class RealRex:
