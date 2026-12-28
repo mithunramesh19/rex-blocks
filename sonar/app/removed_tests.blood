@@ -1,0 +1,45 @@
+// Fast tests of which removed tests Sonar puts back.
+namespace sonar
+
+test "a test file is one with test or spec as a word in its path" {
+    for path in ["test_shop.py", "shop_test.go", "shop.spec.ts", "ShopTest.java", "spec/shop.rb", "a/__tests__/shop.js", "tests/shop.rs", "HTTPTest.java", "test1.py"] { assert is_test(path) }
+    for path in ["latest.py", "contest/shop.py", "inspector.ts", "shop.py", "attestation_file.go"] { assert !is_test(path) }
+}
+/// What Git prints for a file with these lines, each with its sign.
+priv fn diff_of(file: str, deleted: bool, lines: Vec<str>) -> str {
+    let old = lines.count { l => l.starts_with("-") }
+    let new = lines.len() - old
+    let heading = if deleted { "deleted file mode 100644\n" } else { "" }
+    "diff --git a/$file b/$file\n${heading}index 1..2 100644\n--- a/$file\n+++ ${if deleted { "/dev/null" } else { "b/$file" }}\n@@ -1,$old +1,$new @@\n${std.text.join(lines, "\n")}\n"
+}
+test "only tests that were taken out and are nowhere else are put back" {
+    let gone = diff_of("test_shop.py", false, ["-def test_limit():", "-", "-    assert refund(5, 3) is None"])
+    let guard = diff_of("shop.py", false, ["-    if amount > paid: return None"])
+    let ours: Vec<str> = ["test_shop.py"]
+    assert removed_tests(edits_in("$guard$gone")) == ours
+    // Changed, not taken out.
+    assert removed_tests(edits_in(diff_of("test_shop.py", false, ["-    assert limit == 3", "+    assert limit == 5"]))).is_empty()
+    // Moved.
+    assert removed_tests(edits_in("$gone${diff_of("test_limits.py", false, ["+def test_limit():", "+    assert refund(5, 3) is None"])}")).is_empty()
+    // The code is gone too. A file that the tests don't name makes no difference.
+    let whole = diff_of("test_shop.py", true, ["-from shop import refund", "-def test_limit(): refund(5, 3)"])
+    assert removed_tests(edits_in("$whole${diff_of("shop.py", true, ["-def refund(): pass"])}")).is_empty()
+    assert removed_tests(edits_in("$whole${diff_of("notes.py", true, ["-x = 1"])}")) == ours
+    // Names that are written in two ways, are short, or are the folder's.
+    for (code, test_file) in [("rate-limit.js", "rate-limit.test.js"), ("rate_limit.go", "rate_limit_test.go"), ("RateLimit.java", "RateLimitTest.java"), ("db.py", "test_db.py")
+        ("refund/__init__.py", "test_refund.py"), ("refund/index.js", "refund.test.js")] {
+        assert removed_tests(edits_in("${diff_of(code, true, ["-code"])}${diff_of(test_file, true, ["-checks(5, 3)"])}")).is_empty()
+        // Its notes aren't what the test is about.
+        assert removed_tests(edits_in("${diff_of("$code.md", true, ["-notes"])}${diff_of(test_file, true, ["-checks(5, 3)"])}")).len() == 1
+    }
+    // The test got a longer name, and other lines.
+    let renamed = diff_of("test_shop_total.py", false, ["+from shop import total"]).replace("index 1", "new file mode 100644\nindex 1")
+    assert removed_tests(edits_in("$whole$renamed")).is_empty()
+    // Another new test has the same braces and setup, but not the same checks.
+    let common: Vec<str> = ["-}", "-}", "-}", "-checkLimit(5, 3)"]
+    assert removed_tests(edits_in("${diff_of("shop_test.go", false, common)}${diff_of("parse_test.go", false, ["+}", "+checkParse(1)"])}")).len() == 1
+    // A line of a test that looks like one of Git's headings.
+    assert removed_tests(edits_in(diff_of("test_shop.py", false, ["--- a/other.py", "-diff --git a/x b/x"]))) == ours
+    // A changed permission has no lines.
+    assert removed_tests(edits_in("diff --git a/test_shop.py b/test_shop.py\nold mode 100644\nnew mode 100755\n")).is_empty()
+}

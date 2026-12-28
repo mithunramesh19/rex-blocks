@@ -81,8 +81,18 @@ screen.
 - `SharedFolder`: more than one agent works in this folder. Move to a worktree of your own before you change files. Sonar
   counts Rex panes that report a status, as Claude Code's do. It can't see subagents, because they share a
   pane, or agents outside Rex.
+  - If the branch was switched while files had unfinished changes, `files` names those and `command` switches
+    back. The notice stays until someone switches back, or the files have no changes left. Once they're
+    committed on the other branch, it names the commit, until the next one.
+  - If a commit left nothing unfinished behind and took in more than one file, `files` names what's in it. The notice ends with
+    the next commit. Sonar can't tell whose files they are, so it also names a commit in which one agent
+    finished work of its own.
+  - Both need the screen or `sonar watch`, and are only noticed while more than one agent is there.
 - `SameNumber` and `SameName`: new `files` that Git keeps side by side, but that take one number or are one
   file on a Mac. Rename your own.
+- `RemovedTest`: this agent took tests out of `files`, and its work fails them. If nobody asked you to change
+  what they check, put them back and fix your code.
+- `SharedDatabase`: programs of these agents have the same database open. Use one of your own if you can, and never empty or delete the shared one.
 - `LostWork`: `files` lost unfinished edits or commits, and `command`, unless it's empty, brings them back. **Ask the person before you run
   it.** `sonar --json` checks once and has nothing to compare with, so only the screen and `sonar watch`
   can notice a loss.
@@ -130,6 +140,20 @@ looks whether both files are left. If Git can't merge a pair, that pair is a cla
 too. With more than two agents, each is merged with the first only. One example is shown for the same agents,
 even if more of their files collide.
 
+### How it notices a removed test
+
+For each agent that passes alone, Sonar looks for test files that it deleted or only took lines out of. A test file has
+`test`, `tests`, `spec` or `specs` as a word in its path. Sonar puts main's version back in its own copy and runs your
+test command on that. A failure counts if it happens twice and main still passes.
+
+- That costs one more test run for such an agent, or three if the tests fail. Later checks remember the result,
+  unless the tests ran out of time.
+- If most of the lines are now in another test file, or a new one has the old one's name and more, the tests were
+  moved and Sonar says nothing. The same goes if the agent also deleted a code file whose name is in the tests.
+- It doesn't notice a test that was changed or set to be skipped, or one taken out of a file where the agent
+  also added a line. That includes Rust tests beside the code they test. It also misses test files over 1 MB.
+- It can't tell whether you asked for the change.
+
 ### How it notices a shared port
 
 Sonar asks `lsof` which programs in your agents' folders use the network. Macs have it. On Linux you may
@@ -149,6 +173,22 @@ The screen and `sonar watch` don't look during a test run. After each look they 
 for at least 1 second and at most 30. That's about once a second in a small repo, and every 7 seconds with 12
 agents on Kubernetes. With slow tests, a notice can come late,
 or stay after the server has stopped.
+
+### How it notices a shared database
+
+Sonar asks `lsof` what the programs started in your agents' folders have open, whenever it looks for shared ports.
+It remembers what it saw for 30 seconds, so agents that take turns are noticed too. At least one of them has to be
+able to write.
+
+- **SQLite:** the same file, ending in `.db`, `.db3`, `.sqlite` or `.sqlite3`. Files in hidden folders and in
+  `Library` on a Mac don't count, because agents that run the same tool share those. Tools that keep them elsewhere are noticed.
+- **PostgreSQL:** the same database on the same port. PostgreSQL shows a database's name in the title of the process
+  for each connection, and `ps` lists those. Sonar never connects, and keeps nothing from that list except the database's name. Two
+  servers on one port, at different addresses, look like one.
+- It misses connections through a Unix socket (`psql` without `-h`), a server on another computer or in
+  Docker, names with a space (the server's name too), and PostgreSQL with `update_process_title` turned off.
+- It misses a program that opens the database only for a moment between two looks, and other databases such as MySQL and Redis.
+- It doesn't say so when it can't tell.
 
 ### How it notices lost work
 
@@ -209,7 +249,10 @@ each other's plan.
 | [check.blood](app/check.blood) | Runs the six steps in order, and repeats them when files change |
 | [ports.blood](app/ports.blood) | Notices agents that want the same port |
 | [filenames.blood](app/filenames.blood) | Notices new files that Git keeps, but that can't live together |
+| [removed.blood](app/removed.blood) | Notices tests that an agent took out and its work fails |
+| [databases.blood](app/databases.blood) | Notices agents that use one database |
 | [panes.blood](app/panes.blood) | Asks Rex which pane each agent is in, and whether it needs you |
+| [shared.blood](app/shared.blood) | Notices a switched branch, or a commit that took in everything, in a folder that agents share |
 | [lost.blood](app/lost.blood) | Notices when unfinished work, or the folder it was in, disappears |
 | [dropped.blood](app/dropped.blood) | Notices commits that went missing from a branch, and main moving back |
 | [report.blood](app/report.blood) | The facts, as JSON |

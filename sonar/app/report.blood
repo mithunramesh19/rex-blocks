@@ -104,7 +104,7 @@ pub struct Scan {
 }
 
 @derive(std.Json, Eq, Copy)
-pub enum Sign { LostWork, SamePort, SharedFolder, SameNumber, SameName }
+pub enum Sign { LostWork, SamePort, SharedFolder, SameNumber, SameName, RemovedTest, SharedDatabase }
 
 /// Something Sonar saw that may matter, though Git and the tests didn't prove anything broken, and
 /// someone may have meant it. So it never changes the verdict, the exit code or who fits.

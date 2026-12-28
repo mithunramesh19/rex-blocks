@@ -1,0 +1,129 @@
+// Notices agents that use one database at the same time. Each one's code can be fine: checkout runs its
+// migration, and pricing's server finds the tables changed.
+//
+// It asks the computer which files and connections the programs in the agents' folders have open. SQLite
+// is a file. PostgreSQL shows the name of the database for each connection in its list of processes.
+namespace sonar
+
+/// A database that an agent's program has open. PostgreSQL's have a port, and SQLite's have a file. `id`
+/// tells apart two files with one path, which agents in sandboxes of their own can have.
+priv struct Use { agent: str, name: str, port: str = "", file: str = "", id: str = "", writes: bool = true }
+
+/// What earlier looks found, each with when to forget it, in seconds since 1970.
+pub struct SeenDatabases { uses: Map<str, (Use, u64)> = Map.new() }
+
+/// How long to remember a use. Many programs open a database only for a moment, and each at another one.
+priv const REMEMBER_FOR: u64 = 30
+
+/// The programs that run in the agents' folders, as "process ID" and "agent".
+priv fn programs_in(list: str, agents: Vec<Agent>) -> Map<str, str> {
+    let result: Map<str, str> = Map.new()
+    let pid = ""
+    for line in list.lines() {
+        if line.starts_with("p") { pid = after(line, "p") }
+        if line.starts_with("n") { if agent_at(after(line, "n"), agents) is .Some(i) { result.insert(pid.clone(), agents[i].name.clone()) } }
+    }
+    result
+}
+
+/// Whether this is the file of a database that a project could be using. Tools keep their own in hidden
+/// folders, and agents that run the same tool share those: ~/.codex, ~/.cache or, on a Mac, ~/Library.
+priv fn is_project_file(path: str, agents: Vec<Agent>) -> bool {
+    let endings: Vec<str> = [".db", ".db3", ".sqlite", ".sqlite3"]
+    if !endings.any({ e => path.ends_with(e) }) { return false }
+    // Agents' folders are often in a hidden one themselves, such as .claude/worktrees.
+    let inside = if agent_at(path, agents) is .Some(i) { after(path, agents[i].folder) } else { path.clone() }
+    !inside.contains("/.") && !inside.contains("/Library/")
+}
+
+/// The name of the database at the other end of a connection such as "127.0.0.1:39948->127.0.0.1:5432".
+/// PostgreSQL calls its side "postgres: USER DATABASE 127.0.0.1(39948) idle", and some put a name for the
+/// server first, as in "postgres: 16/main: USER ...". With more words, a name has a space in it. Then it's
+/// unclear which part is the database, so there's no answer.
+priv fn postgres_database(connection: str, postgres: str) -> str {
+    let ours = connection.split("->")[0].split(":")
+    let client = "(${ours[ours.len() - 1]})"
+    for line in postgres.lines() {
+        let words = line.split_whitespace()
+        if words.find_index({ w => w.ends_with(client) }) is .Some(at) {
+            // A copy of the whole server has no database, only the word walsender and a user.
+            return if words[1] == "walsender" { "" } else if at == 3 || (at == 4 && words[1].ends_with(":")) { words[at - 1].clone() } else { "" }
+        }
+    }
+    ""
+}
+
+/// The databases that these programs have open, from lsof's list and PostgreSQL's processes. For each file,
+/// lsof says how it's open (a), its disk (D) and number there (i), and then its name (n).
+priv fn uses_in(list: str, programs: Map<str, str>, postgres: str, agents: Vec<Agent>) -> Vec<Use> {
+    let result: Vec<Use> = []
+    let agent = ""
+    let writes = false
+    let id = ""
+    for line in list.lines() {
+        if line.starts_with("p") { agent = programs.lookup(after(line, "p")) ?? "" }
+        if line.starts_with("f") { writes = false; id = "" }
+        if line.starts_with("a") { writes = line == "au" || line == "aw" }
+        if line.starts_with("D") || line.starts_with("i") { id.push(line) }
+        if !line.starts_with("n") || agent.is_empty() { continue }
+        let name = after(line, "n")
+        if name.contains("->") {
+            let database = postgres_database(name, postgres)
+            let parts = name.split(":")
+            if !database.is_empty() { result.push(Use { agent: agent.clone(), name: printable(database), port: parts[parts.len() - 1].clone() }) }
+        } else if is_project_file(name, agents) {
+            result.push(Use { agent: agent.clone(), name: printable(std.path.file_name(name) ?? name), file: printable(name), id: id.clone(), writes })
+        }
+    }
+    result
+}
+
+/// One notice for each database that two or more agents have open, if any of them can write to it.
+priv fn shared_databases(uses: Vec<Use>, agents: Vec<Agent>) -> Vec<Notice> {
+    let groups: Map<str, Vec<Use>> = Map.new()
+    for u in uses { groups.push_entry("${u.name}\n${u.port}\n${u.file}\n${u.id}", u.clone()) }
+    let result: Vec<Notice> = []
+    for key in groups.keys_view() {
+        let group = groups.lookup(key) ?? []
+        // In the report's order, so that a program that starts again doesn't change the notice.
+        let who = [a.name.clone() for a in agents if group.any({ u => u.agent == a.name })]
+        if who.len() < 2 || !group.any({ u => u.writes }) { continue }
+        let file = group[0].file
+        let database = if file.is_empty() { "the PostgreSQL database ${group[0].name} on port ${group[0].port}" } else { "the database in $file" }
+        result.push(Notice {
+            kind: .SharedDatabase, agents: who.clone(), label: "database ${group[0].name}", files: if file.is_empty() { [] } else { [file.clone()] }
+            reason: "${names(who)} are using $database. If one changes its tables or data, that changes for all of them."
+            next: "Unless they're meant to share it, ${names(who)} should each use a database of their own, and leave this one as it is."
+        })
+    }
+    result.sort_by_key { n => n.reason.clone() }
+    result
+}
+
+/// Every database that agents share now, or used one after the other a moment ago if `seen` has earlier looks.
+pub fn notice_databases(agents: Vec<Agent>, mut seen: SeenDatabases) -> Vec<Notice> needs { std.sys.Process, std.sys.Clock } {
+    let now = wall_seconds()
+    let uses: Map<str, (Use, u64)> = Map.new()
+    for key in seen.uses.keys_view() { if seen.uses.lookup(key) is .Some(old) { if now < old.1 { uses.insert(key.clone(), old.clone()) } } }
+    for u in open_databases(agents) { uses.insert("${u.agent}\n${u.name}\n${u.port}\n${u.file}\n${u.id}\n${u.writes}", (u.clone(), now + REMEMBER_FOR)) }
+    seen.uses = uses
+    shared_databases([u.0.clone() for u in seen.uses.values_view()], agents)
+}
+
+priv fn open_databases(agents: Vec<Agent>) -> Vec<Use> needs { std.sys.Process } {
+    let programs = programs_in(answer_of(["lsof", "-nP", "-w", "-d", "cwd", "-F", "pn"]), agents)
+    if programs.len() < 2 { return [] }
+    let ids = std.text.join([p.clone() for p in programs.keys_view()], ",")
+    let list = answer_of(["lsof", "-nP", "-w", "-p", "$ids", "-F", "pfanDi"])
+    let processes = if list.contains("->") { answer_of(["ps", "-axwwo", "args="]) } else { "" }
+    uses_in(list, programs, std.text.join([l.clone() for l in processes.lines() if l.starts_with("postgres: ")], "\n"), agents)
+}
+
+/// What a command prints, or nothing if it can't run. Lsof fails even for small gaps, such as programs it
+/// may not look at, so that isn't checked. Without the locale, it spells out the letters that aren't English.
+priv fn answer_of(command: Vec<str>) -> str needs { std.sys.Process } {
+    let args: Vec<str> = ["LC_ALL=C.UTF-8"]
+    args.append_cloned(command)
+    let done = run_for(3, "env", args, "/", false) catch { Trouble { .. } => { return "" } }
+    done.output
+}
