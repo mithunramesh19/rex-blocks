@@ -2,7 +2,7 @@
 
     blood build sonar.main -o ./sonar && python3 check_everything.py
 """
-import contextlib, json, os, pathlib, pty, shutil, signal, subprocess, tempfile, time, unittest
+import concurrent.futures, contextlib, json, os, pathlib, pty, shutil, signal, subprocess, tempfile, threading, time, unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SONAR = HERE + "/sonar"
@@ -85,7 +85,7 @@ class FakeRex:
         self.test.addCleanup(self.close_sonar)
 
     def screen(self):
-        """Everything drawn so far, which is enough to look for words."""
+        """Terminal output accumulated since the last reset."""
         os.set_blocking(self.terminal, False)
         try:
             while True:
@@ -106,7 +106,7 @@ class FakeRex:
             self.terminal = None
 
 
-class Shop(unittest.TestCase):
+class InShop(unittest.TestCase):
     """Each test gets its own copy of the demo shop, where pricing and checkout clash."""
 
     def setUp(self):
@@ -150,24 +150,30 @@ class Shop(unittest.TestCase):
         self.assertEqual(done.returncode, code, done.stdout + done.stderr)
         return json.loads(done.stdout) if done.stdout else done.stderr
 
+    def kinds(self, report):
+        return [(p["kind"], p["agents"]) for p in report["problems"]]
+
     def fix_the_clash(self):
         """pricing brings the old name back beside the new one."""
         with open(self.shop + "/pricing/prices.py", "a") as f:
             f.write("\n\ndef total(items):\n    return total_cents(items) // 100\n")
 
+
+class Shop(InShop):
     def test_finds_a_clash_git_cannot_see(self):
         report = self.sonar("pricing", code=1)
-        self.assertEqual((report["verdict"], report["clash"], report["you"]), ("Clash", ["checkout", "pricing"], "pricing"))
-        self.assertEqual(report["conflict_files"], [])
+        self.assertEqual((report["verdict"], report["you"]), ("Clash", "pricing"))
+        [clash] = report["problems"]
+        self.assertEqual((clash["kind"], clash["agents"], clash["conflict_files"]), ("Clash", ["checkout", "pricing"], []))
+        self.assertIn("what checkout changed", report["next"])
         self.assertEqual({a["alone"] for a in report["agents"]}, {"Passes"})
-        self.assertIn("cannot import name 'total'", "\n".join(report["evidence"]))
+        self.assertIn("cannot import name 'total'", "\n".join(clash["evidence"]))
 
     def test_leaves_the_agents_work_alone(self):
+        self.sh("git add prices.py", "pricing")  # a staged change has to survive too
         def state():
-            files = {}
-            for agent in ("main", "pricing", "checkout", "search"):
-                self.sh("git add prices.py", agent)  # a staged change has to survive too
-                files[agent] = self.sh("git status --porcelain; git diff; git diff --cached; git ls-files -s", agent)
+            files = {agent: self.sh("git status --porcelain; git diff; git diff --cached; git ls-files -s", agent)
+                     for agent in ("main", "pricing", "checkout", "search")}
             return files, self.sh("git for-each-ref; git worktree list")
         before = state()
         self.sonar(code=1)
@@ -195,96 +201,23 @@ class Shop(unittest.TestCase):
         self.edit("checkout", "test_shop.py", "13", "15")
         report = self.sonar(code=1)
         self.assertEqual(report["verdict"], "Clash")
-        self.assertIn("test_shop.py", report["conflict_files"])
+        self.assertIn("test_shop.py", report["problems"][0]["conflict_files"])
 
     def test_sets_aside_an_agent_that_fails_alone(self):
         self.edit("pricing", "prices.py", "* 100", "* 99")
         report = self.sonar(code=1)
-        self.assertEqual((report["verdict"], report["clash"]), ("NotReady", []))
+        self.assertEqual((report["verdict"], self.kinds(report)), ("NotReady", [("Fails", ["pricing"])]))
         self.assertEqual({a["name"]: a["alone"] for a in report["agents"]}, {"pricing": "Fails", "checkout": "Passes", "search": "Passes"})
-
-    def use_the_new_name(self):
-        """search calls the function that so far exists only in pricing's folder."""
-        self.fix_the_clash()
-        self.edit("search", "test_shop.py", "import total", "import total_cents")
-        self.edit("search", "test_shop.py", 'total(["tea", "mug"]), 13', 'total_cents(["tea", "mug"]), 1300')
-
-    def test_names_whose_work_an_agent_is_waiting_for(self):
-        self.use_the_new_name()
-        report = self.sonar("search", code=1)
-        self.assertEqual({a["name"]: (a["alone"], a["needs"]) for a in report["agents"]},
-            {"search": ("Fails", ["pricing"]), "checkout": ("Passes", []), "pricing": ("Passes", [])})
-        self.assertEqual({a["name"]: a["merge_first"] for a in report["agents"]}["search"], ["pricing"])
-        self.assertEqual(report["verdict"], "NotReady")
-        self.assertIn("search fails alone but passes with pricing. Merge pricing first.", report["summary"])
-        self.assertNotIn("without anyone else's work", report["summary"])
-
-    def test_follows_a_chain_of_waiting_agents(self):
-        self.use_the_new_name()
-        # "a" needs search's new function, which needs pricing's. Sonar looks at "a" before search.
-        with open(self.shop + "/search/search.py", "a") as f:
-            f.write("\n\ndef cost(word):\n    from prices import total_cents\n    return total_cents(search(word))\n")
-        self.sh("git worktree add -q -b a ../a")
-        pathlib.Path(self.shop, "a/test_cost.py").write_text(
-            "import unittest\nfrom search import cost\n\n\nclass Cost(unittest.TestCase):\n    def test_cost(self):\n        self.assertEqual(cost('mug'), 900)\n")
-        report = self.sonar(code=1)
-        self.assertEqual({a["name"]: a["needs"] for a in report["agents"]}, {"a": ["pricing", "search"], "checkout": [], "pricing": [], "search": ["pricing"]})
-        self.assertIn("Merge pricing, then search first.", report["summary"])
-
-    def test_does_not_blame_waiting_when_an_agent_is_broken(self):
-        self.use_the_new_name()
-        self.sh("git worktree add -q -b wrong ../wrong")
-        self.edit("wrong", "test_shop.py", "13", "14")
-        report = self.sonar(code=1)
-        self.assertEqual({a["name"]: a["needs"] for a in report["agents"]}, {"checkout": [], "pricing": [], "search": ["pricing"], "wrong": []})
-        self.assertTrue(next(a for a in report["agents"] if a["name"] == "wrong")["needs_checked"])
-        self.assertIn("wrong fails without anyone else's work.", report["summary"])
-        self.assertIn("13 != 14", "\n".join(report["evidence"]))  # not search's missing name
-
-    def use_marker_agents(self, *names):
-        """Replaces the shop's agents with ones that each add one file, named after the agent."""
-        for agent in ("pricing", "checkout", "search"):
-            self.sh(f"git worktree remove --force ../{agent}")
-        for agent in names:
-            self.sh(f"git worktree add -q -b {agent} ../{agent}")
-            pathlib.Path(self.shop, agent, agent).write_text("")
-
-    def test_only_gives_a_merge_order_that_passes_at_each_step(self):
-        self.use_marker_agents("a", "b", "c", "web")
-        # a and b break main unless c is there too (issue 37). In the second case web needs c as
-        # well, so the whole group passes and only the step in the middle breaks.
-        for needs in (["a", "b"], ["a", "b", "c"]):
-            with self.subTest(needs=needs):
-                has_all = " && ".join(f"test -f {n}" for n in needs)
-                self.set_tests(f"if test -f web; then {has_all}; else test ! -f a || test ! -f b || test -f c; fi")
-                report = self.sonar("web", code=1)
-                web = report["agents"][3]
-                self.assertEqual((web["name"], web["needs"], web["merge_first"]), ("web", needs, []))
-                self.assertIn(f"But merging {', then '.join(needs)} first would break main on the way.", report["summary"])
-                self.assertNotIn("Merge a", report["summary"])
-
-    def test_orders_merges_by_need_and_not_by_name(self):
-        self.use_marker_agents("a", "m", "z")
-        self.set_tests("(test ! -f a || test -f m) && (test ! -f m || test -f z)")  # a needs m, and m needs z
-        report = self.sonar(code=1)
-        self.assertEqual({a["name"]: a["merge_first"] for a in report["agents"]}, {"a": ["z", "m"], "m": ["z"], "z": []})
-        self.assertIn("a fails alone but passes with z and m. Merge z, then m first.", report["summary"])
-
-    def test_reports_a_clash_before_anyone_waiting(self):
-        self.edit("search", "test_shop.py", "from prices import total", "from checkout import receipt\nfrom prices import total")
-        report = self.sonar(code=1)
-        self.assertEqual((report["verdict"], report["clash"]), ("Clash", ["checkout", "pricing"]))
-        self.assertEqual({a["name"]: (a["alone"], a["needs"], a["needs_checked"]) for a in report["agents"]}["search"], ("Fails", [], False))
 
     def test_says_when_an_agent_conflicts_with_main(self):
         self.edit("main", "search.py", "if word in name", "if word in name.lower()")
         self.sh("git commit -qam 'Search in lower case'")
         report = self.sonar(code=1)
         self.assertEqual({a["name"]: a["alone"] for a in report["agents"]}["search"], "Conflicts")
-        self.assertEqual((report["verdict"], report["conflict_files"]), ("Clash", []))  # the clash comes first
+        self.assertEqual((report["verdict"], self.kinds(report)), ("Clash", [("Clash", ["checkout", "pricing"]), ("Conflicts", ["search"])]))
         self.fix_the_clash()
         report = self.sonar(code=1)
-        self.assertEqual((report["verdict"], report["conflict_files"]), ("NotReady", ["search.py"]))
+        self.assertEqual((report["verdict"], report["problems"][0]["conflict_files"]), ("NotReady", ["search.py"]))
         self.assertIn("Git can't combine search with main", report["summary"])
 
     def test_tells_apart_agents_whose_folders_share_a_name(self):
@@ -332,6 +265,77 @@ class Shop(unittest.TestCase):
         self.assertEqual(len(count.read_text().split()), 5)
         self.sonar(extra=["--fresh"])
         self.assertEqual(len(count.read_text().split()), 10)
+        self.set_tests(f"echo run >> {count}; true")  # another command could give another result
+        self.sonar()
+        self.assertEqual(len(count.read_text().split()), 15)
+
+    def test_agents_checking_at_once_share_one_run_at_a_time(self):
+        self.fix_the_clash()
+        count = pathlib.Path(self.root, "count")
+        # Like a fixed port, the folder can only be taken by one test run. A second run would fail.
+        self.set_tests(f"mkdir {self.root}/port && sleep 0.2 && echo run >> {count} && rmdir {self.root}/port")
+        agents = ["main", "pricing", "checkout", "search"]
+        with concurrent.futures.ThreadPoolExecutor(len(agents)) as pool:
+            reports = list(pool.map(self.sonar, agents))
+        self.assertEqual({r["verdict"] for r in reports}, {"Clear"})
+        self.assertEqual(len(count.read_text().split()), 5)  # as many as one Sonar needs
+
+    def test_fresh_ignores_a_run_that_was_already_going(self):
+        self.fix_the_clash()
+        compiler, port, ready = pathlib.Path(self.root, "compiler"), self.root + "/port", self.root + "/ready"
+        compiler.write_text("broken\n")
+        # Reads the compiler first, so that a slow run keeps its old answer. As above, runs can't overlap.
+        self.set_tests(f"mkdir {port} || exit 1; read -r c < {compiler}; touch {ready}; sleep 1; rmdir {port}; test $c = ok")
+        old = subprocess.Popen([SONAR, "--json"], cwd=self.shop + "/main", env=self.env, stdout=subprocess.DEVNULL)
+        self.wait_until(lambda: os.path.exists(ready), "the tests never started")
+        compiler.write_text("ok\n")
+        self.assertEqual(self.sonar(extra=["--fresh"])["verdict"], "Clear")
+        # Its first try failed, but it repeats failures, and by then the compiler works.
+        self.assertEqual(old.wait(), 0)
+
+    def test_fresh_is_not_undone_by_a_check_that_was_already_going(self):
+        self.fix_the_clash()
+        tool, tries = pathlib.Path(self.root, "tool"), pathlib.Path(self.root, "tries")
+        self.sh("touch only_here.py", "search")
+        # Only search needs the tool. Its second try is slow, so --fresh is waiting when that try fails.
+        self.set_tests(f"test -e only_here.py || exit 0; test -e {tool} && exit 0; echo try >> {tries}; test $(wc -l < {tries}) = 1 || sleep 1; exit 1")
+        old = subprocess.Popen([SONAR, "--json"], cwd=self.shop + "/main", env=self.env, stdout=subprocess.DEVNULL)
+        self.wait_until(lambda: tries.exists() and len(tries.read_text().split()) == 2, "the failure was never repeated")
+        tool.touch()
+        self.sonar(extra=["--fresh"])
+        old.wait()
+        self.assertEqual(self.sonar()["verdict"], "Clear")
+
+    def test_the_next_agent_waits_until_an_interrupted_run_has_stopped(self):
+        self.fix_the_clash()
+        started = self.root + "/started"
+        # The first run hangs until it's interrupted. Any other run fails if that one is still going.
+        self.set_tests(f"test -e {started} || {{ touch {started}; sleep 49.123; }}; ! pgrep -f '^sleep 49.123'")
+        first = subprocess.Popen([SONAR, "--json"], cwd=self.shop + "/search", env=self.env, stdout=subprocess.DEVNULL)
+        self.wait_until(lambda: self.running("^sleep 49.123"), "the tests never started")
+        with concurrent.futures.ThreadPoolExecutor(1) as pool:
+            second = pool.submit(self.sonar, "checkout")
+            time.sleep(0.5)  # long enough to reach the lock
+            self.assertFalse(second.done())
+            first.send_signal(signal.SIGINT)
+            self.assertEqual(second.result()["verdict"], "Clear")
+        first.wait()
+
+    def test_watch_says_when_it_cannot_lock(self):
+        os.mkdir(self.shop + "/main/.git/sonar.lock")
+        watch = subprocess.Popen([SONAR, "watch"], cwd=self.shop + "/main", env=self.env, stdout=subprocess.PIPE, text=True)
+        try:
+            reports = [json.loads(watch.stdout.readline()) for _ in range(2)]
+            self.assertEqual([r["verdict"] for r in reports], ["Testing", "CouldNotCheck"])
+            self.assertIn("sonar.lock", reports[1]["summary"])
+            os.rmdir(self.shop + "/main/.git/sonar.lock")
+            while reports[-1]["verdict"] in ("CouldNotCheck", "Testing"):
+                reports.append(json.loads(watch.stdout.readline()))
+            self.assertEqual(reports[-1]["verdict"], "Clash")
+        finally:
+            watch.terminate()
+            watch.wait()
+            watch.stdout.close()
 
     def test_stops_whatever_the_tests_started(self):
         self.set_tests("sleep 47.123 & true")
@@ -353,17 +357,193 @@ class Shop(unittest.TestCase):
         self.sh("git commit -qam oops")
         self.assertEqual(self.sonar(code=1)["verdict"], "MainBroken")
 
+    def test_blames_nobody_when_the_tests_give_no_answer(self):
+        self.sh("git config sonar.timeout 1")
+        for command, words in (("pytset", "couldn't start"), ("exit 125", "couldn't run"), ("kill -9 $$", "stopped the tests"), ("exit 129", "interrupted"), ("exit 130", "interrupted"), ("echo waiting; sleep 46.123", "limit is 1 seconds")):
+            with self.subTest(command=command):
+                self.set_tests(command)
+                report = self.sonar(code=2)
+                self.assertEqual((report["verdict"], self.kinds(report)), ("CouldNotCheck", [("CouldNotCheck", [])]))
+                self.assertIn(words, report["summary"])
+        self.assertEqual(report["problems"][0]["evidence"], ["waiting"])
+        self.assertEqual(self.running("^sleep 46.123"), [])
+
+    def test_a_stuck_agent_hides_nobody_else(self):
+        self.sh("git config sonar.timeout 5")
+        pathlib.Path(self.shop, "search/stuck").touch()
+        self.set_tests("test ! -e stuck || sleep 46.124; python3 -m unittest")
+        report = self.sonar(code=1)
+        self.assertEqual(self.kinds(report), [("Clash", ["checkout", "pricing"]), ("CouldNotCheck", ["search"])])
+        self.assertIn("limit is 5 seconds", report["problems"][1]["reason"])
+
+    def test_blames_nobody_when_only_the_combined_tests_hang(self):
+        self.fix_the_clash()
+        self.sh("git config sonar.timeout 3")
+        for agent in ("pricing", "search"):
+            pathlib.Path(self.shop, agent, "uses-" + agent).touch()
+        self.set_tests("test ! -e uses-pricing || test ! -e uses-search || sleep 46.126")
+        report = self.sonar(code=2)
+        self.assertEqual(report["verdict"], "CouldNotCheck")
+        self.assertNotIn("Fails", [a["alone"] for a in report["agents"]])
+
+    def test_a_missing_answer_is_not_remembered(self):
+        self.fix_the_clash()
+        self.set_tests(f"test -e {self.root}/docker-is-up || exit 125")
+        self.assertEqual(self.sonar(code=2)["verdict"], "CouldNotCheck")
+        pathlib.Path(self.root, "docker-is-up").touch()
+        self.assertEqual(self.sonar()["verdict"], "Clear")
+
+    def fail_runs(self, *numbers):
+        """The tests fail on these runs, counting from 1, and pass on all others."""
+        count = self.root + "/count"
+        self.set_tests(f"echo run >> {count}; ! echo ' {' '.join(map(str, numbers))} ' | grep -q \" $(wc -l < {count} | tr -d ' ') \" || {{ echo no network; exit 1; }}")
+
+    def test_blames_nobody_when_the_computer_changed(self):
+        # main passes, checkout passes, then everything fails, as when Docker stops.
+        self.fail_runs(*range(3, 20))
+        report = self.sonar("pricing", code=2)
+        self.assertEqual(self.kinds(report), [("CouldNotCheck", [])])
+        self.assertIn("something on this computer changed", report["summary"])
+        self.assertEqual({a["alone"] for a in report["agents"]}, {"Untested"})
+        self.assertIn("Don't change code", report["next"])
+        self.set_tests("true")
+        self.assertEqual(self.sonar()["verdict"], "Clear")
+
+    def test_forgets_that_main_failed_once_it_passes(self):
+        self.fail_runs(1, 2)
+        self.assertEqual(self.sonar(code=1)["verdict"], "MainBroken")
+        self.assertEqual(self.sonar()["verdict"], "Clear")
+
+    def test_a_failure_that_does_not_repeat_is_flaky(self):
+        self.fail_runs(5)  # everyone together, for the first time
+        for _ in range(2):  # it's still mentioned when the result is remembered
+            report = self.sonar()
+            self.assertEqual((report["verdict"], self.kinds(report)), ("Clear", [("Flaky", ["checkout", "pricing", "search"])]))
+        self.fail_runs(1)
+        pathlib.Path(self.root, "count").unlink()
+        self.assertEqual(self.kinds(self.sonar(extra=["--fresh"])), [("Flaky", ["main"])])
+
+    def exit_runs(self, codes):
+        """Like fail_runs, for exact exit codes. Other runs do the real tests."""
+        count = self.root + "/count"
+        cases = " ".join(f"{run}) exit {code};;" for run, code in codes.items())
+        self.set_tests(f"echo run >> {count}; case $(wc -l < {count} | tr -d ' ') in {cases} esac; python3 -m unittest")
+        return count
+
+    def test_blames_nobody_when_the_search_is_cut_short(self):
+        # Runs 1 to 7 are main, three agents, then everyone twice and main. Run 9 is a search step.
+        for run in (8, 9, 10):
+            with self.subTest(run=run):
+                pathlib.Path(self.exit_runs({run: 137})).unlink(missing_ok=True)
+                report = self.sonar(code=2, extra=["--fresh"])
+                self.assertEqual(self.kinds(report), [("CouldNotCheck", ["checkout", "pricing", "search"])])
+
+    def test_one_real_failure_is_not_enough(self):
+        for codes in ({2: 125, 3: 1}, {2: 1, 3: 125}):
+            with self.subTest(codes=codes):
+                pathlib.Path(self.exit_runs(codes)).unlink(missing_ok=True)
+                self.assertIn(("CouldNotCheck", ["checkout"]), self.kinds(self.sonar(code=2, extra=["--fresh"])))
+
+    def test_an_agent_that_stops_the_tests_from_starting_is_to_blame(self):
+        self.set_tests("test ! -e broken || exit 127")
+        pathlib.Path(self.shop, "search/broken").touch()
+        self.assertEqual(self.kinds(self.sonar(code=1)), [("Fails", ["search"])])
+
+    def test_remembers_a_confirmed_failure(self):
+        count = self.exit_runs({})
+        self.sonar(code=1)
+        before = pathlib.Path(count).read_text()
+        self.sonar(code=1)
+        self.assertEqual(pathlib.Path(count).read_text(), before)
+
+    def test_never_clears_a_folder_git_does_not_list(self):
+        self.fix_the_clash()
+        os.rename(self.shop + "/search", self.shop + "/moved")
+        report = self.sonar("moved", code=2)
+        self.assertIn("git worktree repair", report["summary"])
+
+    def test_works_in_a_submodule(self):
+        self.fix_the_clash()
+        self.sh(f"git init -q ../super && cd ../super && git -c protocol.file.allow=always submodule --quiet add {self.shop}/main sub && cd sub && git config sonar.test true && git worktree add -q -b agent ../../agent && touch ../../agent/new.py")
+        report = self.sonar("super/sub")
+        self.assertEqual((report["verdict"], report["fit"]), ("Clear", ["agent"]))
+
+    def test_endless_output_does_not_fill_the_disk(self):
+        # The folder's own name plus .log is where Sonar keeps the output.
+        self.set_tests('head -c 150000000 /dev/zero | tr "\\0" a; sleep 1; echo; echo still here; test $(wc -c < "$(pwd -P).log") -lt 100000000 && echo cut; exit 1')
+        self.assertEqual(self.sonar(code=1)["problems"][0]["evidence"][-2:], ["still here", "cut"])
+
+    def test_keeps_the_last_words_of_a_test_that_prints_a_lot_and_then_hangs(self):
+        self.sh("git config sonar.timeout 3")
+        # Makes the file big at once, so that the last step is in it before Sonar looks.
+        self.set_tests('dd if=/dev/zero of="$(pwd -P).log" bs=1 count=0 seek=150000000 2> /dev/null; echo; echo last step; sleep 46.125')
+        self.assertIn('"last step"', json.dumps(self.sonar(code=2)))
+
+    def test_refuses_a_timeout_it_cannot_use(self):
+        for value in ("2m", "0", "-5", "86401", "99999999999"):
+            with self.subTest(value=value):
+                self.sh(f"git config sonar.timeout -- {value}")
+                self.assertIn("number of seconds", self.sonar(code=2)["summary"])
+
+    def test_names_every_separate_clash(self):
+        self.sh("git worktree add -q -b red ../red; git worktree add -q -b blue ../blue")
+        for agent, color in (("red", "1"), ("blue", "2")):
+            pathlib.Path(self.shop, agent, "color.py").write_text(color)
+        self.assertEqual(self.kinds(self.sonar(code=1)), [("Clash", ["checkout", "pricing"]), ("Clash", ["blue", "red"])])
+
+    def test_one_damaged_folder_hides_nobody_else(self):
+        index = self.sh("git rev-parse --path-format=absolute --git-path index", "search").strip()
+        pathlib.Path(index).write_bytes(b"broken")
+        report = self.sonar(code=1)
+        self.assertEqual(self.kinds(report), [("Clash", ["checkout", "pricing"]), ("CouldNotCheck", ["search"])])
+        self.assertIn("index file", report["problems"][1]["reason"])
+
+    def test_the_exit_code_is_about_the_agent_asking(self):
+        self.edit("search", "search.py", "in name", "not in name")
+        self.fix_the_clash()
+        self.assertEqual(self.sonar("search", code=1)["next"][:9], "Your work")
+        # pricing is fine, but search was set aside, so nobody knows whether the two fit.
+        pricing = self.sonar("pricing", code=2)
+        self.assertEqual((pricing["fit"], pricing["not_tested_with"]), (["checkout", "pricing"], ["search"]))
+        self.sonar("main", code=1)
+        self.edit("search", "search.py", "not in name", "in name")
+        self.assertEqual(self.sonar("pricing", code=0)["next"], "Your work fits with everyone's.")
+
+    def test_an_agent_is_not_all_clear_if_it_was_not_tested_with_everyone(self):
+        """a breaks with b, and also with c. Whichever pair Sonar finds, the third agent has to know."""
+        self.fix_the_clash()
+        for name in "abc":
+            self.sh(f"git worktree add -q -b {name} ../{name}; touch ../{name}/{name}")
+        self.set_tests("test ! -f a || (test ! -f b && test ! -f c)")
+        clash = self.sonar("main", code=1)["problems"][0]["agents"]
+        left_out = ({"b", "c"} - set(clash)).pop()
+        report = self.sonar(left_out, code=2)
+        self.assertEqual(report["not_tested_with"], clash)
+        self.assertIn(left_out, report["fit"])
+        self.assertIn("a and", report["next"])
+        # Undoing one side of that pair shows the clash that was hidden behind it.
+        pathlib.Path(self.shop, (set(clash) - {"a"}).pop(), (set(clash) - {"a"}).pop()).unlink()
+        self.assertEqual(self.sonar(left_out, code=1)["problems"][0]["agents"], ["a", left_out])
+
     def test_asks_for_a_test_command(self):
         self.sh("git config --unset sonar.test")
-        self.assertIn("git config sonar.test", self.sonar(code=2))
+        report = self.sonar("pricing", code=2)
+        self.assertIn("git config sonar.test", report["summary"])
+        self.assertIn("Don't change code", report["next"])
 
-    def test_skips_a_worktree_that_is_half_made_or_half_deleted(self):
+    def test_reports_a_half_made_worktree_and_skips_a_half_deleted_one(self):
         self.fix_the_clash()
         # Git makes a new worktree's list of files last, so this is what one looks like while it's being made.
         self.sh("git worktree add -q --no-checkout -b new ../new")
         # Inside main's folder, Git would take what's left of a deleted worktree for main itself.
         self.sh("git worktree add -q -b old old; rm old/.git; echo not an agent > mine.txt")
-        self.assertEqual([a["name"] for a in self.sonar()["agents"]], ["checkout", "pricing", "search"])
+        report = self.sonar(code=2)
+        self.assertEqual([a["name"] for a in report["agents"]], ["checkout", "new", "pricing", "search"])
+        self.assertEqual(self.kinds(report), [("CouldNotCheck", ["new"])])
+        self.assertEqual(report["fit"], ["checkout", "pricing", "search"])
+        # Once Git has finished, it's an agent like any other.
+        self.sh("git reset -q --hard", "new")
+        self.sonar()
 
     def test_keeps_the_tests_git_commands_out_of_the_repo(self):
         self.fix_the_clash()
@@ -382,7 +562,8 @@ class Shop(unittest.TestCase):
 
     def test_says_why_git_failed(self):
         self.sh("git init -q inner", "search")
-        self.assertIn("'inner/' does not have a commit checked out", self.sonar(code=2))
+        [problem] = [p for p in self.sonar(code=1)["problems"] if p["agents"] == ["search"]]
+        self.assertIn("'inner/' does not have a commit checked out", problem["reason"])
 
     def test_copes_with_strict_line_endings(self):
         self.fix_the_clash()
@@ -391,7 +572,7 @@ class Shop(unittest.TestCase):
 
     def test_keeps_evidence_short(self):
         self.set_tests("head -c 1000000 /dev/zero | tr '\\0' a; false")
-        self.assertEqual([len(line) for line in self.sonar(code=1)["evidence"]], [300])
+        self.assertEqual([len(line) for line in self.sonar(code=1)["problems"][0]["evidence"]], [300])
 
     def test_leaves_its_temporary_folder_out_of_the_evidence(self):
         # On a Mac the usual temporary folder is a link, and tests print the real path.
@@ -399,12 +580,12 @@ class Shop(unittest.TestCase):
         os.symlink(self.root + "/real", self.root + "/link")
         self.env["TMPDIR"] = self.root + "/link"
         self.set_tests("echo $(pwd -P)/shop.py; false")
-        self.assertEqual(self.sonar(code=1)["evidence"], ["shop.py"])
+        self.assertEqual(self.sonar(code=1)["problems"][0]["evidence"], ["shop.py"])
 
     def test_does_not_guess_how_agents_conflict(self):
         self.sh("git rm -q search.py", "checkout")
         self.set_tests("true")
-        self.assertEqual(self.sonar(code=1)["summary"], "Git can't combine checkout and search because of search.py.")
+        self.assertEqual(self.sonar(code=1)["problems"][0]["reason"], "Git can't combine them because of search.py.")
 
     def test_sees_an_edit_made_just_after_git_looked(self):
         self.fix_the_clash()
@@ -423,12 +604,20 @@ class Shop(unittest.TestCase):
         self.assertEqual((search["alone"], search["changed_files"]), ("Fails", ["search.py", "test_shop.py"]))
 
     @contextlib.contextmanager
-    def watch(self):
+    def watch(self, agent="main", limit=60):
         """Runs `sonar watch`. Calling what it gives waits for the next report."""
-        watch = subprocess.Popen([SONAR, "watch"], cwd=self.shop + "/main", env=self.env, stdout=subprocess.PIPE, text=True)
+        watch = subprocess.Popen([SONAR, "watch"], cwd=f"{self.shop}/{agent}", env=self.env, stdout=subprocess.PIPE, text=True)
+        # If it goes quiet, stopping it ends the wait below, so the test fails instead of hanging.
+        too_long = threading.Timer(limit, watch.terminate)
+        too_long.start()
+        def report():
+            line = watch.stdout.readline()
+            self.assertTrue(line, "sonar watch stopped, or printed nothing new for too long")
+            return json.loads(line)
         try:
-            yield lambda: json.loads(watch.stdout.readline())
+            yield report
         finally:
+            too_long.cancel()
             watch.terminate()
             watch.wait()
             watch.stdout.close()
@@ -464,20 +653,29 @@ class Shop(unittest.TestCase):
         self.assertEqual(len(count.read_text().split()), 5)
 
     def test_watch_reports_a_fix(self):
-        watch = subprocess.Popen([SONAR, "watch"], cwd=self.shop + "/pricing", env=self.env, stdout=subprocess.PIPE, text=True)
-        try:
-            verdicts = iter(lambda: json.loads(watch.stdout.readline())["verdict"], None)
-            first = json.loads(watch.stdout.readline())
+        with self.watch("pricing") as report:
+            verdicts = iter(lambda: report()["verdict"], None)
+            first = report()
             self.assertEqual((first["verdict"], first["you"]), ("Testing", "pricing"))
             self.assertEqual(next(v for v in verdicts if v != "Testing"), "Clash")
             self.fix_the_clash()
-            self.assertEqual(next(v for v in verdicts if v not in ("Testing", "Clash")), "Clear")
+            # The clash stays on show while the fix is being tested.
+            again = report()
+            self.assertEqual((again["verdict"], again["testing"]), ("Clash", ["pricing"]))
+            self.assertEqual(next(v for v in verdicts if v != "Clash"), "Clear")
             pathlib.Path(self.shop, "main/new.py").write_text("")
-            self.assertIn("Not checked: 1 uncommitted file", json.loads(watch.stdout.readline())["summary"])
-        finally:
-            watch.terminate()
-            watch.wait()
-            watch.stdout.close()
+            self.assertIn("Not checked: 1 uncommitted file", next(r for r in iter(report, None) if not r["testing"])["summary"])
+
+    def test_watch_tries_again_until_the_computer_recovers(self):
+        self.fix_the_clash()
+        self.set_tests(f"test -e {self.root}/docker-is-up || exit 125")
+        with self.watch(limit=150) as report:
+            answers = (r["verdict"] for r in iter(report, None) if not r["testing"])
+            self.assertEqual(next(answers), "CouldNotCheck")
+            # Still down 30 seconds later. The same answer has to come again, or it would seem to be checking forever.
+            self.assertEqual(next(answers), "CouldNotCheck")
+            pathlib.Path(self.root, "docker-is-up").touch()  # no file in the repo changes
+            self.assertEqual(next(answers), "Clear")  # takes another 60 seconds
 
     def check_panes(self, rex):
         self.env = rex.env
@@ -488,9 +686,22 @@ class Shop(unittest.TestCase):
         self.assertEqual(rex.focused(), first)
         rex.start_sonar()
         self.wait_until(lambda: "CLASH" in rex.screen(), "the screen never showed the clash")
-        self.assertIn("needs you", rex.screen())
+        if isinstance(rex, FakeRex):
+            # The terminal keeps earlier frames. Resize to force a full redraw of the clash.
+            rex.seen = b""
+            subprocess.run(["stty", "cols", "60"], stdin=rex.terminal, check=True)
+            self.wait_until(lambda: "CLASH" in rex.screen(), "the clash wasn't redrawn")
+        self.wait_until(lambda: "needs you" in rex.screen(), "the clash didn't show needs you")
+        if isinstance(rex, RealRex):
+            # Rex shows this on Sonar's tab, for when nobody is looking at the screen.
+            said = lambda: json.loads(rex.rex("block", "call", "-b", first, "program_status"))["records"]
+            self.wait_until(lambda: said() and said()[0]["state"] == "blocked", "Sonar never told Rex about the clash")
+            self.assertEqual((said()[0]["app"], said()[0]["msg"]), ("sonar", "checkout and pricing break together. search passes."))
         rex.press_enter()
         self.wait_until(lambda: rex.focused() == pane, "Enter didn't open the pane")
+        if isinstance(rex, RealRex):
+            self.fix_the_clash()
+            self.wait_until(lambda: said()[0]["state"] == "idle", "Sonar kept calling after the fix")
         # Closing the pane has to stop the checker behind it, and the tests it's running.
         self.set_tests("sleep 49.123")
         self.wait_until(lambda: self.running("^sleep 49.123"), "the tests never started")
@@ -632,6 +843,30 @@ class Shop(unittest.TestCase):
         outer = rex.open(self.shop + "/checkout", "done")
         self.assertEqual(panes(), {**expected, "checkout": (outer, "done")})
 
+    def test_finds_panes_when_rex_does_not_say_what_kind_they_are(self):
+        # Rex 1.0.1 lists blocks without "ui". The browser block can't say what it's running.
+        rex = FakeRex(self)
+        pane = rex.open(self.shop + "/checkout", "blocked")
+        rex.answer(f"{ASK} block ls -s {rex.session} --json", {"blocks": [{"block_id": "block:browser"}, {"block_id": pane}]})
+        self.assertEqual(self.panes(rex), [(pane, "blocked"), ("", "")])
+
+    def test_does_not_wait_for_a_rex_that_is_stuck(self):
+        rex = FakeRex(self)
+        checkout = rex.open(self.shop + "/checkout", "blocked")
+        for call, expected in ((f"block call -b {checkout} program_status", (checkout, "")), ("ls --json", ("", ""))):
+            with self.subTest(call=call):
+                rex.answer(f"{ASK} {call}", "stuck")
+                start = time.time()
+                self.assertEqual(self.panes(rex)[0], expected)
+                self.assertLess(time.time() - start, 20)
+
+    def test_uses_the_folder_of_the_program_in_front(self):
+        # The shell that opened the pane can be in another folder than the agent it started.
+        rex = FakeRex(self)
+        pane = rex.open(self.shop + "/checkout", "working")
+        rex.answer(f"{ASK} block call -b {pane} process", {"child": {"cwd": self.shop + "/pricing"}, "foreground": {"cwd": self.shop + "/checkout"}})
+        self.assertEqual(self.panes(rex), [(pane, "working"), ("", "")])
+
     def test_prefers_the_pane_with_a_status_when_two_share_a_folder(self):
         rex = FakeRex(self)
         rex.open(self.shop + "/checkout")
@@ -641,10 +876,83 @@ class Shop(unittest.TestCase):
         rex.open(self.shop + "/pricing", "done")
         self.assertEqual(self.panes(rex), [(speaks, "blocked"), (first, "working")])
 
+    def test_never_takes_its_own_screen_for_an_agent(self):
+        rex = FakeRex(self)
+        screen = rex.open(self.shop + "/checkout", "blocked")
+        rex.answer(f"{ASK} block call -b {screen} program_status", {"records": [{"state": "blocked", "app": "sonar"}]})
+        agent = rex.open(self.shop + "/checkout", "working")
+        self.assertEqual(self.panes(rex)[0], (agent, "working"))
+
     def test_removes_control_characters_from_a_status(self):
         rex = FakeRex(self)
         pane = rex.open(self.shop + "/checkout", "\x1b]0;title\x07\x9b2J\u202eblocked\r\n\x7f")
         self.assertEqual(self.panes(rex)[0], (pane, "]0;title2Jblocked"))
+
+
+@unittest.skipUnless(shutil.which("rex"), "rex isn't installed")
+class Plans(InShop):
+    """Agents calling the block in plans-block/ through a real Rex server."""
+
+    def setUp(self):
+        super().setUp()
+        config = self.root + "/.config/rex"
+        os.makedirs(config)
+        os.symlink(HERE + "/plans-block", config + "/plans")
+        pathlib.Path(config, "init.lua").write_text('rex.plugin({ name = "plans", module = "plans" })')
+        self.env["XDG_CONFIG_HOME"] = self.root + "/.config"
+        self.rex = RealRex(self)
+        self.rex.open(self.shop + "/main")
+        self.rex.rex("block", "new", "-s", "shop", "--label", "plans", "io.github.mithunramesh19.sonar.plans")
+
+    def start(self, agent, text, method="plan"):
+        command = ["rex", "block", "call", "-s", "shop", "-b", "plans", method, json.dumps({"text": text} if text else {})]
+        return subprocess.Popen(command, cwd=self.shop + "/" + agent, env=self.env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+
+    def plan(self, agent, text, method="plan"):
+        """Gives the answer, or the complaint if Rex refused."""
+        out, problem = self.start(agent, text, method).communicate()
+        return json.loads(out) if out else problem
+
+    def test_knows_who_is_calling_and_shows_them_the_other_plans(self):
+        first = self.plan("checkout", "Call total() from checkout.py")
+        self.assertEqual((first["you"], first["others"]), ("checkout", []))
+        second = self.plan("pricing", "Rename total()")
+        self.assertEqual((second["you"], second["others"]), ("pricing", [
+            {"agent": "checkout", "folder": self.shop + "/checkout", "plan": "Call total() from checkout.py"}]))
+        self.plan("checkout", "Work with either name")  # replaces the first one
+        self.assertEqual([o["plan"] for o in self.plan("pricing", "Rename total()")["others"]], ["Work with either name"])
+
+    def test_agents_planning_at_once_never_miss_each_other(self):
+        calls = [self.start(agent, "x") for agent in ("checkout", "pricing", "search")]
+        answers = sorted((json.loads(call.communicate()[0]) for call in calls), key=lambda answer: len(answer["others"]))
+        # Whoever is answered first sees nobody, and each one after that sees everyone before it.
+        for i, answer in enumerate(answers):
+            self.assertCountEqual([o["agent"] for o in answer["others"]], [earlier["you"] for earlier in answers[:i]])
+
+    def test_the_first_agent_sees_a_later_plan_when_it_asks_again(self):
+        self.assertEqual(self.plan("checkout", "Call total()")["others"], [])
+        self.plan("pricing", "Rename total()")
+        self.assertEqual([o["plan"] for o in self.plan("checkout", "Call total()")["others"]], ["Rename total()"])
+
+    def test_done_takes_down_only_the_callers_plan(self):
+        for agent in ("checkout", "pricing", "search"):
+            self.plan(agent, "Old plan of " + agent)
+        self.assertEqual(self.plan("pricing", None, "done")["you"], "pricing")
+        self.assertEqual([o["agent"] for o in self.plan("search", "x")["others"]], ["checkout"])
+        # The next task in the reused folder starts clean.
+        self.plan("pricing", "New plan")
+        self.assertIn("New plan", [o["plan"] for o in self.plan("search", "x")["others"]])
+
+    def test_forgets_the_plan_of_a_deleted_worktree(self):
+        self.plan("search", "Ignore capitals")
+        self.sh("git worktree remove --force ../search")
+        self.assertEqual(self.plan("pricing", "Rename total()")["others"], [])
+
+    def test_refuses_callers_from_outside_the_repo(self):
+        self.plan("pricing", "Rename total()")
+        self.assertIn("inside your own Git worktree", self.plan("..", "x"))
+        self.sh("git init -q ../other")
+        self.assertIn("another repo", self.plan("other", "x"))
 
 
 if __name__ == "__main__":

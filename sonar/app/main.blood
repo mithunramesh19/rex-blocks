@@ -13,7 +13,21 @@ Add --fresh to run every test again instead of reusing earlier results.
 First, tell it how to run your tests. They run in a clean copy, so include any install step:
   git config sonar.test "npm ci && npm test"
 
+A test run is stopped after 10 minutes. To change that, in seconds:
+  git config sonar.timeout 120
+
 Exit codes for --json: 0 all clear, 1 something breaks, 2 Sonar couldn't check.
+In an agent's folder, they're only about that agent's work, and 0 means it passed with everyone's.
+"""
+
+/// Reads what the screen wants from Rex, one line at a time.
+priv const TALK_TO_REX: str = """
+while read -r what value; do
+  case $$what in
+    status) printf '\\033]7501;%s\\033\\\\' "$$value" > /dev/tty ;;
+    focus) env -u REX_BLOCK rex focus "$$value" > /dev/null 2>&1 ;;
+  esac
+done
 """
 
 /// The live screen. A second copy of Sonar, running `sonar watch`, does the checking, so the
@@ -21,21 +35,39 @@ Exit codes for --json: 0 all clear, 1 something breaks, 2 Sonar couldn't check.
 priv struct Screen {
     report: Report
     checker: std.sys.IoChild
-    /// A small shell loop that asks Rex to show each pane whose ID it's given.
-    opener: std.sys.IoChild
+    /// A small shell loop that talks to Rex: "status ..." or "focus PANE", one on each line.
+    helper: std.sys.IoChild
     unread: std.bytes.Bytes = std.bytes.Bytes.new()
-    /// The chosen agent's name, or empty before there are any. If that agent goes away, nothing is
-    /// chosen, so Enter can't open a pane you didn't pick.
+    /// The chosen agent's name. A name, because the order changes with the problems.
     selected: str = ""
+    /// Whether a person chose it. Until then, the worst problem stays open. If the agent they chose
+    /// goes away, nothing is selected, so Enter can't open a pane they didn't pick.
+    chosen: bool = false
     tick: u64 = 0
+    /// When the current test run started, or 0 until it's first drawn.
+    since: std.time.Timestamp = std.time.Timestamp { ns: 0 }
+    /// The status Rex was last told.
+    told: str = ""
+}
+
+/// Tells Rex whether a person is needed, so that Sonar's tab shows it even when nobody is
+/// looking at it. This is Rex's Program Status Protocol. Other terminals ignore it.
+priv fn Screen.tell_rex(mut s: Screen) {
+    let state = tab_state(s.report)
+    let message = std.enc.base64_str(std.bytes.of_str(printable(s.report.summary)), .Standard)
+    let status = "status state=$state:app=sonar:msg=$message\n"
+    if status == s.told { return }
+    s.helper.write_all(std.bytes.of_str(status)) ?? ()
+    s.told = status
 }
 
 /// Chooses the agent `steps` further down the list, or the first one if nothing is chosen.
 priv fn Screen.move_by(mut s: Screen, steps: u64) {
-    let agents = s.report.agents
+    let order = in_order(s.report)
     let next: u64 = 0
-    for i in 0..agents.len() { if agents[i].name == s.selected { next = (i + steps) % agents.len() } }
-    s.selected = agents[next].name.clone()
+    for i in 0..order.len() { if order[i] == s.selected { next = (i + steps) % order.len() } }
+    s.selected = order[next].clone()
+    s.chosen = true
 }
 
 /// Takes in whatever the checker has printed, and shows the newest complete line.
@@ -46,24 +78,34 @@ priv fn Screen.catch_up(mut s: Screen) {
             std.sys.IoError { .. } => 0
         }
         if size == 0 {
-            s.report.verdict = .Error
-            s.report.summary = "The checker stopped. Quit and start Sonar again."
+            s.report = cannot_check("The checker stopped. Quit and start Sonar again.", [])
+            s.tell_rex()
             return
         }
     }
     let text = s.unread.to_str() ?? ""
     let lines = text.split("\n")
     if lines.len() < 2 { return }
+    let before = s.report.testing.clone()
     s.report = std.json.decode<Report>(lines[lines.len() - 2]) catch { std.json.Bad { .. } => { return } }
+    if s.report.testing != before { s.since.ns = 0 }
+    s.tell_rex()
     s.unread.clear()
     s.unread.push_str(lines[lines.len() - 1])
-    if s.selected.is_empty() && !s.report.agents.is_empty() { s.selected = s.report.agents[0].name.clone() }
+    let order = in_order(s.report)
+    if !s.chosen { s.selected = if order.is_empty() { "" } else { order[0].clone() } }
 }
 
 impl batatui.Application for Screen {
-    fn view(mut s: Self, mut frame: batatui.Frame, now: std.time.Timestamp) { draw(s.report, s.selected, s.tick, mut frame.buffer) }
+    fn view(mut s: Self, mut frame: batatui.Frame, now: std.time.Timestamp) {
+        if s.since.ns == 0 { s.since = now }
+        draw(s.report, s.selected, s.tick, ((now.ns - s.since.ns) / 1000000000).to_u64(), mut frame.buffer)
+    }
     fn on_event(mut s: Self, event: batatui.Event, area: batatui.Rect) -> batatui.Action {
-        let count = s.report.agents.len()
+        let order = in_order(s.report)
+        let count = order.len()
+        let at: u64 = 0
+        for i in 0..count { if order[i] == s.selected { at = i } }
         match event {
             .Tick => { s.tick += 1; s.catch_up() }
             .Key("q") => { return .Quit }
@@ -71,7 +113,7 @@ impl batatui.Application for Screen {
             .Key("k" | "\x1b[A") if count > 0 => s.move_by(count - 1)
             .Key("\r" | "\n") if count > 0 => {
                 for a in s.report.agents {
-                    if a.name == s.selected && !a.pane.is_empty() { s.opener.write_all(std.bytes.of_str("${a.pane}\n")) ?? () }
+                    if a.name == s.selected && !a.pane.is_empty() { s.helper.write_all(std.bytes.of_str("focus ${a.pane}\n")) ?? () }
                 }
             }
             _ => {}
@@ -88,12 +130,12 @@ priv fn show_screen(me: str) needs { std.sys.Process, std.sys.Tty, std.sys.Stdio
     command.args = ["-c", "\"$$0\" watch & exec >&-; read -r _; kill 0", "$me"]
     let checker = std.sys.spawn_io(command, options)?
     let shell = std.sys.command("sh")
-    shell.args = ["-c", "while read -r id; do env -u REX_BLOCK rex focus \"$$id\" >/dev/null 2>&1; done"]
-    let opener = std.sys.spawn_io(shell, options) catch {
+    shell.args = ["-c", TALK_TO_REX]
+    let helper = std.sys.spawn_io(shell, options) catch {
         std.sys.IoError { kind, path } => { std.sys.IoChild.abort(move checker); fail std.sys.IoError { kind, path } }
     }
-    let screen = Screen { report: Report { verdict: .Testing, summary: "Looking for agents." }, checker: move checker, opener: move opener }
-    defer { std.sys.IoChild.abort(move screen.checker); std.sys.IoChild.abort(move screen.opener) }
+    let screen = Screen { report: Report { verdict: .Testing, summary: "Looking for agents." }, checker: move checker, helper: move helper }
+    defer { std.sys.IoChild.abort(move screen.checker); std.sys.IoChild.abort(move screen.helper) }
     batatui.run_app(mut screen, batatui.Options { tick_ms: 80 })?
 }
 
@@ -109,14 +151,18 @@ priv fn start_cleaner(scratch: str) -> std.sys.IoChild needs { std.sys.Process }
 priv fn start(args: Vec<str>, scratch: str) -> u8
     needs { std.sys.Process, std.sys.Fs, std.sys.Tty, std.sys.Stdio, std.os.Libc, std.sys.Clock } fails { Trouble, std.sys.IoError } {
     let repo = open_repo(".", scratch)?
-    if args.contains("--fresh") { run("rm", ["-rf", "${repo.git_folder}/sonar"], "/", false)? }
+    if args.contains("--fresh") { forget(repo)? }
     if args.contains("watch") { watch(".", scratch)?; return 0 }
     if !args.contains("--json") { show_screen(std.sys.Process.self_path()?)?; return 0 }
     let agents = find_agents(repo)?
     add_panes(mut agents)
-    let report = check(repo, move agents, false)?
+    let report = check(repo, move agents, .None)?
+    print_answer(report)?
+    exit_code(report)
+}
+
+priv fn print_answer(report: Report) needs { std.sys.Stdio } fails { std.sys.IoError } {
     std.sys.Stdio.write_out("${std.json.format_pretty(std.json.encode(report)) ?? ""}\n")?
-    if report.verdict == .Clear { 0 } else { 1 }
 }
 
 pub fn main() -> u8 {
@@ -133,7 +179,12 @@ pub fn main() -> u8 {
             defer { cleaner.close_stdin(); let _ = std.sys.IoChild.wait(move cleaner) ?? .Unknown }
             start(args, scratch)?
         } catch {
-            Trouble { message } => { std.sys.Stdio.eprintln("sonar: $message"); 2 }
+            Trouble { message, evidence } => {
+                // An agent reading the JSON has to find the reason there too.
+                if args.contains("--json") { print_answer(cannot_check(message, evidence)) ?? () }
+                std.sys.Stdio.eprintln("sonar: $message")
+                2
+            }
             std.sys.IoError { path, .. } => { std.sys.Stdio.eprintln("sonar: couldn't use ${if path.is_empty() { "the terminal" } else { path }}"); 2 }
         }
     }
