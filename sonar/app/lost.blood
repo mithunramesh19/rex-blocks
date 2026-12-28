@@ -33,7 +33,11 @@ priv struct Edited {
 }
 
 /// What Sonar remembers between looks.
-pub struct Losses { seen: Vec<Unfinished> = [], deleted: Vec<Unfinished> = [] }
+pub struct Losses {
+    seen: Vec<Unfinished> = [], deleted: Vec<Unfinished> = [], dropped: Vec<Dropped> = []
+    /// The branch that the main folder was last on, and the commit that branch was on.
+    branch: str = "", main: str = ""
+}
 
 /// Everything that has gone missing. `now` is from before the folders were read.
 pub fn notice_losses(repo: Repo, mut losses: Losses, folders: Vec<Agent>, now: u64) -> Vec<Notice> needs { std.sys.Process, std.sys.Fs } fails { Trouble } {
@@ -46,6 +50,8 @@ pub fn notice_losses(repo: Repo, mut losses: Losses, folders: Vec<Agent>, now: u
         if found is .Some(n) { notices.push(n.clone()); still.push(old.clone()) }
     }
     losses.deleted = still
+    find_moved_back(repo, mut losses)?
+    for n in notice_dropped(repo, mut losses, folders) { notices.push(n.clone()) }
     notices
 }
 
@@ -69,6 +75,9 @@ priv fn notice_edits(repo: Repo, mut losses: Losses, folders: Vec<Agent>, now: u
                 // Deleted and made again since the last look, so what's here now is someone else's.
                 bury(repo, mut losses, last, folders)
                 latest = look(repo, .None, agent)?
+            } else if old is .Some(last) {
+                let log = log_of(repo, agent)?
+                find_dropped(repo, mut losses, last.name, latest, log, batatui.sub(log.len(), last.moves))?
             }
             if at == losses.seen.len() { losses.seen.push(move latest) } else { losses.seen[at] = move latest }
         } else if at < losses.seen.len() && losses.seen[at].snapshot == agent.snapshot {
@@ -85,10 +94,10 @@ priv fn notice_edits(repo: Repo, mut losses: Losses, folders: Vec<Agent>, now: u
 }
 
 /// What one folder has unfinished now, and what it had on the last look that has gone.
-priv fn look(repo: Repo, old: Option<Unfinished>, agent: Agent) -> Unfinished needs { std.sys.Process, std.sys.Fs } fails { Trouble } {
+priv fn look(repo: Repo, old: Option<Unfinished>, agent: Agent) -> Unfinished needs { std.sys.Process } fails { Trouble } {
     let before = "${agent.snapshot}^"
     let files = [Edited { file: f.clone(), snapshot: agent.snapshot.clone() } for f in changed_files(repo, "MT", before, agent.snapshot)?]
-    let log = folder_log(agent.folder)?
+    let log = log_of(repo, agent)?
     let gone: Vec<Edited> = []
     if old is .Some(last) {
         // Anything still different counts, such as a file the agent went on to delete.
@@ -97,10 +106,12 @@ priv fn look(repo: Repo, old: Option<Unfinished>, agent: Agent) -> Unfinished ne
         for e in last.files {
             if still.contains(e.file) || committed.contains(e.file) { continue }
             let lost = e.clone()
-            if lost.gone_at.is_empty() {
+            // Only the edits are missing. That can also become true later, when a dropped commit is back.
+            let only_edits = !changed_files(repo, "MTD", "${e.snapshot}^", agent.snapshot)?.contains(e.file)
+            if lost.gone_at.is_empty() || only_edits {
                 lost.gone_at = agent.snapshot.clone()
                 let older = git_status(repo.folder, "", ["merge-base", "--is-ancestor", "$before", "${e.snapshot}^"])?.ok
-                lost.went_back = older || !changed_files(repo, "MTD", "${e.snapshot}^", agent.snapshot)?.contains(e.file)
+                lost.went_back = older || only_edits
             }
             gone.push(lost.clone())
             // Still remembered, so that the notice stays.
@@ -119,6 +130,15 @@ priv fn folder_log(folder: str) -> Vec<str> needs { std.sys.Process } fails { Tr
     git(folder, "", ["log", "--walk-reflogs", "--date=unix", "--format=%H %gd %gs", "HEAD"])?.lines()
 }
 
+/// The folder's log as it was when Sonar saved the folder. Anything newer waits for the next look, which
+/// will have the files that go with it.
+priv fn log_of(repo: Repo, agent: Agent) -> Vec<str> needs { std.sys.Process } fails { Trouble } {
+    let log = folder_log(agent.folder)?
+    let commit = git(repo.folder, "", ["rev-parse", "${agent.snapshot}^"])?
+    for i in 0..log.len() { if log[i].starts_with(commit) { return log.slice(i, log.len()) } }
+    log
+}
+
 /// The oldest line of a folder's log. It stays the same when the folder is moved.
 priv fn first_line(log: Vec<str>) -> str { if log.is_empty() { "" } else { log[log.len() - 1].clone() } }
 
@@ -127,11 +147,11 @@ priv fn committed_since(repo: Repo, agent: Agent, log: Vec<str>) -> Vec<str> nee
     let files: Vec<str> = []
     // A rebase replaces commits without losing them. After a reset, only a commit that's still on a
     // branch has saved anything.
-    let was_reset = ![l.clone() for l in log if l.contains(" reset: ")].is_empty()
+    let was_reset = log.any { l => l.contains(" reset: ") }
     for l in log {
         let hash = l.split(" ")[0]
         if l.contains("} commit") && (!was_reset || is_kept(repo, agent, hash)?) {
-            for f in changed_files(repo, "MTD", "$hash^", hash)? { files.push(f.clone()) }
+            files.append_move(changed_files(repo, "MTD", "$hash^", hash)?)
         }
     }
     files
@@ -146,7 +166,11 @@ priv fn find_deleted(repo: Repo, mut losses: Losses, folders: Vec<Agent>) needs 
         let here = old.clone()
         for f in folders {
             // It was only moved. If its log starts differently, it's a new folder on the same branch.
-            if !has_folder(folders, old.folder) && !known.contains(f.folder) && (f.name == old.name || f.snapshot == old.snapshot) && first_line(folder_log(f.folder)?) == old.born { here.folder = f.folder.clone(); break }
+            if !has_folder(folders, old.folder) && !known.contains(f.folder) && (f.name == old.name || f.snapshot == old.snapshot) && first_line(folder_log(f.folder)?) == old.born {
+                here.folder = f.folder.clone()
+                for i in 0..losses.dropped.len() { if losses.dropped[i].folder == old.folder { losses.dropped[i].folder = f.folder.clone() } }
+                break
+            }
         }
         // Git can stop listing a folder whose files are all still there. And someone locks a worktree
         // when it's on a disk that isn't always there.
@@ -163,8 +187,7 @@ priv fn bury(repo: Repo, mut losses: Losses, old: Unfinished, folders: Vec<Agent
 }
 
 priv fn has_folder(agents: Vec<Agent>, folder: str) -> bool {
-    for a in agents { if a.folder == folder { return true } }
-    false
+    agents.any { a => a.folder == folder }
 }
 
 /// What Git says about one worktree, or empty if it doesn't list it.
@@ -200,18 +223,17 @@ priv fn was_committed(repo: Repo, old: Unfinished, folders: Vec<Agent>) -> bool 
     let left = [f.clone() for f in all if !committed.contains(f)]
     if left.is_empty() { return true }
     let edits = unfinished_files(repo, old, "MTD")?
-    left.len() < all.len() && [f.clone() for f in left if edits.contains(f)].is_empty()
+    left.len() < all.len() && !left.any { f => edits.contains(f) }
 }
 
 /// A notice about a deleted folder, or nothing if its work is in main now or somebody brought it back.
 priv fn describe_deleted(repo: Repo, old: Unfinished, folders: Vec<Agent>) -> Option<Notice> needs { std.sys.Process, std.sys.Fs } fails { Trouble } {
     let changed = unfinished_files(repo, old, "AMTD")?
-    let merge = git_status(repo.folder, "", ["merge-tree", "--write-tree", "--no-messages", "${repo.main}", "${old.whole}"])?
-    if merge.ok && merge.output.trim() == git(repo.folder, "", ["rev-parse", "${repo.main}^{tree}"])? { return .None }
+    if adds_nothing(repo, repo.main, old.whole)? { return .None }
     let files = [printable(f) for f in changed]
     for f in folders {
         // Compared with main, so that work someone else started here doesn't count.
-        if f.folder == old.folder && [c.clone() for c in files if !f.changed_files.contains(c)].is_empty() { return .None }
+        if f.folder == old.folder && files.all({ c => f.changed_files.contains(c) }) { return .None }
     }
     let base = git(repo.folder, "", ["rev-parse", "${old.whole}^"])?
     let copy = old.whole[0..12]
@@ -224,7 +246,7 @@ priv fn describe_deleted(repo: Repo, old: Unfinished, folders: Vec<Agent>) -> Op
     let tip = git_status(repo.folder, "", ["rev-parse", "--quiet", "--verify", "refs/heads/${old.name}"])?
     let next = if command.is_empty() { "Git kept a copy in commit $copy." } else { "If nobody meant that, this notice's command brings it back." }
     // Git refuses to have one branch in two folders.
-    let in_use = old.name == repo.branch || ![f.name.clone() for f in folders if f.name == old.name].is_empty()
+    let in_use = old.name == repo.branch || folders.any { f => f.name == old.name }
     if !command.is_empty() && tip.output.trim() == base && !in_use { next.push(" Then run git switch ${old.name} in it.") }
     if listed && !command.is_empty() { next = "If it was only moved, run git worktree repair in its new place. $next" }
     .Some(Notice {
@@ -282,7 +304,7 @@ priv fn describe(repo: Repo, agent: Agent, gone: Vec<Edited>) -> Vec<Kept> {
         // The first half stops the command if the files have changed since the loss, committed or not.
         let command = "$git diff --quiet ${g.gone_at[0..12]} -- $quoted && $git restore --source=$copy -- $quoted"
         // A name the terminal can't show would make this a command for some other file.
-        if printable(command) != command || ![e.file.clone() for e in same if !e.went_back].is_empty() { command = "" }
+        if printable(command) != command || same.any({ e => !e.went_back }) { command = "" }
         notices.push(Kept { copy: g.snapshot.clone(), notice: Notice {
             kind: .LostWork, agents: if in_main { [] } else { [agent.name.clone()] }
             reason: "Unfinished changes to ${names([printable(f) for f in files])} in ${if in_main { "the main folder" } else { agent.name }} are gone. Sonar can't tell who removed them, or whether they meant to."

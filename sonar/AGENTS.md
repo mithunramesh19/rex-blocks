@@ -80,7 +80,7 @@ screen.
 - `SamePort`: two agents want the same port. Move your own server, and never stop someone else's.
 - `SameNumber` and `SameName`: new `files` that Git keeps side by side, but that take one number or are one
   file on a Mac. Rename your own.
-- `LostWork`: `files` lost unfinished edits, and `command`, unless it's empty, brings them back. **Ask the person before you run
+- `LostWork`: `files` lost unfinished edits or commits, and `command`, unless it's empty, brings them back. **Ask the person before you run
   it.** `sonar --json` checks once and has nothing to compare with, so only the screen and `sonar watch`
   can notice a loss.
 
@@ -158,6 +158,17 @@ as a commit, so there's a copy to restore from.
 - A folder comes back on no branch, because its branch may have moved on or be in use elsewhere. `next` says how
   to switch back if that's possible. Ignored files, edits inside submodules and what was staged don't come back.
 
+Missing commits work differently, because Git still has them:
+
+- For an agent's branch, Sonar reads the folder's Git log (`HEAD@{…}`) for `git reset`. It doesn't see a
+  branch moved with `git checkout -B` or `git branch -f`. For main, it compares main with the last look.
+- It says nothing if the work is saved: on any branch or tag, rebased or cherry-picked (same author, time
+  and title), or in main now or earlier, squashed too.
+- If a commit's files were edited again before the next look, it takes that for a new version of the work.
+- Conflicts that were fixed by hand in a dropped merge aren't counted.
+- The command only moves the branch forward. There's none if the branch has gone another way, or if the
+  folder is on another branch now.
+
 ### The merge order
 
 With `sonar.order` on, Sonar tests main after each merge, so it only gives an order that passed at every step.
@@ -185,6 +196,7 @@ each other's plan.
 | [filenames.blood](app/filenames.blood) | Notices new files that Git keeps, but that can't live together |
 | [panes.blood](app/panes.blood) | Asks Rex which pane each agent is in, and whether it needs you |
 | [lost.blood](app/lost.blood) | Notices when unfinished work, or the folder it was in, disappears |
+| [dropped.blood](app/dropped.blood) | Notices commits that went missing from a branch, and main moving back |
 | [report.blood](app/report.blood) | The facts, as JSON |
 | [changes.blood](app/changes.blood) | Picks the lines of each agent's work that a clash is about |
 | [screen.blood](app/screen.blood) | Draws the facts |

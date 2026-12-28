@@ -86,7 +86,7 @@ test "main passes after every step of the merge order, for every way four agents
 test "when any order works, it costs one test run for each agent" {
     let everyone = ["agent $i" for i in 0..50u64]
     let runs: u64 = 0
-    let order = find_steps(everyone) { group => runs += 1; .Works }
+    let order = find_steps(everyone) { _ => runs += 1; .Works }
     assert runs == 50 && order.steps.len() == 50 && order.wrong.is_empty()
 }
 test "a search that has to stop keeps only the steps it tested, and says so" {

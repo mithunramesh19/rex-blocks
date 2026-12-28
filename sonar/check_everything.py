@@ -1367,10 +1367,171 @@ class Shop(InShop):
         with self.answers() as until:
             until(lambda r: True)
             self.sh("git reset -q --hard HEAD~1", "search")
-            [notice] = until(lambda r: r["noticed"])["noticed"]
-            self.assertEqual(notice["files"], ["search.py"])
-            self.sh(notice["command"])
+            edits, commit = until(lambda r: r["noticed"])["noticed"]
+            self.assertEqual(edits["files"], ["search.py"])
+            self.assertIn("1 commit", commit["reason"])
+            # The commit first, because the edits were made on top of it.
+            self.sh(commit["command"])
+            [edits] = until(lambda r: len(r["noticed"]) == 1)["noticed"]
+            self.sh(edits["command"])
         self.assertTrue(pathlib.Path(self.shop, "search/search.py").read_text().endswith("# more\n"))
+
+    def test_gets_a_dropped_commit_back(self):
+        self.sh("git commit -qam 'Ignore capitals'; echo x > notes.txt; git add .; git commit -qm 'Add notes'", "search")
+        tip = self.sh("git rev-parse HEAD", "search").strip()
+        with self.answers() as until:
+            until(lambda r: True)
+            for drop, count, files in (("HEAD~1", "1 commit", ["notes.txt"]), ("HEAD~2", "2 commits", ["notes.txt", "search.py", "test_shop.py"])):
+                with self.subTest(drop=drop):
+                    self.sh(f"git reset -q --hard {drop}", "search")
+                    [notice] = until(lambda r: r["noticed"])["noticed"]
+                    self.assertEqual((notice["kind"], notice["agents"], sorted(notice["files"])), ("LostWork", ["search"], files))
+                    self.assertIn(count, notice["reason"])
+                    self.assertIn("Add notes", notice["reason"])
+                    self.sh(notice["command"])
+                    self.assertEqual(self.sh("git rev-parse HEAD; git branch --show-current", "search").split(), [tip, "search"])
+                    until(lambda r: not r["noticed"])
+
+    def stays_silent(self, folder, changes):
+        """Makes each change in a folder, one after another, and checks that Sonar has nothing to say about it."""
+        with self.answers() as until:
+            until(lambda r: True)
+            for i, (title, change) in enumerate(changes.items()):
+                with self.subTest(title):
+                    self.sh(change, folder)
+                    time.sleep(2.5)  # long enough for a look
+                    # Something new to report, because Sonar prints nothing while the answer stays the same.
+                    self.sh(f"echo 1 > new{i}.txt", "pricing")
+                    self.assertEqual(until(lambda r: f"new{i}.txt" in str(r))["noticed"], [])
+
+    def test_a_dropped_commit_whose_work_is_kept_is_fine(self):
+        # src has a commit that fits on top of search's work, and one that doesn't.
+        self.sh("git commit -qam 'Ignore capitals'; git switch -qc src; for f in fits clashes; do echo src > $f.txt; git add .; git commit -qm $f; done; git switch -q search; echo search > clashes.txt; git add .; git commit -qm Mine", "search")
+        self.stays_silent("search", {
+            "undone, to commit it differently": "git reset -q --soft HEAD~1; echo '# more' >> search.py",
+            "and committed": "git commit -qam 'Ignore capitals, again'",
+            "squashed": "echo x > a.txt; git add .; git commit -qm a; git reset -q --soft HEAD~2; echo y >> a.txt; git add .; git commit -qm both",
+            "amended": "git commit -q --amend -m better",
+            "a cherry-pick that was given up": "git cherry-pick src~1 src || git cherry-pick --abort",
+            "still on a branch": "echo x > b.txt; git add .; git commit -qm b; git branch keep; git reset -q --hard HEAD~1",
+        })
+
+    def test_a_dropped_commit_whose_work_is_in_main_is_fine(self):
+        self.sh("git commit -qam 'Ignore capitals'", "search")
+        self.stays_silent("search", {
+            "squashed into main": "git -C ../main merge -q --squash search; git -C ../main commit -qm search; git reset -q --hard HEAD~1",
+            "squashed into main, which then changed it": "echo x > c.txt; git add .; git commit -qm c; cd ../main; git merge -q --squash search; git commit -qm Squashed; echo y > c.txt; git commit -qam c2; cd ../search; git reset -q --hard main",
+            "rebased, then the old version again": "echo x > d.txt; git add .; git commit -qm d; echo x > ../main/news.txt; git -C ../main add .; git -C ../main commit -qm News; git rebase -q main; git reset -q --hard ORIG_HEAD",
+            "main's commits, merged and backed out": "git commit -q --allow-empty -m x; git -C ../main commit -q --allow-empty -m y; git merge -q main -m m; git reset -q --hard HEAD~1",
+        })
+
+    def test_notices_when_main_moves_back(self):
+        # Merged work stays on its own branch, so only main can tell that it's missing.
+        self.sh("git commit -qam 'Ignore capitals'; git -C ../main merge -q --no-ff search -m 'Merge search'", "search")
+        tip = self.sh("git rev-parse HEAD").strip()
+        with self.answers() as until:
+            until(lambda r: True)
+            self.sh("git reset -q --hard HEAD~1")
+            [notice] = until(lambda r: r["noticed"])["noticed"]
+            self.assertEqual((notice["kind"], notice["agents"], notice["files"]), ("LostWork", [], ["search.py", "test_shop.py"]))
+            self.assertIn("main moved back, so 1 commit is missing from it: Ignore capitals", notice["reason"])
+            self.sh(notice["command"])
+            self.assertEqual(self.sh("git rev-parse HEAD").strip(), tip)
+            until(lambda r: not r["noticed"])
+            # Main can also be pointed somewhere else without a reset in its folder.
+            self.sh("git update-ref refs/heads/main main~1; git -C ../main checkout -q -f main", "pricing")
+            until(lambda r: r["noticed"])
+            self.sh(f"git reset -q --hard {tip}")
+            until(lambda r: not r["noticed"])
+            # Nor while its folder isn't on it.
+            self.sh("git switch -q --detach")
+            time.sleep(2.5)
+            self.sh("git branch -f main main~1; git switch -q main")
+            until(lambda r: r["noticed"])
+
+    def test_rewriting_main_without_losing_work_is_fine(self):
+        self.sh("for i in 1 2; do echo $i > $i.txt; git add .; git commit -qm $i; done; echo x > notes.txt; git add .; git commit -qm Notes")
+        self.stays_silent("main", {
+            "amended": "echo better > notes.txt; git commit -qa --amend -m 'Better notes'",
+            "squashed": "echo y > more.txt; git add .; git commit -qm More; git reset -q --soft HEAD~2; git commit -qm 'All notes'",
+            "looking at an old commit": "git switch -q --detach HEAD~1",
+            "looking at an even older one": "git switch -q --detach HEAD~1",
+        })
+
+    def test_the_command_never_replaces_an_ignored_file(self):
+        # Git replaces ignored files without asking, and Sonar's copies don't have them.
+        settings = pathlib.Path(self.shop, "search/.env")
+        settings.write_text("KEY=old\n")
+        self.sh("git add .; git commit -qm Settings", "search")
+        with self.answers() as until:
+            until(lambda r: True)
+            self.sh("git reset -q --hard HEAD~1; echo .env >> ../main/.git/info/exclude; echo KEY=new > .env", "search")
+            [notice] = until(lambda r: r["noticed"])["noticed"]
+            with self.assertRaises(subprocess.CalledProcessError):
+                self.sh(notice["command"])
+        self.assertEqual(settings.read_text(), "KEY=new\n")
+
+    def test_a_folder_it_cannot_read_for_a_moment_keeps_its_notice(self):
+        self.sh("git commit -qam 'Ignore capitals'", "search")
+        with self.answers() as until:
+            until(lambda r: True)
+            self.sh("git reset -q --hard HEAD~1", "search")
+            before = until(lambda r: r["noticed"])["noticed"]
+            trouble = lambda r: next(a for a in r["agents"] if a["name"] == "search")["alone"] == "CouldNotCheck"
+            self.sh("git init -q half", "search")  # Git can't add a repository that has no commits yet
+            self.assertEqual(until(trouble)["noticed"], before)
+            self.sh("mv half ../half", "search")
+            self.assertEqual(until(lambda r: not trouble(r))["noticed"], before)
+
+    def test_two_resets_in_a_row_are_one_loss(self):
+        self.sh("git commit -qam 'Ignore capitals'; git commit -q --allow-empty-message -m '' --allow-empty; echo x > a.txt; git add .; git commit -qm Notes", "search")
+        with self.answers() as until:
+            until(lambda r: True)
+            self.sh("git reset -q --hard HEAD~1", "search")
+            until(lambda r: r["noticed"])
+            self.sh("echo y > a.md; git add .; git stash -q; git reset -q --hard HEAD~2", "search")
+            [notice] = until(lambda r: "3 commits" in str(r["noticed"]))["noticed"]
+            self.assertIn("Notes", notice["reason"])
+
+    def test_a_soft_reset_can_still_end_in_a_loss(self):
+        self.sh("echo x > a.txt; git add .; git commit -qm Notes", "search")
+        with self.answers() as until:
+            until(lambda r: True)
+            self.sh("git reset -q HEAD~1; echo 1 > new.txt", "search")
+            self.assertEqual(until(lambda r: "new.txt" in str(r))["noticed"], [])
+            self.sh("rm a.txt", "search")
+            self.assertIn("Notes", until(lambda r: r["noticed"])["noticed"][0]["reason"])
+
+    def test_a_missing_commit_stays_with_its_branch(self):
+        self.sh("git commit -qam 'Ignore capitals'", "search")
+        self.sh("echo x > a.txt; git add .; git commit -qm Notes")
+        with self.answers() as until:
+            until(lambda r: True)
+            self.sh("git reset -q --hard HEAD~1; git switch -qc other", "search")
+            self.sh("git reset -q --hard HEAD~1")
+            until(lambda r: len(r["noticed"]) == 2)
+            self.sh("git switch -qc hotfix")
+            main, search = sorted(until(lambda r: len(r["noticed"]) == 2 and not any(n["command"] for n in r["noticed"]))["noticed"], key=lambda n: n["agents"])
+            self.assertTrue(main["reason"].startswith("main moved back"), main)
+            self.assertIn("gone from search", search["reason"])
+
+    def test_offers_no_command_that_would_fork_a_branch(self):
+        self.sh("git commit -qam 'Ignore capitals'; git -C ../main commit -q --allow-empty -m News; git merge -q main -m 'Merge main'", "search")
+        commit, tip = self.sh("git rev-parse HEAD~1 HEAD", "search").split()
+        with self.answers() as until:
+            until(lambda r: True)
+            self.sh("git reset -q --hard HEAD~2; git commit -q --allow-empty -m 'Something else'", "search")
+            [notice] = until(lambda r: r["noticed"])["noticed"]
+            self.assertIn("1 commit is gone", notice["reason"])  # merging main again is easy, so the merge doesn't count
+            self.assertEqual(notice["command"], "")
+            self.assertIn(tip[:12], notice["next"])
+            # Once it's back in some other way, the notice goes.
+            self.sh(f"git cherry-pick {commit}", "search")
+            until(lambda r: not r["noticed"])
+            self.sh(f"git reset -q --hard HEAD~1", "search")
+            until(lambda r: r["noticed"])
+            self.sh(f"git cherry-pick {commit}")
+            until(lambda r: not r["noticed"])
 
     def test_work_that_was_committed_and_left_behind_is_not_lost(self):
         self.edit("main", "prices.py", '"mug": 9', '"mug": 10')
