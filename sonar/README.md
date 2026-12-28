@@ -102,6 +102,24 @@ git config sonar.test "npm test && cd ../web && npm test"
 Agents in the other repo show up with its name in front, as in `web:cart`. The setting counts for this repo only. If agents in
 `web` should get the same answers when they run Sonar there, set it up in that repo too.
 
+## When an agent works on another computer
+
+![The same moment twice. An agent on another computer pushed claude/checkout. Before, Sonar says all clear. After, it shows that pricing and origin/claude/checkout break together.](demo/other-computer.png)
+
+One agent works here, and another in a cloud session or on a second machine. Nobody notices that their work
+clashes until both are merged. Sonar can check the branches that the other one pushes:
+
+```sh
+git config sonar.branches "claude/*"    # or "*" for every branch
+```
+
+Each branch joins the circle as `origin/…`, with the time of its last commit beside it.
+
+- **This runs code from those branches with your permissions.** Only include branches you'd run yourself.
+- **Work that isn't pushed yet can't be seen,** so ask cloud agents to push early.
+- **Old branches count too.** Delete the ones you're done with, or choose a narrower pattern.
+- **If Sonar can't reach `origin`, it says so** and still checks everyone here.
+
 ## When main moves on
 
 ![Before, Sonar only says that queue-log fails. After, it says that queue-log passed until master got the merge of rename-getwork. The agent fixes its work, and everything is clear.](demo/main-broke.gif)
@@ -350,8 +368,9 @@ and for as long as the screen is closed. Outside Rex, or if Rex doesn't answer, 
 
 - **It's only as good as your tests.** If no test covers the place where two agents' work meets, Sonar says
   all clear. A test command that runs nothing and exits normally counts as a pass.
-- **It only sees worktrees of this repo on this computer.** Agents that share a folder count as one, and
-  other clones aren't seen. In the main folder, changes are left out until they're committed.
+- **It only sees worktrees of this repo on this computer,** and [pushed branches](#when-an-agent-works-on-another-computer)
+  if you ask for them. Agents that share a folder count as one. In the main folder, changes are left out until
+  they're committed.
 - **It may not name every clash at once.** Fix the ones it shows, and any others appear.
 - **A missing piece looks like a mistake.** If an agent needs work that nobody has written yet, Sonar says
   that the agent's work fails.

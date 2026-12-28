@@ -1245,6 +1245,207 @@ class Shop(InShop):
             watch.wait()
             watch.stdout.close()
 
+    def second_computer(self):
+        """A clone that shares only a Git server with the shop, as a cloud session does. checkout's work is
+        there, pushed as claude/checkout, instead of in a folder here."""
+        self.server, cloud = self.root + "/server.git", self.shop + "/cloud"
+        self.sh(f"git clone -q --bare . {self.server}; git remote add origin {self.server}; git clone -q {self.server} {cloud}")
+        self.sh("git config user.name cloud; git config user.email cloud@localhost; git switch -qc claude/checkout", "cloud")
+        self.sh("mv checkout.py test_checkout.py ../cloud", "checkout")
+        self.sh("git worktree remove --force ../checkout; git branch -D checkout")
+        self.sh("git add .; git commit -qm 'Add checkout'; git push -q origin claude/checkout", "cloud")
+
+    def test_finds_a_clash_with_a_branch_another_computer_pushed(self):
+        self.second_computer()
+        self.assertEqual(self.sonar()["verdict"], "Clear")  # off until asked for: this runs other people's code
+        self.sh("git config sonar.branches 'claude/*'")
+        rex = FakeRex(self)
+        rex.open(self.shop + "/main", "working")
+        self.env = rex.env
+        report = self.sonar(code=1)
+        self.assertEqual(self.kinds(report), [("Clash", ["pricing", "origin/claude/checkout"])])
+        pushed = report["agents"][-1]
+        self.assertEqual((pushed["folder"], pushed["pane"], pushed["changed_files"]), ("", "", ["checkout.py", "test_checkout.py"]))
+        self.assertEqual(pushed["snapshot"], self.sh("git rev-parse HEAD", "cloud").strip())
+        self.assertEqual(pushed["committed"], self.sh("git log -1 --format=%cd --date=iso-local", "cloud").strip())
+
+    def test_counts_a_pushed_branch_once(self):
+        self.second_computer()
+        self.fix_the_clash()
+        self.sh("git config sonar.branches '*'")
+        self.sh("git commit -qam 'Ignore capitals'; git push -q origin search", "search")
+        def names():
+            return [a["name"] for a in self.sonar()["agents"]]
+        everyone = ["pricing", "search", "origin/claude/checkout"]
+        self.assertEqual(names(), everyone)  # not main, and not search again
+        self.sh("echo more > notes.txt", "search")
+        self.assertEqual(names(), everyone)
+        self.sh("git fetch -q; git switch -q search; echo more > cloud.txt; git add .; git commit -qm more; git push -q origin search", "cloud")
+        self.assertEqual(names(), [*everyone, "origin/search"])  # the other computer has gone further
+
+    def test_blames_only_one_of_two_pushed_names_for_the_same_commit(self):
+        self.second_computer()
+        self.sh("git config sonar.branches '*'")
+        self.sh("git push -q origin claude/checkout:claude/copy", "cloud")
+        report = self.sonar(code=1)
+        self.assertEqual([a["name"] for a in report["agents"]], ["pricing", "search", "origin/claude/checkout", "origin/claude/copy"])
+        self.assertEqual((self.kinds(report)[0][0], report["problems"][0]["agents"][0]), ("Clash", "pricing"))
+
+    def test_says_so_when_a_pattern_matches_no_branch(self):
+        self.second_computer()
+        self.sh("git config sonar.branches 'Claude/*'; git config --add sonar.branches nobody")
+        # Not an error: the other agent may not have pushed yet. But it could also be a typing mistake.
+        self.assertEqual(self.sonar()["unchecked"], "No branch on origin matches Claude/* or nobody.")
+        self.sh("git config --add sonar.branches 'claude/*'")
+        self.assertEqual(self.sonar(code=1)["unchecked"], "")
+
+    def test_includes_a_newer_main_on_origin(self):
+        self.second_computer()
+        self.sh("git config sonar.branches '*'; git worktree remove --force ../search")
+        self.sh("git push -q origin claude/checkout:main", "cloud")
+        self.sh("git push -q origin :claude/checkout", "cloud")
+        self.assertEqual(self.kinds(self.sonar(code=1)), [("Clash", ["pricing", "origin/main"])])
+
+    def origin_trouble(self, report):
+        """Why Sonar couldn't read origin. The agents on this computer still get their answer."""
+        self.assertEqual((report["verdict"], report["fit"]), ("CouldNotCheck", ["pricing", "search"]))
+        [problem] = report["problems"]
+        self.assertEqual((problem["kind"], problem["agents"]), ("CouldNotCheck", ["origin's branches"]))
+        return problem["reason"]
+
+    def test_gives_up_on_an_origin_that_never_answers(self):
+        self.second_computer()
+        self.sh("git config sonar.branches 'claude/*'; git config remote.origin.uploadpack 'sleep 50.123; git-upload-pack'")
+        self.assertIn("didn't answer within 15 seconds", self.origin_trouble(self.sonar(code=2)))
+
+    def test_gives_up_on_a_download_that_never_finishes(self):
+        self.second_computer()
+        self.sh("head -c 3000000 /dev/urandom > big.bin; git add .; git commit -qm Big; git push -q origin claude/checkout", "cloud")
+        # Answers which branches there are, then hangs in the middle of sending their commits.
+        slow = pathlib.Path(self.root, "slow.sh")
+        slow.write_text(f'[ -e {self.root}/asked ] && {{ git-upload-pack "$@" | {{ head -c 1000000; sleep 80.123; }}; exit; }}; touch {self.root}/asked; exec git-upload-pack "$@"\n')
+        self.sh(f"git config sonar.branches 'claude/*'; git config remote.origin.uploadpack 'sh {slow}'")
+        self.assertIn("didn't answer within 60 seconds", self.origin_trouble(self.sonar(code=2)))
+        self.sh("git config --unset remote.origin.uploadpack")
+        self.assertEqual(self.kinds(self.sonar(code=1)), [("Clash", ["pricing", "origin/claude/checkout"])])
+
+    def test_never_waits_for_a_password(self):
+        self.second_computer()
+        ssh = pathlib.Path(self.root, "ssh")
+        ssh.write_text('#!/bin/sh\n"$SSH_ASKPASS" || { echo "Permission denied" >&2; exit 255; }\nsleep 50.123\n')
+        ssh.chmod(0o755)
+        self.sh(f"git config sonar.branches 'claude/*'; git config core.sshCommand {ssh}; git remote set-url origin git@example.com:shop")
+        self.assertIn("Permission denied", self.origin_trouble(self.sonar(code=2)))
+
+    def test_leaves_out_the_older_copy_of_a_branch_that_is_here(self):
+        self.second_computer()
+        self.fix_the_clash()
+        self.sh("git config sonar.branches '*'; git config push.default current")
+        self.sh("git commit -qam 'Ignore capitals'; git push -q origin search; git commit -q --amend -m 'Ignore case'; echo '# more' >> search.py", "search")
+        self.assertEqual([a["name"] for a in self.sonar()["agents"]], ["pricing", "search", "origin/claude/checkout"])
+
+    def test_knows_its_own_work_under_another_name_and_during_a_rebase(self):
+        self.second_computer()
+        self.sh("git config sonar.branches 'claude/*'; git push -q origin :claude/checkout")
+        self.sh("git commit -qam 'Ignore capitals'; git push -q origin search:claude/search", "search")
+        self.sh("git commit -qam 'Use cents'; git push -q origin pricing:claude/pricing", "pricing")
+        self.sh("git commit -q --amend -m 'Ignore case'; echo '# more' >> search.py", "search")
+        self.sh("GIT_SEQUENCE_EDITOR='sed -i.old s/pick/edit/' git rebase -q -i HEAD~1; echo '# more' >> prices.py; git commit -qa --amend -m Cents", "pricing")
+        self.assertEqual([a["name"] for a in self.sonar()["agents"]], ["pricing", "search"])
+        self.sh("git switch -q -c claude/lead; git commit -q --allow-empty -m Lead; echo lead > lead.txt; git add .; git commit -qm Lead; git push -q origin claude/lead; git commit -q --amend -m Led")
+        self.assertEqual([a["name"] for a in self.sonar()["agents"]], ["pricing", "search"])
+
+    def test_looking_at_a_pushed_commit_does_not_hide_it(self):
+        self.second_computer()
+        self.sh("git config sonar.branches 'claude/*'; git fetch -q")
+        self.sh("git stash -q; git checkout -q origin/claude/checkout; git switch -q search; git stash pop -q", "search")
+        self.assertEqual(self.kinds(self.sonar(code=1)), [("Clash", ["pricing", "origin/claude/checkout"])])
+
+    def test_a_pushed_branch_that_does_not_fit_on_this_computer_does_not_hide_the_rest(self):
+        self.second_computer()
+        self.sh("git config sonar.branches '*'; git switch -qc long main", "cloud")
+        self.sh("git config sonar.branches '*'")
+        tree = self.sh(f"printf '100644 blob %s\t{'n' * 300}\n' $(git rev-parse HEAD:prices.py) | git mktree", "cloud").strip()
+        self.sh(f"git push -q origin $(git commit-tree -p main -m Long {tree}):refs/heads/long", "cloud")
+        report = self.sonar(code=1)
+        self.assertEqual(self.kinds(report), [("Clash", ["pricing", "origin/claude/checkout"]), ("CouldNotCheck", ["origin/long"])])
+
+    def test_never_overlooks_a_pushed_commit_without_a_proper_date(self):
+        self.second_computer()
+        self.sh("git config sonar.branches '*'")
+        self.sh("git cat-file commit HEAD | sed 's/^committer .*/committer a <a@b> never/' | git hash-object -t commit -w --stdin --literally > ../id; git push -q origin $(cat ../id):refs/heads/claude/checkout -f", "cloud")
+        self.assertEqual(self.kinds(self.sonar(code=1)), [("Clash", ["pricing", "origin/claude/checkout"])])
+
+    def test_tells_a_pushed_branch_from_one_here_with_the_same_name(self):
+        self.second_computer()
+        self.sh("git config sonar.branches 'claude/*'; git worktree add -q -b origin/claude/checkout ../same; echo same > ../same/same.txt")
+        pushed = "origin/claude/checkout at " + self.sh("git rev-parse HEAD", "cloud").strip()
+        self.assertEqual(self.kinds(self.sonar(code=1)), [("Clash", ["pricing", pushed])])
+
+    def test_watch_answers_even_if_the_trouble_with_origin_keeps_changing(self):
+        self.second_computer()
+        script = pathlib.Path(self.root, "up.sh")
+        script.write_text('echo "request $(date +%s%N)" >&2; exit 1\n')
+        self.sh(f"git config sonar.branches 'claude/*'; git config remote.origin.uploadpack 'sh {script}'")
+        with self.answers() as until:
+            self.assertIn("request ", self.origin_trouble(until(lambda r: True)))
+
+    def test_a_pushed_branch_that_cannot_be_compared_does_not_hide_the_rest(self):
+        self.second_computer()
+        self.sh("git config sonar.branches '*'")
+        self.sh("git switch -q --orphan fresh; echo new > new.txt; git add .; git commit -qm new; git push -q origin fresh", "cloud")
+        report = self.sonar(code=1)
+        self.assertEqual(self.kinds(report), [("Clash", ["pricing", "origin/claude/checkout"]), ("CouldNotCheck", ["origin/fresh"])])
+
+    def test_reading_pushed_branches_leaves_git_alone(self):
+        self.second_computer()
+        self.sh("git config sonar.branches 'claude/*'; git fetch -q")
+        self.sh("echo more >> checkout.py; git commit -qam more; git push -q origin claude/checkout", "cloud")
+        # Moving origin/claude/checkout here would make git push --force-with-lease overwrite work nobody has seen.
+        state = "git for-each-ref; cat .git/FETCH_HEAD"
+        before = self.sh(state)
+        self.sonar(code=1)
+        self.assertEqual(self.sh(state), before)
+
+    def test_never_says_clear_when_it_cannot_read_pushed_branches(self):
+        self.second_computer()
+        self.sh("git config sonar.branches 'claude/*'; git remote set-url origin /nowhere")
+        self.assertIn("Sonar couldn't read them. ", self.origin_trouble(self.sonar(code=2)))
+        # Someone who's done learns that there may still be a clash, and doesn't get the exit code for "fine".
+        self.assertEqual(self.sonar("pricing", code=2)["not_tested_with"], ["origin's branches"])
+
+    def test_watch_never_answers_without_a_push_that_came_during_the_check(self):
+        self.second_computer()
+        self.fix_the_clash()
+        self.sh("git config sonar.branches 'claude/*'")
+        self.set_tests("sleep 1; test ! -e broken")
+        with self.watch() as report:
+            while len(report()["testing"]) < 3:  # the last test run, with everyone's work in it
+                pass
+            self.sh("touch broken; git add .; git commit -qm Broken; git push -q origin claude/checkout", "cloud")
+            seen = [report()]
+            while seen[-1]["verdict"] == "Testing":
+                seen.append(report())
+        self.assertEqual(seen[-1]["verdict"], "NotReady")
+
+    def test_watch_notices_a_push(self):
+        self.second_computer()
+        self.sh("git config sonar.branches 'claude/*'")
+        with self.answers() as until:
+            until(lambda r: r["verdict"] == "Clash")
+            self.sh("sed -i.old 's/import total/import total_cents/; s/total(items)/total_cents(items) \\/\\/ 100/' checkout.py; git commit -qam 'Use cents'; git push -q origin claude/checkout", "cloud")
+            # It now needs pricing's new name, so it fails alone instead of clashing.
+            until(lambda r: self.kinds(r) == [("Waits", ["origin/claude/checkout"])])
+            os.rename(self.server, self.server + ".gone")
+            # What was pushed before still counts.
+            until(lambda r: self.kinds(r) == [("Waits", ["origin/claude/checkout"]), ("CouldNotCheck", ["origin's branches"])])
+
+    def test_tells_an_agent_how_to_read_what_another_computer_pushed(self):
+        self.second_computer()
+        self.sh("git config sonar.branches 'claude/*'")
+        advice = self.sonar("pricing", code=1)["next"]
+        self.assertIn("+    from prices import total", self.sh(advice.split("Read it with: ")[1], "pricing"))
+
     def test_watch_shows_each_step_and_who_is_still_a_suspect(self):
         self.sh("git worktree add -q -b red ../red")  # a fourth agent, so that half can be ruled out
         pathlib.Path(self.shop, "red", "red.txt").write_text("")
@@ -2480,6 +2681,19 @@ def {name}(items, limit):
         report = self.sonar(code=1)
         self.assertEqual(self.kinds(report), [("Waits", ["web:cart"])])
         self.assertEqual(report["problems"][0]["merge_first"], [["pricing"]])
+
+    def test_a_pushed_branch_is_checked_with_another_repo(self):
+        """The branch is on this repo's origin, and it breaks an agent in the other repo."""
+        self.make_web()
+        self.edit("pricing", "api.py", "'price': 5", "'price_cents': 500")
+        self.commit_work("pricing")
+        self.sh("git init -q --bare ../server.git; git remote add origin ../server.git; git push -q origin pricing:claude/pricing")
+        self.sh("git worktree remove --force ../pricing; git branch -D pricing; git config sonar.with ../web; git config sonar.branches 'claude/*'")
+        report = self.sonar(code=1)
+        self.assertEqual(self.kinds(report), [("Clash", ["origin/claude/pricing", "web:cart"])])
+        with self.watch() as report:
+            while report()["verdict"] != "Clash":
+                pass
 
     def test_agents_in_another_repo_can_build_on_each_other(self):
         """Merging has to use each repo's own history, or what they share would look like a conflict."""

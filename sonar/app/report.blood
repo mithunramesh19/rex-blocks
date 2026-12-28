@@ -27,7 +27,8 @@ pub enum Alone {
     CouldNotCheck
 }
 
-/// One agent: a Git worktree, plus the Rex pane working in it if there is one.
+/// One agent: a Git worktree, plus the Rex pane working in it if there is one. Or a branch that another
+/// computer pushed, which has no folder or pane here.
 @derive(std.Json, Eq)
 pub struct Agent {
     pub name: str
@@ -41,8 +42,10 @@ pub struct Agent {
     pub pane: str = ""
     /// What the program in that pane told Rex: working, blocked, done, idle or error.
     pub status: str = ""
-    /// A commit holding the agent's unfinished work. It's on no branch.
+    /// A commit holding the agent's work, finished or not. It's on no branch, unless it was pushed.
     pub snapshot: str = ""
+    /// For a pushed branch: when its last commit was made. Its agent may have done more since.
+    pub committed: str = ""
 }
 
 /// What kind of problem it is. Reports list them in this order, worst first. The first four are about code. The last two aren't.
@@ -152,7 +155,8 @@ pub struct Report {
     pub wrong_order: Vec<str> = []
     /// Sonar had to stop, so `merge_order` isn't complete.
     pub order_stopped: bool = false
-    /// Work in the main folder that isn't committed, so wasn't checked. Empty if there's none.
+    /// Work in the main folder that isn't committed, so wasn't checked, and whether no pushed branch
+    /// matches `sonar.branches`. Empty if there's nothing to say.
     pub unchecked: str = ""
     /// How far the scan has got.
     pub scan: Scan = Scan {}
@@ -323,11 +327,17 @@ priv fn advice(r: Report) -> str {
         return "A change to ${r.main} broke your work. Read it with: git log -p --first-parent ${p.broken_by}. Then commit your work, merge ${r.main} into your branch, fix your side, commit that too, and run sonar --json again."
     }
     match p.kind {
-        .Clash => "Read what ${names(others)} changed, fix your side in your own folder, then run sonar --json again."
+        .Clash => "Read what ${names(others)} changed, fix your side in your own folder, then run sonar --json again.${how_to_read(r, others)}"
         .Conflicts => "Commit your work, merge ${r.main} into your branch and commit the merge, then run sonar --json again."
         .Fails => "Your work fails the tests by itself. Fix it in your own folder, then run sonar --json again."
         _ => "Your tests failed once and then passed on the same files. Sonar counted that as passing."
     }
+}
+
+/// How to read the work of these agents if it's from another computer, so not in a folder here.
+priv fn how_to_read(r: Report, agents: Vec<str>) -> str {
+    let commands = ["git diff ${r.main}...${a.snapshot}" for a in r.agents if !a.committed.is_empty() && agents.contains(a.name)]
+    if commands.is_empty() { "" } else { " What was pushed from another computer is in no folder here. Read it with: ${std.text.join(commands, " ; ")}" }
 }
 
 /// Puts what was just noticed in the report, in place of what was noticed before.
