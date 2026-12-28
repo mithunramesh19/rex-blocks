@@ -7,7 +7,7 @@ This page is for setting it up on your own repo and reading what it shows.
 [Lock files](#when-only-a-lock-file-conflicts) · [Merge in the right order](#merge-in-the-right-order) ·
 [Same port](#when-two-agents-want-the-same-port) · [New files](#when-two-new-files-cant-live-together) ·
 [Removed tests](#when-an-agent-removes-a-test) · [Shared folder](#when-two-agents-share-a-folder) ·
-[Get lost work back](#get-lost-work-back) ·
+[One database](#when-agents-use-one-database) · [Get lost work back](#get-lost-work-back) ·
 [Stop clashes before they start](#stop-clashes-before-they-start) · [What it can miss](#what-it-can-miss)
 
 ## Set it up
@@ -167,6 +167,16 @@ passes, and nobody sees that the promise is gone.
 
 Sonar puts such tests back in its own copy and runs them. If they fail, it tells you. That can be fine, for
 example if you asked for the change, so it's something to look at and not a problem.
+
+## When agents use one database
+
+`checkout` tries out a change to the tables, and `pricing`'s server suddenly gets strange errors. Both of
+them use the same database on your computer, and nobody told them.
+
+![Before: checkout and pricing use one database, and Sonar only says all clear. After: a dotted line labelled "database shop" joins them.](demo/one-database.png)
+
+Sonar notices when programs of two agents have the same SQLite file or PostgreSQL database open. Give each
+agent a database of its own, or leave it if they're meant to share. It can't see other kinds of databases yet.
 
 ## Get lost work back
 

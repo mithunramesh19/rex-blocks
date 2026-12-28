@@ -384,6 +384,7 @@ pub fn watch(folder: str, scratch: str) needs { std.sys.Process, std.sys.Fs, std
     let losses = Losses {}
     let lost: Vec<Notice> = []
     let memory = Memory {}
+    let databases = SeenDatabases {}
     let filenames: Vec<Notice> = []
     while true {
         let started = std.sys.Clock.now()
@@ -405,6 +406,7 @@ pub fn watch(folder: str, scratch: str) needs { std.sys.Process, std.sys.Fs, std
             noticed.append_move(shared)
             noticed.append_cloned(filenames)
             noticed.append_move(notice_ports(agents, mut memory))
+            noticed.append_move(notice_databases(agents, mut databases))
             noticed.append_move([n.clone() for n in answer.noticed if n.kind == .RemovedTest])
             // Before a check, which shows the last answer's notices while it runs.
             notice(mut answer, noticed)

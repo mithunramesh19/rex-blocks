@@ -2289,6 +2289,49 @@ sys.exit(code)
         subprocess.run("git merge -q --no-edit main && git mv migrations/0002_a.sql migrations/0002_better.sql && git mv Icon.txt icon.txt", cwd=self.shop + "/pricing", shell=True, check=True)
         self.assertEqual(self.names_noticed(), [])
 
+    def run_in(self, agent, code, *args):
+        """Starts a Python program in an agent's folder, which goes on until the test ends. Returns the first line it prints."""
+        program = subprocess.Popen(["python3", "-uc", code + "\nprint(); import time; time.sleep(99)", *args], cwd=f"{self.shop}/{agent}", stdout=subprocess.PIPE, text=True)
+        self.addCleanup(program.communicate)
+        self.addCleanup(program.kill)
+        return program.stdout.readline().strip()
+
+    @unittest.skipUnless(shutil.which("lsof"), "lsof isn't installed")
+    def test_notices_agents_that_use_one_database(self):
+        self.fix_the_clash()
+        shared = self.root + "/shop data.db"
+        opens = "import sqlite3, sys; db = sqlite3.connect(sys.argv[1]); db.execute('create table if not exists t (x)'); db.commit()"
+        self.run_in("pricing", opens, self.root + "/shop/pricing/own.db")
+        self.run_in("checkout", opens, shared)
+        self.assertEqual(self.sonar()["noticed"], [])
+        self.run_in("search", opens, shared)
+        [seen] = self.sonar()["noticed"]
+        self.assertEqual((seen["kind"], seen["agents"], seen["files"]), ("SharedDatabase", ["checkout", "search"], [shared]))
+        self.assertIn("each use a database of their own", self.sonar("search")["next"])
+        self.assertEqual(self.sonar()["verdict"], "Clear")
+
+        # PostgreSQL puts the database's name in its process's title. Two programs with such a title stand in for it.
+        with socket.create_server(("127.0.0.1", 0)) as server:
+            port = server.getsockname()[1]
+            connects = "import socket, sys; s = socket.create_connection(('127.0.0.1', int(sys.argv[1]))); print(s.getsockname()[1])"
+            for agent in ("pricing", "search"):
+                title = f"postgres: me shop 127.0.0.1({self.run_in(agent, connects, str(port))}) idle"
+                backend = subprocess.Popen(["bash", "-c", 'exec -a "$0" sleep 60', title])
+                self.addCleanup(backend.wait)
+                self.addCleanup(backend.kill)
+            self.wait_until(lambda: len(self.running("^postgres: me shop")) == 2, "The stand-ins didn't start")
+            with self.watch() as report:
+                while (seen := report())["verdict"] != "Clear":
+                    pass
+                self.assertEqual({(tuple(n["agents"]), n["label"]) for n in seen["noticed"]},
+                                 {(("checkout", "search"), "database shop data.db"), (("pricing", "search"), "database shop")})
+                # Agents that take turns share a database too. This one has closed it before the other opens it.
+                turns = self.root + "/turns.db"
+                subprocess.run(["python3", "-c", opens + "; import time; time.sleep(3)", turns], cwd=self.shop + "/pricing", check=True)
+                self.run_in("checkout", opens, turns)
+                while (("checkout", "pricing"), "database turns.db") not in {(tuple(n["agents"]), n["label"]) for n in report()["noticed"]}:
+                    pass
+
     def test_works_without_lsof(self):
         os.mkdir(self.root + "/no-lsof")
         path = pathlib.Path(self.root, "no-lsof/lsof")

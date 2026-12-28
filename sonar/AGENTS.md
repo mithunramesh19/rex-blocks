@@ -85,6 +85,7 @@ screen.
   file on a Mac. Rename your own.
 - `RemovedTest`: this agent took tests out of `files`, and its work fails them. If nobody asked you to change
   what they check, put them back and fix your code.
+- `SharedDatabase`: programs of these agents have the same database open. Use one of your own if you can, and never empty or delete the shared one.
 - `LostWork`: `files` lost unfinished edits or commits, and `command`, unless it's empty, brings them back. **Ask the person before you run
   it.** `sonar --json` checks once and has nothing to compare with, so only the screen and `sonar watch`
   can notice a loss.
@@ -163,6 +164,22 @@ for at least 1 second and at most 30. That's about once a second in a small repo
 agents on Kubernetes. With slow tests, a notice can come late,
 or stay after the server has stopped.
 
+### How it notices a shared database
+
+Sonar asks `lsof` what the programs started in your agents' folders have open, whenever it looks for shared ports.
+It remembers what it saw for 30 seconds, so agents that take turns are noticed too. At least one of them has to be
+able to write.
+
+- **SQLite:** the same file, ending in `.db`, `.db3`, `.sqlite` or `.sqlite3`. Files in hidden folders and in
+  `Library` on a Mac don't count, because agents that run the same tool share those. Tools that keep them elsewhere are noticed.
+- **PostgreSQL:** the same database on the same port. PostgreSQL shows a database's name in the title of the process
+  for each connection, and `ps` lists those. Sonar never connects, and keeps nothing from that list except the database's name. Two
+  servers on one port, at different addresses, look like one.
+- It misses connections through a Unix socket (`psql` without `-h`), a server on another computer or in
+  Docker, names with a space (the server's name too), and PostgreSQL with `update_process_title` turned off.
+- It misses a program that opens the database only for a moment between two looks, and other databases such as MySQL and Redis.
+- It doesn't say so when it can't tell.
+
 ### How it notices lost work
 
 The screen and `sonar watch` compare each folder with how it was at the last look. Every look saves the folder
@@ -223,6 +240,7 @@ each other's plan.
 | [ports.blood](app/ports.blood) | Notices agents that want the same port |
 | [filenames.blood](app/filenames.blood) | Notices new files that Git keeps, but that can't live together |
 | [removed.blood](app/removed.blood) | Notices tests that an agent took out and its work fails |
+| [databases.blood](app/databases.blood) | Notices agents that use one database |
 | [panes.blood](app/panes.blood) | Asks Rex which pane each agent is in, and whether it needs you |
 | [lost.blood](app/lost.blood) | Notices when unfinished work, or the folder it was in, disappears |
 | [dropped.blood](app/dropped.blood) | Notices commits that went missing from a branch, and main moving back |
