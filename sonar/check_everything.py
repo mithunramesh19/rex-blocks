@@ -1979,6 +1979,111 @@ sys.exit(code)
             rex.close(second)
             until(lambda r: not r["noticed"])
 
+    def two_agents_in(self, folder):
+        self.rex = rex = FakeRex(self)
+        rex.open(folder, "working")
+        rex.open(folder, "working")
+        self.env = rex.env
+
+    def test_watch_says_when_the_branch_was_switched_under_an_agent(self):
+        self.two_agents_in(self.shop + "/search")
+        with self.answers() as until:
+            until(lambda r: self.shared_folders(r["noticed"]))
+            self.sh("git switch -q -c other", "search")
+            [notice] = until(lambda r: "switched" in str(r["noticed"]))["noticed"]
+            self.assertEqual((notice["kind"], notice["agents"], notice["files"]), ("SharedFolder", ["other"], ["search.py", "test_shop.py"]))
+            self.assertIn("away from branch search", notice["reason"])
+            # Still so after more edits.
+            self.sh("echo '# more' >> search.py; echo 1 > new.txt", "search")
+            until(lambda r: "new.txt" in str(r["agents"]) and "switched" in str(r["noticed"]))
+            self.sh(notice["command"])
+            until(lambda r: r["noticed"] and "switched" not in str(r["noticed"]))
+        self.assertEqual(self.sh("git branch --show-current", "search").strip(), "search")
+
+    def test_watch_says_when_a_commit_took_in_everything_in_a_shared_folder(self):
+        self.two_agents_in(self.shop + "/search")
+        with self.answers() as until:
+            until(lambda r: self.shared_folders(r["noticed"]))
+            self.sh("echo hi > README; git add README; git commit -qm Readme", "search")  # only its own
+            time.sleep(2.5)
+            self.sh("echo hi > notes.txt; git add -A; git commit -qm 'Tidy up'", "search")
+            [notice] = until(lambda r: "took in" in str(r["noticed"]))["noticed"]
+            self.assertEqual((notice["agents"], notice["files"]), (["search"], ["notes.txt", "search.py", "test_shop.py"]))
+            self.assertIn("(Tidy up)", notice["reason"])
+            self.sh("git reset -q --soft HEAD~1", "search")
+            until(lambda r: r["noticed"] and "took in" not in str(r["noticed"]))
+
+    def test_ordinary_steps_in_a_shared_folder_are_not_mix_ups(self):
+        self.two_agents_in(self.shop + "/search")
+        self.sh("echo '# up' >> prices.py; echo '# up' | cat - search.py > new; mv new search.py; git commit -qam Upstream; git branch -q src")
+        steps = {
+            "stashed, then took main's commit": "git stash -q; git merge -q --ff-only main; git stash pop -q",
+            "started a branch after committing": "for f in search.py test_shop.py; do git commit -qm $f $f; done; git switch -q -c next; echo '# n' >> search.py",
+            "two careful commits": "echo 1 > a.txt; echo 1 > b.txt; git add search.py; git commit -qm A; git add a.txt b.txt; git commit -qm B",
+            "left main's old commit and came back": "git checkout -q --detach; echo '# d' >> search.py; git switch -q next",
+            "rebased": "git commit -qam d; git rebase -q --force-rebase main; echo '# r' >> search.py",
+        }
+        with self.answers() as until:
+            until(lambda r: self.shared_folders(r["noticed"]))
+            for i, (title, step) in enumerate(steps.items()):
+                with self.subTest(title):
+                    self.sh(step, "search")
+                    time.sleep(2.5)
+                    self.sh(f"echo 1 > new{i}.txt", "pricing")
+                    shared = [n for n in until(lambda r: f"new{i}.txt" in str(r["agents"]))["noticed"] if n["kind"] == "SharedFolder"]
+                    self.assertEqual([n["files"] for n in shared], [[]], shared)
+
+    def test_a_commit_that_left_a_new_file_in_the_main_folder_is_fine(self):
+        self.two_agents_in(self.shop + "/main")
+        self.sh("echo '# m' >> search.py; echo '# m' >> prices.py; echo 1 > theirs.py")
+        with self.answers() as until:
+            until(lambda r: self.shared_folders(r["noticed"]))
+            self.sh("git commit -qam Mine")
+            time.sleep(2.5)
+            self.sh("echo 1 > new.txt", "pricing")
+            self.assertNotIn("took in", str(until(lambda r: "new.txt" in str(r["agents"]))["noticed"]))
+
+    def test_the_branch_that_was_left_first_is_the_one_to_go_back_to(self):
+        self.two_agents_in(self.shop + "/search")
+        with self.answers() as until:
+            until(lambda r: self.shared_folders(r["noticed"]))
+            self.sh("git switch -q -c b1", "search")
+            until(lambda r: "switched" in str(r["noticed"]))
+            self.sh("git switch -q -c b2; git add -A; git commit -qm All", "search")
+            [notice] = until(lambda r: "has them now" in str(r["noticed"]))["noticed"]
+            self.assertIn("away from branch search", notice["reason"])
+            self.assertIn("(All)", notice["reason"])
+            self.sh(notice["command"])
+            until(lambda r: r["noticed"] and "switched" not in str(r["noticed"]))
+
+    def test_a_mix_up_stays_when_rex_misses_a_pane_for_a_moment(self):
+        self.two_agents_in(self.shop + "/search")
+        with self.answers() as until:
+            until(lambda r: self.shared_folders(r["noticed"]))
+            self.sh("git add -A; git commit -qm All", "search")
+            until(lambda r: "took in" in str(r["noticed"]))
+            self.sh("git commit -q --amend -m Better", "search")
+            until(lambda r: "(Better)" in str(r["noticed"]))
+            self.rex.close("block:2")
+            until(lambda r: not r["noticed"])
+            self.rex.open(self.shop + "/search", "working")
+            until(lambda r: "(Better)" in str(r["noticed"]))
+
+    def test_one_agent_alone_may_switch_and_commit(self):
+        self.stays_silent("search", {
+            "switched with unfinished work": "git switch -q -c other",
+            "committed everything": "echo hi > README; git add -A; git commit -qm All",
+        })
+
+    def test_watch_says_when_the_main_folder_left_its_branch(self):
+        self.two_agents_in(self.shop + "/main")
+        self.sh("echo '# main' >> search.py")
+        with self.answers() as until:
+            until(lambda r: self.shared_folders(r["noticed"]))
+            self.sh("git switch -q -c other")
+            [notice] = until(lambda r: "switched" in str(r["noticed"]))["noticed"]
+            self.assertEqual((notice["agents"], notice["files"]), ([], ["search.py"]))
+
     def test_a_second_click_on_an_agent_opens_its_clash(self):
         rex = FakeRex(self)
         self.env = rex.env

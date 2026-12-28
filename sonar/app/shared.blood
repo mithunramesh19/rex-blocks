@@ -1,0 +1,148 @@
+// Notices when agents that share a folder get in each other's way: one switches the branch under the
+// other's unfinished work, or commits it along with its own. With only one agent in a folder both are
+// ordinary steps, so Sonar speaks up only while two or more work there.
+//
+// Git logs each step in a folder, so nothing is missed when Sonar looks only now and then.
+namespace sonar
+
+/// What Sonar remembers about a folder that agents share.
+pub struct Crowded {
+    folder: str
+    /// How long Git's log of the folder was on the last look.
+    steps: u64
+    mix_up: Option<MixUp> = .None
+    /// Whether agents shared it on the last look. Rex can miss a pane for a moment.
+    now: bool = true
+}
+
+/// What went wrong in a folder: someone left a branch, or made a commit, or first one and then the other.
+pub struct MixUp { left: str = "", commit: str = "", files: Vec<str> }
+
+/// Adds what went wrong to the notices about folders that agents share. It has to run before Sonar
+/// remembers this look, because it compares with the last one.
+pub fn add_mix_ups(repo: Repo, mut losses: Losses, folders: Vec<Agent>, shared: Vec<Notice>) -> Vec<Notice> needs { std.sys.Process, std.sys.Fs } fails { Trouble } {
+    let notices: Vec<Notice> = []
+    let last_look = losses.crowded.clone()
+    for c in mut losses.crowded { c.now = false }
+    for n in shared {
+        let name = if n.agents.is_empty() { "" } else { n.agents[0].clone() }
+        let .Some(i) = folders.find_index({ f => f.name == name }) else { continue }
+        let agent = folders[i].clone()
+        let known = last_look.find_index { c => c.folder == agent.folder }
+        let old: Option<Crowded> = if known is .Some(k) { .Some(last_look[k].clone()) } else { .None }
+        let latest = if agent.snapshot.is_empty() || is_mid_merge(agent.folder)? { old } else { Option.Some(look_for_mix_up(repo, losses, agent, old)?) }
+        let words = n.clone()
+        if latest is .Some(c) {
+            let c = c.clone()
+            c.now = true
+            if c.mix_up is .Some(m) { words = describe_mix_up(repo, agent, m, n)? }
+            losses.crowded.retain { o => o.folder != agent.folder }
+            losses.crowded.push(c)
+        }
+        notices.push(words)
+    }
+    notices
+}
+
+priv fn look_for_mix_up(repo: Repo, losses: Losses, agent: Agent, old: Option<Crowded>) -> Crowded needs { std.sys.Process } fails { Trouble } {
+    let log = log_of(repo, agent)?
+    let result = Crowded { folder: agent.folder.clone(), steps: log.len() }
+    let .Some(c) = old else { return result }
+    result.mix_up = c.mix_up.clone()
+    let .Some(i) = losses.seen.find_index({ s => s.folder == agent.folder }) else { return result }
+    // Steps from while there was only one agent don't count.
+    let fresh = if c.now { batatui.sub(log.len(), c.steps) } else { 0 }
+    let head = git(repo.folder, "", ["rev-parse", "${agent.snapshot}^"])?
+    let unfinished = changed_files(repo, "AMTD", head, agent.snapshot)?
+    let last = losses.seen[i].snapshot.clone()
+    let before = changed_files(repo, "AMTD", "$last^", last)?
+
+    let mix_up = c.mix_up.clone() ?? MixUp { files: [] }
+    if mix_up.left.is_empty() && was_switched(repo, log, fresh, last, before)? is .Some(m) {
+        let kept = [f.clone() for f in m.files if unfinished.contains(f) || committed_there(repo, log, fresh, f)?]
+        if !kept.is_empty() { mix_up = MixUp { left: m.left.clone(), files: kept } }
+    }
+    if !mix_up.left.is_empty() {
+        result.mix_up = still_away(repo, agent, mix_up, head, unfinished, log, fresh)?
+        if result.mix_up is .Some(_) { return result }
+    }
+    result.mix_up = took_everything(repo, agent, c.mix_up, log, fresh, before, unfinished)?
+    result
+}
+
+/// The branch that someone switched away from while files had unfinished changes.
+priv fn was_switched(repo: Repo, log: Vec<str>, fresh: u64, last: str, before: Vec<str>) -> Option<MixUp> needs { std.sys.Process } fails { Trouble } {
+    // Oldest first, because that's the branch the work belongs on.
+    for back in 1..fresh + 1 {
+        let i = fresh - back
+        if i + 1 >= log.len() || !log[i].contains("} checkout: moving from ") { continue }
+        let left = log[i].split("} checkout: moving from ")[1].split(" to ")[0].clone()
+        if !is_branch(repo, left)? { continue }
+        // Whatever was committed before the switch is safely on that branch.
+        let saved = changed_files(repo, "AMTD", "$last^", log[i + 1].split(" ")[0])?
+        let files = [f.clone() for f in before if !saved.contains(f)]
+        if !files.is_empty() { return .Some(MixUp { left, files }) }
+    }
+    .None
+}
+
+/// Whether one of the newest `fresh` steps was a commit with this file in it.
+priv fn committed_there(repo: Repo, log: Vec<str>, fresh: u64, file: str) -> bool needs { std.sys.Process } fails { Trouble } {
+    for i in 0..batatui.min(fresh, batatui.sub(log.len(), 1)) {
+        if is_commit(log[i]) && changed_files(repo, "AMTD", log[i + 1].split(" ")[0], log[i].split(" ")[0])?.contains(file) { return true }
+    }
+    false
+}
+
+/// The same mix-up, if the folder is still off that branch and still has the work. It may be in a
+/// commit by now, and then the notice stays until the next one.
+priv fn still_away(repo: Repo, agent: Agent, old: MixUp, head: str, unfinished: Vec<str>, log: Vec<str>, fresh: u64) -> Option<MixUp> needs { std.sys.Process } fails { Trouble } {
+    let on = git_status(agent.folder, "", ["symbolic-ref", "--quiet", "--short", "HEAD"])?.output.trim().clone()
+    if on == old.left || !is_branch(repo, old.left)? { return .None }
+    let files = [f.clone() for f in old.files if unfinished.contains(f)]
+    if !files.is_empty() { return .Some(MixUp { left: old.left.clone(), files }) }
+    if old.commit == head { return .Some(old.clone()) }
+    files = [f.clone() for f in old.files if committed_there(repo, log, fresh, f)?]
+    if files.is_empty() { .None } else { .Some(MixUp { left: old.left.clone(), commit: head.clone(), files }) }
+}
+
+/// A commit that left nothing unfinished behind. Someone who adds only their own files leaves the
+/// other agent's.
+priv fn took_everything(repo: Repo, agent: Agent, old: Option<MixUp>, log: Vec<str>, fresh: u64, before: Vec<str>, unfinished: Vec<str>) -> Option<MixUp> needs { std.sys.Process } fails { Trouble } {
+    let head = log[0].split(" ")[0].clone()
+    if old is .Some(m) && m.commit == head && m.left.is_empty() { return .Some(m.clone()) }
+    if fresh == 0 || log.len() < 2 || !is_commit(log[0]) { return .None }
+    let start = log[1].split(" ")[0]
+    let files = changed_files(repo, "AMTD", start, head)?
+    // Only its title was changed.
+    if files.is_empty() && old is .Some(m) && m.commit == start && m.left.is_empty() { return .Some(MixUp { commit: head, files: m.files.clone() }) }
+    if files.len() < 2 || before.is_empty() || before.any({ f => !files.contains(f) }) { return .None }
+    // Sonar's copy of the main folder leaves out new files.
+    if !unfinished.is_empty() || (agent.folder == repo.folder && repo.uncommitted > 0) { return .None }
+    .Some(MixUp { commit: head, files })
+}
+
+/// Whether a line of a folder's log is about a commit made there. A merge or a pull isn't.
+priv fn is_commit(line: str) -> bool { line.contains("} commit: ") || line.contains("} commit (amend): ") }
+
+priv fn is_branch(repo: Repo, name: str) -> bool needs { std.sys.Process } fails { Trouble } {
+    git_status(repo.folder, "", ["show-ref", "--verify", "--quiet", "refs/heads/$name"])?.ok
+}
+
+/// The notice for a shared folder, with what went wrong there.
+priv fn describe_mix_up(repo: Repo, agent: Agent, m: MixUp, shared: Notice) -> Notice needs { std.sys.Process } fails { Trouble } {
+    let n = shared.clone()
+    n.files = [printable(f) for f in m.files]
+    let commit = if m.commit.is_empty() { "" } else { printable(git(repo.folder, "", ["log", "-1", "--format=%h (%s)", "${m.commit}"])?) }
+    if m.left.is_empty() {
+        n.reason = "${n.reason} Commit $commit took in everything unfinished there: ${names(n.files)}."
+        n.next = "If that isn't all one agent's work, git reset --soft HEAD~1 takes the commit back and keeps the files. ${n.next}"
+        return n
+    }
+    let left = printable(m.left)
+    n.reason = "${n.reason} Someone switched away from branch $left while ${names(n.files)} had unfinished changes, ${if commit.is_empty() { "so the next commit won't be on it" } else { "and commit $commit has them now" }}."
+    n.next = "If nobody meant that, switch back to it${if commit.is_empty() { "" } else { " and run git cherry-pick ${commit.split(" ")[0]}" }}. ${n.next}"
+    n.command = "git -C ${shell_quoted(agent.folder)} switch ${shell_quoted(m.left)}"
+    if printable(n.command) != n.command { n.command = "" }
+    n
+}

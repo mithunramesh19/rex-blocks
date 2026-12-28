@@ -81,6 +81,13 @@ screen.
 - `SharedFolder`: more than one agent works in this folder. Move to a worktree of your own before you change files. Sonar
   counts Rex panes that report a status, as Claude Code's do. It can't see subagents, because they share a
   pane, or agents outside Rex.
+  - If the branch was switched while files had unfinished changes, `files` names those and `command` switches
+    back. The notice stays until someone switches back, or the files have no changes left. Once they're
+    committed on the other branch, it names the commit, until the next one.
+  - If a commit left nothing unfinished behind and took in more than one file, `files` names what's in it. The notice ends with
+    the next commit. Sonar can't tell whose files they are, so it also names a commit in which one agent
+    finished work of its own.
+  - Both need the screen or `sonar watch`, and are only noticed while more than one agent is there.
 - `SameNumber` and `SameName`: new `files` that Git keeps side by side, but that take one number or are one
   file on a Mac. Rename your own.
 - `LostWork`: `files` lost unfinished edits or commits, and `command`, unless it's empty, brings them back. **Ask the person before you run
@@ -207,6 +214,7 @@ each other's plan.
 | [ports.blood](app/ports.blood) | Notices agents that want the same port |
 | [filenames.blood](app/filenames.blood) | Notices new files that Git keeps, but that can't live together |
 | [panes.blood](app/panes.blood) | Asks Rex which pane each agent is in, and whether it needs you |
+| [shared.blood](app/shared.blood) | Notices a switched branch, or a commit that took in everything, in a folder that agents share |
 | [lost.blood](app/lost.blood) | Notices when unfinished work, or the folder it was in, disappears |
 | [dropped.blood](app/dropped.blood) | Notices commits that went missing from a branch, and main moving back |
 | [report.blood](app/report.blood) | The facts, as JSON |

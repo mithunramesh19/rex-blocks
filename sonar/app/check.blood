@@ -387,6 +387,7 @@ pub fn watch(folder: str, scratch: str) needs { std.sys.Process, std.sys.Fs, std
             // empty snapshot means that Git couldn't save it, and that mustn't stop the check.
             folders.push(Agent { name: "", folder: repo.folder.clone(), snapshot: take_snapshot(repo, repo.folder, "--update") catch { Trouble { .. } => "" } })
             // If Git can't answer now, what was noticed earlier still stands.
+            shared = add_mix_ups(repo, mut losses, folders, shared) catch { Trouble { .. } => shared.clone() }
             lost = notice_losses(repo, mut losses, folders, now) catch { Trouble { .. } => lost.clone() }
             let work = "${repo.main} ${repo.branch} ${repo.here} ${repo.uncommitted} ${repo.test_command} ${repo.seconds} ${repo.order} ${std.text.join(["${a.name} ${a.folder} ${a.snapshot} ${a.trouble}" for a in agents], " ")}"
             // Names can only change with the work, unlike ports.

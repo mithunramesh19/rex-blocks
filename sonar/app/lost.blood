@@ -47,6 +47,8 @@ pub struct Losses {
     seen: Vec<Unfinished> = [], deleted: Vec<Unfinished> = [], dropped: Vec<Dropped> = []
     /// The branch that the main folder was last on, and the commit that branch was on.
     branch: str = "", main: str = ""
+    /// The folders that agents share.
+    crowded: Vec<Crowded> = []
 }
 
 /// Everything that has gone missing. `now` is from before the folders were read.
