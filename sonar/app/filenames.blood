@@ -1,0 +1,144 @@
+// Notices new files that Git keeps side by side although they can't live together: two database
+// migrations with the same number, or two names that are one file on a Mac.
+namespace sonar
+
+/// The number that decides a file's place among the others in its folder, or empty. That's three to six
+/// digits, as in "0002_add_stock.sql", or a Flyway version, as in "V2__add_stock.sql". Longer ones are
+/// times or dates, and so is "2026-12-28-plan.md".
+priv fn number_in(path: str) -> str {
+    let name = std.path.file_name(path) ?? ""
+    let from: u64 = if name.starts_with("V") { 1 } else { 0 }
+    let end = from
+    while end < name.len() && std.text.is_ascii_digit(name.byte(end)) { end += 1 }
+    let rest = name[end..name.len()]
+    let is_date = rest.len() > 1 && std.text.is_ascii_digit(rest.byte(1))
+    let is_number = if from == 1 { rest.starts_with("__") } else { end >= 3 && end <= 6 && !is_date && (rest.starts_with("_") || rest.starts_with("-")) }
+    if is_number { name[from..end].clone() } else { "" }
+}
+
+priv fn folder_of(path: str) -> str { std.path.parent(path) ?? "" }
+
+/// What no two files may share: their folder and number, or their name in small letters. Empty if the
+/// file has no number.
+priv fn claim(kind: Sign, path: str) -> str {
+    if kind == .SameName { return std.text.lower(path) }
+    let number = number_in(path)
+    if number.is_empty() { "" } else { "${folder_of(path)}/$number" }
+}
+
+/// Whether two files with the same claim are really two. "0002_stock.up.sql" and "0002_stock.down.sql"
+/// belong together.
+priv fn differ(kind: Sign, a: str, b: str) -> bool {
+    if kind == .SameName { return a != b }
+    (std.path.file_name(a) ?? "").split(".")[0] != (std.path.file_name(b) ?? "").split(".")[0]
+}
+
+/// Whether any two of these files have the same claim.
+priv fn collide(kind: Sign, files: Vec<str>) -> bool {
+    let first: Map<str, str> = Map.new()
+    for f in files {
+        let key = claim(kind, f)
+        if key.is_empty() { continue }
+        if first.lookup(key) is .Some(other) { if differ(kind, f, other) { return true } } else { first.insert(key, f.clone()) }
+    }
+    false
+}
+
+/// Whether main's files show that this number is one of a sequence: the one before it is there, and none
+/// is there twice. Otherwise it's something else, such as "404_page.html".
+priv fn is_next(number: str, in_folder: Vec<str>) -> bool {
+    let n = std.num.parse_u64(number) ?? 0
+    in_folder.any({ f => (std.num.parse_u64(number_in(f)) ?? n) + 1 == n }) && !collide(.SameNumber, in_folder)
+}
+
+/// An agent's new file.
+priv struct NewFile { agent: str, snapshot: str, path: str }
+
+/// Which files would be left in these folders if Git merged this work into main. Nothing on a conflict.
+priv fn after_merge(repo: Repo, files: Vec<NewFile>, folders: Vec<str>) -> Vec<str> needs { std.sys.Process } fails { Trouble } {
+    let .Tree(tree) = combine(repo, [f.snapshot.clone() for f in files])? else { return [] }
+    list_files(repo, tree, folders)?
+}
+
+/// Only the files in these folders. A big repo has too many to list them all.
+priv fn list_files(repo: Repo, tree: str, folders: Vec<str>) -> Vec<str> needs { std.sys.Process } fails { Trouble } {
+    let args: Vec<str> = ["ls-tree", "--name-only", tree.clone()]
+    args.append_cloned(folders)
+    git(repo.folder, "", args)?.lines()
+}
+
+/// Everything there is to notice about the names of the agents' new files.
+pub fn notice_filenames(repo: Repo, agents: Vec<Agent>) -> Vec<Notice> needs { std.sys.Process } fails { Trouble } {
+    let seen: Set<str> = Set.new()
+    for a in agents { for f in a.changed_files { seen.insert(if folder_of(f).is_empty() { "./" } else { "./${folder_of(f)}/" }) } }
+    if seen.is_empty() { return [] }
+    let folders = [f.clone() for f in seen.items_view()]
+    let in_main = list_files(repo, repo.main, folders)?
+    let old: Set<str> = Set.new()
+    for f in in_main { old.insert(f.clone()) }
+
+    let result: Vec<Notice> = []
+    // Many names can collide between the same two agents. One merge answers for all of them.
+    let merged: Map<str, Vec<str>> = Map.new()
+    let kinds: Vec<Sign> = [.SameNumber, .SameName]
+    for kind in kinds {
+        let mains: Map<str, Vec<str>> = Map.new()
+        for f in in_main { mains.push_entry(claim(kind, f), f.clone()) }
+        let claims: Map<str, Vec<NewFile>> = Map.new()
+        for a in agents { for f in a.changed_files {
+            if !old.contains(f) { claims.push_entry(claim(kind, f), NewFile { agent: a.name.clone(), snapshot: a.snapshot.clone(), path: f.clone() }) }
+        } }
+        let told: Set<str> = Set.new()
+        for key in claims.keys_view() {
+            let all = claims.lookup(key) ?? []
+            let taken = mains.lookup(key) ?? []
+            // One file for each agent. What an agent does within its own work is its own business.
+            let files: Vec<NewFile> = []
+            for f in all { if !files.any({ g => g.agent == f.agent }) { files.push(f.clone()) } }
+            let paths = taken.clone()
+            for f in files { paths.push(f.path.clone()) }
+            if key.is_empty() || !collide(kind, paths) { continue }
+            if kind == .SameNumber && !is_next(number_in(paths[0]), [f.clone() for f in in_main if folder_of(f) == folder_of(paths[0])]) { continue }
+
+            // Git has the last word on whether two files are left. One may have been renamed, for example.
+            // Each is merged with main if that has one of them, or with the first agent.
+            let group = std.text.join([f.agent.clone() for f in files], "\n")
+            if told.contains(group) { continue }
+            let real: Vec<NewFile> = if taken.is_empty() { [files[0].clone()] } else { [] }
+            for f in files {
+                let both: Vec<NewFile> = if taken.is_empty() { [files[0].clone(), f.clone()] } else { [f.clone()] }
+                let pair = std.text.join([g.agent.clone() for g in both], "\n")
+                if !merged.contains(pair) { merged.insert(pair.clone(), after_merge(repo, both, folders)?) }
+                let left = [g.clone() for g in merged.lookup(pair) ?? [] if g == f.path || g == files[0].path || taken.contains(g)]
+                if collide(kind, left) { real.push(f.clone()) }
+            }
+            if real.len() + taken.len() < 2 { continue }
+            told.insert(group)
+            result.push(describe_names(kind, real, taken, repo.branch))
+        }
+    }
+    result
+}
+
+/// `taken` is what main already has with this number or name.
+priv fn describe_names(kind: Sign, files: Vec<NewFile>, taken: Vec<str>, main: str) -> Notice {
+    let agents = [f.agent.clone() for f in files]
+    let who = names(agents)
+    let parts = ["$main has ${printable(f)}" for f in taken.slice(0, batatui.min(taken.len(), 1))]
+    for f in files { parts.push("${f.agent} added ${printable(f.path)}") }
+    let paths = [printable(f) for f in taken]
+    for f in files { paths.push(printable(f.path)) }
+    if kind == .SameNumber {
+        let number = number_in(files[0].path)
+        return Notice {
+            kind, agents, files: paths, label: "number $number"
+            reason: "${names(parts)}. Git keeps them all, but whatever runs these in order expects each number once."
+            next: if !taken.is_empty() { "$who should take the next free number." } else { "Only one can keep the number. Whoever merges later should take the next free one." }
+        }
+    }
+    Notice {
+        kind, agents, files: paths, label: "same name"
+        reason: "${names(parts)}. On most Macs and on Windows those are one file, so only one of them is left."
+        next: "$who should use the same spelling, or another name."
+    }
+}

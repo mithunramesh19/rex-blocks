@@ -2,7 +2,7 @@
 
     blood build sonar.main -o ./sonar && python3 check_everything.py
 """
-import concurrent.futures, contextlib, json, os, pathlib, pty, shutil, signal, socket, subprocess, sys, tempfile, threading, time, unittest
+import concurrent.futures, contextlib, json, os, pathlib, pty, re, shutil, signal, socket, subprocess, sys, tempfile, threading, time, unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SONAR = HERE + "/sonar"
@@ -43,6 +43,9 @@ class RealRex:
 
     def press(self, key):
         self.rex("send-key", "-b", self.first, key.decode())
+
+    def click(self, column, row):
+        self.rex("send", "-b", self.first, f"\x1b[<0;{column};{row}M\x1b[<0;{column};{row}m")
 
     def close_sonar(self):
         self.rex("block", "close", self.first)
@@ -1962,6 +1965,45 @@ sys.exit(code)
             rex.close(second)
             until(lambda r: not r["noticed"])
 
+    def test_a_second_click_on_an_agent_opens_its_clash(self):
+        rex = FakeRex(self)
+        self.env = rex.env
+        rex.start_sonar()
+        self.wait_until(lambda: "CLASH" in rex.screen(), "the screen never showed the clash")
+        # The list is on the right. Clicking every row means this doesn't depend on the layout.
+        def click(row): rex.press(b"\x1b[<0;80;%dM\x1b[<0;80;%dm" % (row, row))
+        for row in range(1, 41):
+            click(row)
+            time.sleep(0.1)  # long enough to be drawn
+            self.assertNotIn("THE TESTS SAY", rex.screen(), "one click opened the clash")
+            click(row)
+            time.sleep(0.1)
+            if "THE TESTS SAY" in rex.screen():
+                break
+        else:
+            self.fail("a second click didn't open the clash")
+        rex.close_sonar()
+
+    @unittest.skipUnless(shutil.which("rex"), "rex isn't installed")
+    def test_a_second_click_opens_the_same_clash_although_the_list_has_moved(self):
+        for name in ("red", "blue"):
+            self.sh(f"git worktree add -q -b {name} ../{name} && echo {name} > ../{name}/paint.txt")
+        rex = RealRex(self)
+        self.env = rex.env
+        rex.open(self.shop + "/main")
+        rex.rex("block", "call", "-b", rex.first, "resize", '{"columns":130,"rows":40}')
+        rex.start_sonar()
+        self.wait_until(lambda: "2 clashes named" in rex.screen(), "the screen never showed both clashes")
+        # Only the first clash is open. Choosing the second closes it, so the second moves up.
+        row, line = [(i, l) for i, l in enumerate(rex.screen().split("\n"), 1) if re.search(r"✕ \w+ and \w+", l)][-1]
+        heading = re.search(r"✕ \w+ and \w+", line)
+        rex.click(heading.start() + 3, row)
+        self.wait_until(lambda: heading[0] not in rex.screen().split("\n")[row - 1], "the list didn't move")
+        rex.click(heading.start() + 3, row)
+        self.wait_until(lambda: "Enter back" in rex.screen(), "a second click didn't open the clash")
+        self.assertIn(heading[0], rex.screen())
+        rex.close_sonar()
+
     def test_enter_never_opens_a_pane_you_did_not_choose(self):
         rex = FakeRex(self)
         self.env = rex.env
@@ -2114,6 +2156,90 @@ sys.exit(code)
         rex.start_sonar()
         self.wait_until(lambda: f"port {port}" in rex.screen(), "the screen never showed the port")
         rex.close_sonar()
+
+    def add(self, agent, *paths):
+        for path in paths:
+            file = pathlib.Path(self.shop, agent, path)
+            file.parent.mkdir(exist_ok=True)
+            file.write_text("-- " + path)
+
+    def commit_work(self, agent):
+        subprocess.run("git add . && git commit -qm work", cwd=f"{self.shop}/{agent}", shell=True, check=True)
+
+    def names_noticed(self, agent="main"):
+        return [(n["kind"], sorted(n["agents"]), n["label"]) for n in self.sonar(agent)["noticed"]]
+
+    def test_notices_new_files_that_cannot_live_together(self):
+        self.fix_the_clash()
+        self.add("main", "migrations/0001_start.sql", "odd/001_a.txt", "odd/001_b.txt")
+        self.commit_work("main")
+        self.add("pricing", "migrations/0002_add_discount.sql", "Icon.txt", "odd/001_c.txt", "img/404_a.png", "Own.txt", "own.txt")
+        self.assertEqual(self.names_noticed(), [])
+        self.add("checkout", "migrations/0002_add_stock.up.sql", "migrations/0002_add_stock.down.sql", "icon.txt", "odd/001_d.txt", "img/404_b.png")
+        both = ["checkout", "pricing"]
+        self.assertEqual(self.names_noticed(), [("SameNumber", both, "number 0002"), ("SameName", both, "same name")])
+        with self.watch() as report:
+            while len(report()["noticed"]) < 2:
+                pass
+            os.rename(self.shop + "/checkout/icon.txt", self.shop + "/checkout/logo.txt")
+            while [n["kind"] for n in report()["noticed"]] != ["SameNumber"]:
+                pass
+        # Three agents with one number are one thing to notice.
+        self.add("search", "migrations/0002_add_words.sql")
+        # So are many names that two agents share.
+        self.add("pricing", "One.txt", "Two.txt")
+        self.add("checkout", "one.txt", "two.txt")
+        self.assertEqual(self.names_noticed(), [("SameNumber", ["checkout", "pricing", "search"], "number 0002"), ("SameName", both, "same name")])
+
+    def test_notices_a_number_that_main_took(self):
+        self.fix_the_clash()
+        self.add("main", "migrations/0001_start.sql")
+        self.commit_work("main")
+        self.add("checkout", "migrations/0002_add_stock.sql")
+        self.add("main", "migrations/0002_add_discount.sql")
+        self.commit_work("main")
+        # pricing only edits main's file, so this isn't about pricing.
+        self.commit_work("pricing")
+        subprocess.run(["git", "merge", "-q", "--no-edit", "main"], cwd=self.shop + "/pricing", check=True)
+        pathlib.Path(self.shop, "pricing/migrations/0002_add_discount.sql").write_text("-- edited")
+        taken = [("SameNumber", ["checkout"], "number 0002")]
+        self.assertEqual(self.names_noticed("checkout"), taken)
+        self.assertIn("main has migrations/0002_add_discount.sql and checkout added migrations/0002_add_stock.sql.", self.sonar()["noticed"][0]["reason"])
+        # Taking in main brings both files together. That's no reason to stop saying so.
+        self.commit_work("checkout")
+        subprocess.run(["git", "merge", "-q", "--no-edit", "main"], cwd=self.shop + "/checkout", check=True)
+        self.assertEqual(self.names_noticed("checkout"), taken)
+        self.assertIn("next free number", self.sonar("checkout")["next"])
+        # main has the number, so neither of two agents can keep it.
+        self.add("pricing", "migrations/0002_add_discount_table.sql")
+        [seen] = self.sonar()["noticed"]
+        self.assertEqual((sorted(seen["agents"]), len(seen["files"])), (["checkout", "pricing"], 3))
+        self.assertIn("should take the next free number", seen["next"])
+
+    def test_notices_a_number_although_two_of_its_agents_conflict(self):
+        self.fix_the_clash()
+        self.add("main", "migrations/0001_start.sql")
+        self.commit_work("main")
+        for agent in ("pricing", "checkout", "search"):
+            self.add(agent, f"migrations/0002_{agent}.sql")
+        # Git can't merge these two, but checkout still collides with both.
+        self.add("pricing", "notes.txt")
+        pathlib.Path(self.shop, "search/notes.txt").write_text("other notes")
+        report = self.sonar(code=1)
+        self.assertEqual([(p["kind"], p["agents"]) for p in report["problems"]], [("Clash", ["pricing", "search"])])
+        self.assertEqual([(sorted(n["agents"]), n["label"]) for n in report["noticed"]], [(["checkout", "pricing", "search"], "number 0002")])
+
+    def test_a_renamed_file_does_not_collide_with_itself(self):
+        self.fix_the_clash()
+        self.add("main", "migrations/0001_start.sql", "Icon.txt")
+        self.commit_work("main")
+        self.add("pricing", "migrations/0002_a.sql")
+        self.commit_work("pricing")
+        self.commit_work("search")
+        # search builds on pricing's work, and then pricing renames its file.
+        subprocess.run("git merge -q --no-edit main && git merge -q --no-edit pricing", cwd=self.shop + "/search", shell=True, check=True)
+        subprocess.run("git merge -q --no-edit main && git mv migrations/0002_a.sql migrations/0002_better.sql && git mv Icon.txt icon.txt", cwd=self.shop + "/pricing", shell=True, check=True)
+        self.assertEqual(self.names_noticed(), [])
 
     def test_works_without_lsof(self):
         os.mkdir(self.root + "/no-lsof")
