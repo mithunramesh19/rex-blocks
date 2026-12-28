@@ -53,6 +53,8 @@ priv fn known_fit(then: Repo, agent: Agent) -> Fit needs { std.sys.Process, std.
 /// answer, that's once for each version of the agent's work.
 pub fn blame_main(repo: Repo, mut report: Report, last: Option<Report>)
     needs { std.sys.Process, std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+    // shortcut: with more than one repo there's no one main to look back in. Do each repo's if people miss it.
+    if !repo.sides.is_empty() { return }
     for i in 0..report.problems.len() {
         let p = report.problems[i].clone()
         if p.kind != .Fails && p.kind != .Conflicts { continue }

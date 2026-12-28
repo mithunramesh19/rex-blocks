@@ -30,6 +30,7 @@ Sonar can already show these conflicts:
 - Two agents write the same function, and Git keeps both.
 - An agent took out a test that its work no longer passes.
 - Agents use one database, so one's changes to it reach the others.
+- Agents' work in separate repos breaks when combined, such as a backend and its frontend.
 - An agent's work fails only because it needs another agent's unfinished work, or the work only fits in one order.
 
 These are still to add. A number is a closed pull request that already tries it. Its branch is kept, but
@@ -38,7 +39,6 @@ it has to be joined with main by hand. The list isn't final.
 - Agents share one folder and wipe each other's edits #47 #48
 - An agent on another computer pushed work that clashes #46
 - A forced push removed someone's commits #49
-- Work in separate repos doesn't fit together, such as a backend and its frontend
 
 # Next
 

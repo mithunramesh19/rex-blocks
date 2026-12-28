@@ -39,6 +39,8 @@ so the agents can fix it before you merge.
 | **This one isn't broken, it's waiting** | It needs another agent's work. Sonar says what to merge first |
 | **A change to main broke this one** | It passed until main got a change that Sonar names, so the agent knows what to read |
 
+Is your frontend in a repo of its own? Sonar can [test both repos together](sonar/README.md#check-two-repos-together).
+
 Some trouble breaks no test. While Sonar is open, it also speaks up when:
 
 - an agent's edits, commits or whole folder vanish. It usually has a command that brings them back

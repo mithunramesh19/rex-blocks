@@ -381,8 +381,9 @@ pub fn check(repo: Repo, move agents: Vec<Agent>, last: Option<Report>) -> Repor
         verdict: .Testing, summary: "Testing everyone's work together."
         // Only a check can find removed tests, so this one looks for them again.
         noticed: if last is .Some(l) { [n.clone() for n in l.noticed if n.kind != .RemovedTest] } else { [] }
+        repo: if repo.sides.is_empty() { "" } else { printable(repo.sides[0].name) }
         main: repo.branch.clone(), test_command: repo.test_command.clone(), agents: move agents
-        unchecked: unchecked_sentence(repo.uncommitted).trim().clone()
+        unchecked: unchecked_sentence(repo.uncommitted, repo.sides.len() > 1).trim().clone()
     }
     if last is .Some(l) && l.verdict == .Clear {
         report.summary = "Something changed, so Sonar is checking again. Before the change: ${l.summary}"
@@ -469,6 +470,7 @@ pub fn watch(folder: str, scratch: str) needs { std.sys.Process, std.sys.Fs, std
             // If Git can't answer now, what was noticed earlier still stands.
             shared = add_mix_ups(repo, mut losses, folders, shared, now) catch { Trouble { .. } => shared.clone() }
             lost = notice_losses(repo, mut losses, folders, now) catch { Trouble { .. } => lost.clone() }
+            shared.append_move(join_repos(mut repo, mut agents)?)
             let work = "${repo.main} ${repo.branch} ${repo.here} ${repo.uncommitted} ${repo.test_command} ${repo.seconds} ${repo.order} ${std.text.join(["${a.name} ${a.folder} ${a.snapshot} ${a.trouble}" for a in agents], " ")}"
             // Names can only change with the work, unlike ports.
             if work != checked {

@@ -1,0 +1,61 @@
+// Checks this repo together with others, such as a backend with its frontend. Their files are put side by
+// side in a hidden repo, and the rest of Sonar works on that one as if it were the only one.
+namespace sonar
+
+/// Adds the repos in `sonar.with` to this one, and their agents to its agents. Gives back what there is to
+/// notice about folders in the other repos.
+/// shortcut: work that gets lost in another repo isn't noticed. Run Sonar in that repo too, for now.
+pub fn join_repos(mut repo: Repo, mut agents: Vec<Agent>) -> Vec<Notice> needs { std.sys.Process, std.sys.Fs } fails { Trouble } {
+    if repo.with.is_empty() { return [] }
+    let joined = repo.clone()
+    let noticed: Vec<Notice> = []
+    let sides: Vec<Side> = []
+    let everyone: Vec<Agent> = []
+    let stores: Vec<str> = []
+    let main: Vec<str> = []
+    let folders: Vec<str> = [repo.folder.clone()]
+    folders.append_cloned(repo.with)
+    for folder in folders {
+        let is_own = sides.is_empty()
+        let part = if is_own { repo.clone() } else { open_other(repo, folder)? }
+        let name = std.path.file_name(part.folder) ?? ""
+        if sides.any({ s => s.folder == part.folder }) { fail Trouble { message: "sonar.with lists ${printable(part.folder)} twice, or it's the repo you're in." } }
+        if sides.any({ s => s.name == name }) { fail Trouble { message: "Two of the repos in sonar.with are in a folder called ${printable(name)}. Give one another name, because your tests find them by it." } }
+        let theirs = if is_own { agents.clone() } else { find_agents(part)? }
+        for a in mut theirs {
+            if !is_own { a.name = "${printable(name)}:${a.name}" }
+            for f in mut a.changed_files { f = "${printable(name)}/$f" }
+        }
+        if !is_own {
+            for n in add_panes(part, mut theirs) {
+                let here = n.clone()
+                here.reason = n.reason.replace("the main folder", "${printable(name)}'s main folder")
+                noticed.push(here)
+            }
+            joined.uncommitted += part.uncommitted
+        }
+        sides.push(Side { name, folder: part.folder.clone(), main: part.main.clone(), snapshots: [a.snapshot.clone() for a in theirs if !a.snapshot.is_empty()] })
+        stores.push("${part.git_folder}/objects")
+        main.push("040000 tree ${git(part.folder, "", ["rev-parse", "${part.main}^{tree}"])?}\t${sides[sides.len() - 1].name}")
+        everyone.append_move(theirs)
+    }
+    joined.folder = borrow_from(repo, stores)?
+    joined.main = make_tree(joined.folder, main)?
+    joined.sides = sides
+    repo = joined
+    agents = everyone
+    noticed
+}
+
+/// Another repo, with this one's settings.
+priv fn open_other(repo: Repo, folder: str) -> Repo needs { std.sys.Process } fails { Trouble } {
+    let place = if folder.starts_with("/") { folder.clone() } else { "${repo.folder}/$folder" }
+    let found = git_status("/", "", ["-C", "$place", "worktree", "list", "--porcelain"])?
+    if !found.ok { fail Trouble { message: "sonar.with is \"${printable(folder)}\", and there's no Git repository there. Give a folder as seen from ${printable(repo.folder)}." } }
+    let other = repo.clone()
+    other.folder = after(found.output.lines()[0], "worktree ")
+    other.git_folder = git(other.folder, "", ["rev-parse", "--path-format=absolute", "--git-common-dir"])?
+    other.main = git(other.folder, "", ["rev-parse", "HEAD"])?
+    other.uncommitted = uncommitted_in(other.folder)?
+    other
+}
