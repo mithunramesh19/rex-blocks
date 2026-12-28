@@ -6,8 +6,8 @@
 </h1>
 
 <p align="center">
-  Sonar is a radar for coding agents. It tests their unfinished work together,
-  and shows you who breaks whom before you merge.
+  Sonar is a radar for coding agents, in your terminal. It tests their unfinished work together,
+  and shows you who collides before you merge. Built with <a href="https://github.com/orhun/batatui">Batatui</a>, for <a href="#made-for-rex">Rex</a>.
 </p>
 
 <p align="center"><b>Catch the bug that only exists when two agents' changes meet.</b></p>
