@@ -153,20 +153,17 @@ priv fn find_problems(repo: Repo, mut report: Report, last: Option<Report>)
         report.agents[i].alone = state
         report.problems.push(Problem { kind, agents: [name], reason, conflict_files: alone.conflict_files.clone(), evidence: alone.evidence.clone() })
     }
-    // Most edits don't end a clash. Trying the pairs from last time first saves the whole search, which
-    // is dozens of test runs with 50 agents. Two that pass alone and break together are always a clash.
     let kept: Vec<Vec<str>> = []
-    for known in known_pairs(repo) {
-        let pair = [name.clone() for name in ready if known.contains(name)]
-        if pair.len() != 2 {
-            // One of them may only be broken halfway through an edit.
-            if report.agents.any({ a => known.contains(a.name) && a.alone != .Passes }) { kept.push(known.clone()) }
-            continue
-        }
-        report.scan.step = .Together
-        report.scan.tried = []
+    let known: Vec<Vec<str>> = []
+    for old in known_pairs(repo) {
+        let pair = [name.clone() for name in ready if old.contains(name)]
+        if pair.len() == 2 { known.push(pair) }
+        // One of them may only be broken halfway through an edit.
+        else if report.agents.any({ a => old.contains(a.name) && a.alone != .Passes }) { kept.push(old.clone()) }
+    }
+    for pair in still_clashing(repo, mut report, ready, known, last)? {
         let proof = try_group(repo, report.agents, pair, meanwhile(report, last), true)?
-        if proof.answer != .Breaks { continue }
+        report.scan.tried = []
         note_try(mut report, pair, true)
         name_clash(repo, mut report, pair, proof)
         ready = [a.clone() for a in ready if !pair.contains(a)]
@@ -220,6 +217,35 @@ priv fn find_problems(repo: Repo, mut report: Report, last: Option<Report>)
     find_waiting(repo, mut report, last)?
     blame_main(repo, mut report, last)?
     find_order(repo, mut report, last)?
+}
+
+/// Most edits don't end a clash, and searching for it again is dozens of test runs with 50 agents. So
+/// this tries whether the pairs that clashed last time still explain everything: without them everyone
+/// works together, and each pair breaks the others' work only when both are in. If anything else is
+/// going on, such as a third agent whose work fixes a pair, it gives back nothing and the search decides.
+priv fn still_clashing(repo: Repo, mut report: Report, ready: Vec<str>, known: Vec<Vec<str>>, last: Option<Report>) -> Vec<Vec<str>>
+    needs { std.sys.Process, std.sys.Fs, std.sys.Stdio } fails { Trouble, std.sys.IoError } {
+    report.scan.step = .Together
+    let clashes: Vec<Vec<str>> = []
+    let rest = ready.clone()
+    for pair in known {
+        // Someone in several pairs is set aside once. `name_everyone` finds the others again.
+        if !pair.all({ name => rest.contains(name) }) { continue }
+        if try_group(repo, report.agents, pair, meanwhile(report, last), true)?.answer != .Breaks { continue }
+        rest = [name.clone() for name in rest if !pair.contains(name)]
+        clashes.push(pair.clone())
+    }
+    if clashes.is_empty() || try_group(repo, report.agents, rest, meanwhile(report, last), false)?.answer != .Works { return [] }
+    for pair in clashes {
+        // Whoever else is known to break with one of the two would hide what this pair does.
+        let around = [name.clone() for name in rest if !known.any({ k => k.contains(name) && pair.any({ one => k.contains(one) }) })]
+        for left_out in ["", pair[0].clone(), pair[1].clone()] {
+            let group = [name.clone() for name in ready if name != left_out && (around.contains(name) || pair.contains(name))]
+            let expected: Answer = if left_out.is_empty() { .Breaks } else { .Works }
+            if try_group(repo, report.agents, group, meanwhile(report, last), false)?.answer != expected { return [] }
+        }
+    }
+    clashes
 }
 
 /// Adds a proven clash to the report.

@@ -722,8 +722,24 @@ class Shop(InShop):
         self.assertGreater(runs(), 30)
         pathlib.Path(self.shop, "e", "e").write_text("more")  # someone else's work
         self.assertCountEqual(self.kinds(self.sonar(code=1)), both)
-        # e alone, the six others together, and each of the four with those six.
-        self.assertEqual(runs(), 6)
+        # e alone, the six others together, and then those six with a, f, both, c, j and both.
+        self.assertEqual(runs(), 8)
+
+    def test_a_known_pair_that_someone_else_fixed_is_no_clash(self):
+        """a and f still break when only those two are combined, but not with what b adds."""
+        fixed = "! { test -e a && test -e f && ! test -e fix; }"
+        for others, rules, left in (("alone", fixed, []),
+                                    ("beside another clash", f"{fixed} && ! {{ test -e c && test -e j; }}", [("Clash", ["c", "j"])]),
+                                    ("while f breaks with g", f"{fixed} && ! {{ test -e f && test -e g; }}", [("Clash", ["f", "g"])])):
+            with self.subTest(others):
+                self.clash_in_pairs("af", "cj")
+                pathlib.Path(self.shop, "b", "fix").unlink(missing_ok=True)
+                self.sonar(code=1)
+                pathlib.Path(self.shop, "b", "fix").write_text(others)
+                self.set_tests(rules)
+                report = self.sonar(code=1 if left else 0)
+                self.assertEqual(self.kinds(report), left)
+                self.assertEqual(self.kinds(self.sonar(code=1 if left else 0)), left)
 
     def test_remembers_each_pair_once(self):
         self.clash_in_pairs("ab", "ac", "ad")
@@ -751,7 +767,7 @@ class Shop(InShop):
         pathlib.Path(self.shop, "e", "e").write_text("more")
         runs()
         self.assertCountEqual(self.kinds(self.sonar(code=1)), [("Clash", ["a", "f"]), ("Clash", ["c", "j"])])
-        self.assertEqual(runs(), 6)
+        self.assertEqual(runs(), 8)
 
     def test_a_damaged_list_of_known_pairs_only_costs_time(self):
         self.clash_in_pairs("af")
