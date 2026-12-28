@@ -1,13 +1,13 @@
 # syntax=docker/dockerfile:1
 # Runs every check on a computer that starts with nothing but Ubuntu, so a tool the README
-# forgot to mention shows up as a failure. The README says how to use it.
+# forgot to mention shows up as a failure. AGENTS.md says how to use it.
 #
 # There's one stage because the checks need the compiler, Git and Rex, so nothing can be left out.
 FROM ubuntu:24.04@sha256:541f4bc68ba6724c7bbf055e3f8e9fd1be134f690a5521a22e7904249ed82f09
 
 # Ubuntu removes old package versions, so pinning these would break the build within weeks.
 RUN apt-get update && apt-get install -y --no-install-recommends \
-    ca-certificates clang curl git python3
+    ca-certificates clang curl git lsof procps python3
 
 # Rex's installer can only pick a channel, so apt then moves Rex to the version we tested. If the
 # build stops here, that version may be gone from the channel: choose a newer one and check again.

@@ -56,3 +56,65 @@ test "with two separate clashes, it names one, and the order decides which" {
     assert smallest_clash(["a", "b", "c", "d", "e"]) { group => has_clash(group) } == ["c", "d", "e"]
     assert smallest_clash(["c", "d", "e", "a", "b"]) { group => has_clash(group) } == ["a", "b"]
 }
+
+/// Agents a, b, c and so on, up to `count`, whose groups are numbered as above.
+priv fn first_agents(count: u64) -> Vec<str> { [n.clone() for n in ["a", "b", "c", "d"][0..count]] }
+
+test "main passes after every step of the merge order, for every way four agents can break" {
+    // Bit g of `table` says whether group g passes. Main and all four together always do.
+    let everyone = first_agents(4)
+    for middle in 0..16384u64 {
+        let table = 32769 + middle * 2
+        let order = find_steps(everyone) { group => says(((table >> number_of(group)) & 1) == 1) }
+        assert !order.stopped
+        let merged: u64 = 0
+        let placed: u64 = 0
+        for step in order.steps {
+            assert !step.is_empty()
+            let before = merged
+            placed += step.len()
+            merged += number_of(step)
+            assert ((table >> merged) & 1) == 1
+            // Agents only share a step if nobody in it could have gone first.
+            if step.len() > 1 { for name in step { assert ((table >> (before + number_of(["$name"]))) & 1) == 0 } }
+        }
+        // Everyone is in exactly one step.
+        assert merged == 15 && placed == 4
+        if !order.wrong.is_empty() { assert ((table >> number_of(order.wrong)) & 1) == 0 }
+    }
+}
+test "when any order works, it costs one test run for each agent" {
+    let everyone = ["agent $i" for i in 0..50u64]
+    let runs: u64 = 0
+    let order = find_steps(everyone) { group => runs += 1; .Works }
+    assert runs == 50 && order.steps.len() == 50 && order.wrong.is_empty()
+}
+test "a search that has to stop keeps only the steps it tested, and says so" {
+    // Each agent needs the one after it, which is the slowest order to find.
+    let everyone = ["$i" for i in 0..50u64]
+    for tries in 0..=200u64 {
+        let runs: u64 = 0
+        let order = find_steps(everyone) { group => if runs == tries { .Unknown } else { runs += 1; says(fits_backwards(group)) } }
+        assert order.stopped && order.wrong.is_empty()
+        for i in 0..order.steps.len() { assert order.steps[i] == ["${49 - i}"] }
+    }
+}
+priv fn says(works: bool) -> Answer { if works { .Works } else { .Breaks } }
+/// Whether everyone from the lowest number up to 49 is there.
+priv fn fits_backwards(group: Vec<str>) -> bool {
+    let lowest: u64 = 50 - group.len()
+    for i in lowest..50 { if !group.contains("$i") { return false } }
+    true
+}
+test "the order that's shown to break main is never about someone who can't go first anyway" {
+    // w waits for d. c breaks right after b, unless d is there.
+    let order = find_steps(["w", "b", "c", "d"]) { g =>
+        says((!g.contains("w") || g.contains("d")) && (!g.contains("b") || !g.contains("c") || g.contains("d")))
+    }
+    assert order.wrong == ["b", "c"] && order.steps == [["b"], ["d"], ["w"], ["c"]]
+}
+test "if merging in a new order brings a conflict at the end, the order says it's unfinished" {
+    // All three pass together, but not when b comes last.
+    let order = find_steps(["a", "b", "c"]) { g => says(g != ["a", "b"] && g != ["a", "c", "b"]) }
+    assert order.stopped && order.steps == [["a"], ["c"]]
+}

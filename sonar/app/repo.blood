@@ -15,6 +15,8 @@ pub struct Repo {
     pub test_command: str
     /// How long one test run may take.
     pub seconds: u64
+    /// Whether to look for an order to merge in. It costs about one test run for each agent.
+    pub order: bool
     /// The folder Sonar was started in.
     pub here: str
     /// Whether `here` is an agent's worktree and not the main one. Comparing folders isn't enough:
@@ -58,7 +60,7 @@ pub fn no_answer(code: u8, seconds: u64) -> str {
 
 /// Runs git. `index` replaces the list of staged files Git would normally use.
 /// The fixed dates give the same work the same commit ID every time.
-priv fn git_status(folder: str, index: str, args: Vec<str>) -> Finished needs { std.sys.Process } fails { Trouble } {
+pub fn git_status(folder: str, index: str, args: Vec<str>) -> Finished needs { std.sys.Process } fails { Trouble } {
     let all: Vec<str> = ["-u", "GIT_DIR", "-u", "GIT_WORK_TREE", "-u", "GIT_INDEX_FILE",
         "GIT_AUTHOR_DATE=@0 +0000", "GIT_COMMITTER_DATE=@0 +0000", "GIT_OPTIONAL_LOCKS=0"]
     if !index.is_empty() { all.push("GIT_INDEX_FILE=$index") }
@@ -69,7 +71,7 @@ priv fn git_status(folder: str, index: str, args: Vec<str>) -> Finished needs { 
     for a in args { all.push(a.clone()) }
     run("env", move all, folder, false)?
 }
-priv fn git(folder: str, index: str, args: Vec<str>) -> str needs { std.sys.Process } fails { Trouble } {
+pub fn git(folder: str, index: str, args: Vec<str>) -> str needs { std.sys.Process } fails { Trouble } {
     let done = git_status(folder, index, args)?
     if !done.ok { fail Trouble { message: "Git had a problem in ${printable(folder)}. ${reason(done)}" } }
     done.output.trim().clone()
@@ -78,7 +80,7 @@ priv fn git(folder: str, index: str, args: Vec<str>) -> str needs { std.sys.Proc
 /// Git's own explanation. The end of it says the most.
 priv fn reason(done: Finished) -> str { std.text.join(last_lines(done.errors, 3), " ") }
 
-priv fn after(line: str, prefix: str) -> str { line[prefix.len()..line.len()].clone() }
+pub fn after(line: str, prefix: str) -> str { line[prefix.len()..line.len()].clone() }
 
 /// Finds the repository around `folder`.
 pub fn open_repo(folder: str, scratch: str) -> Repo needs { std.sys.Process } fails { Trouble } {
@@ -94,12 +96,16 @@ pub fn open_repo(folder: str, scratch: str) -> Repo needs { std.sys.Process } fa
     if seconds < 1 || seconds > 86400 {
         fail Trouble { message: "sonar.timeout is \"${printable(setting)}\". It has to be a number of seconds, from 1 to 86400." }
     }
+    let order = git_status(folder, "", ["config", "--type=bool", "sonar.order"])?
+    // Git exits with 1 if it isn't set.
+    if !order.ok && order.code != 1 { fail Trouble { message: "sonar.order has to be true or false." } }
     // Agents' worktrees can be inside the main folder. Git lists each as one name ending in "/".
     let changed = git(main_folder, "", ["status", "--porcelain", "--untracked-files=all"])?
     let uncommitted = [l.clone() for l in changed.lines() if !l.is_empty() && !l.ends_with("/")].len()
     let git_folder = git(folder, "", ["rev-parse", "--path-format=absolute", "--git-common-dir"])?
     Repo {
         seconds, uncommitted
+        order: order.output.trim() == "true"
         git_folder: git_folder.clone()
         in_worktree: git(folder, "", ["rev-parse", "--path-format=absolute", "--git-dir"])? != git_folder
         branch: git(main_folder, "", ["rev-parse", "--abbrev-ref", "HEAD"])?
@@ -110,7 +116,8 @@ pub fn open_repo(folder: str, scratch: str) -> Repo needs { std.sys.Process } fa
 }
 
 /// Saves one folder's files, finished or not, as a commit that no branch points to.
-priv fn take_snapshot(repo: Repo, folder: str) -> str needs { std.sys.Process, std.sys.Fs } fails { Trouble } {
+/// `which` is "--all", or "--update" to leave out new files.
+pub fn take_snapshot(repo: Repo, folder: str, which: str) -> str needs { std.sys.Process, std.sys.Fs } fails { Trouble } {
     let index = "${repo.scratch}/agent.index"
     // Starting from a copy of the agent's staged files keeps any it added despite .gitignore.
     let own = git(folder, "", ["rev-parse", "--path-format=absolute", "--git-path", "index"])?
@@ -118,14 +125,14 @@ priv fn take_snapshot(repo: Repo, folder: str) -> str needs { std.sys.Process, s
     if !(std.sys.Fs.exists(own) ?? false) { fail Trouble { message: "Git hasn't finished making it, or its list of files is missing. If that lasts, run git status in it." } }
     // -p keeps its time, which Git needs to notice an edit made in the same second.
     must("cp", ["-p", "$own", "$index"])?
-    git(folder, index, ["add", "--all"])?
+    git(folder, index, ["add", "$which"])?
     let tree = git(folder, index, ["write-tree"])?
     git(folder, "", ["commit-tree", "$tree", "-p", "HEAD", "-m", "sonar snapshot"])?
 }
 
 /// One folder's snapshot, and the names of the files it changes.
 priv fn read_work(repo: Repo, folder: str) -> (str, str) needs { std.sys.Process, std.sys.Fs } fails { Trouble } {
-    let snapshot = take_snapshot(repo, folder)?
+    let snapshot = take_snapshot(repo, folder, "--all")?
     let changed = git(folder, "", ["diff", "--name-only", "${repo.main}...$snapshot"])?
     (snapshot, changed)
 }
@@ -177,6 +184,20 @@ pub fn combine(repo: Repo, snapshots: Vec<str>) -> Combined needs { std.sys.Proc
         commit = git(repo.folder, "", ["commit-tree", "${merge.output.trim()}", "-p", "$commit", "-p", "$snapshot", "-m", "sonar merge"])?
     }
     .Tree(git(repo.folder, "", ["rev-parse", "$commit^{tree}"])?)
+}
+
+/// What an agent changed in these files, or in all of them if there are none, as Git prints it.
+pub fn work_in(repo: Repo, snapshot: str, files: Vec<str>) -> str needs { std.sys.Process } fails { Trouble } {
+    // Three dots: since the agent started, so what others added to main meanwhile isn't in it.
+    // Git calls a file binary if it's over the limit. Nobody reads a change that big, and it could
+    // fill the memory.
+    let args: Vec<str> = ["-c", "core.bigFileThreshold=1m", "diff", "--no-color", "--no-ext-diff", "--no-textconv", "--no-renames", "--submodule=short", "--src-prefix=a/", "--dst-prefix=b/", "${repo.main}...$snapshot", "--"]
+    // A * in a name is only a *.
+    for file in files { args.push(":(top,literal)$file") }
+    let done = git_status(repo.folder, "", args)?
+    if !done.ok { fail Trouble { message: "Git couldn't show a change. ${reason(done)}" } }
+    // As it is, because the last line of a change can be blank.
+    done.output
 }
 
 priv fn saved_result(repo: Repo, tree: str) -> str { "${repo.git_folder}/sonar/$tree.json" }
@@ -245,12 +266,45 @@ done > /dev/null 2>&1 &
 exec sh -c "$$2" >> "$$3" 2>&1
 """
 
-/// Writes the files to a new folder, runs the tests there and remembers the result.
-priv fn run_tests(repo: Repo, tree: str) -> Tested needs { std.sys.Process, std.sys.Fs } fails { Trouble } {
-    let folder = must("mktemp", ["-d", "${repo.scratch}/run.XXXXXX"])?
-    let index = "$folder.index"
+/// Whether folder `$1` can be used for another run: the last tests changed nothing in it, not even a
+/// permission, and the next files, `$3`, follow the same .gitattributes. The computer itself notes
+/// when a file last changed, so tests can't hide a change by setting a file's time back.
+priv const UNTOUCHED: str = """
+[ -f "$$1.stamp" ] && changed=$$(find "$$1" -cnewer "$$1.stamp" 2>&1) && [ -z "$$changed" ] || exit 1
+GIT_DIR="$$2" GIT_INDEX_FILE="$$1.index" git diff-index --cached --quiet "$$3" -- ':(top,glob)**/.gitattributes'
+"""
+
+/// Puts exactly these files in a folder and gives back its name. In a big repo, writing and deleting
+/// every file can take longer than the tests. So if the last tests left the folder as it was, Git
+/// only writes the files that differ. If they didn't, this starts again with a new folder.
+priv fn clean_copy(repo: Repo, tree: str) -> str needs { std.sys.Process } fails { Trouble } {
+    let folder = "${repo.scratch}/run"
+    if !run("env", ["-u", "GIT_WORK_TREE", "sh", "-c", UNTOUCHED, "sh", "$folder", "${repo.git_folder}", "$tree"], "/", false)?.ok {
+        // Tests may have put a link where the folder was. chmod would follow it.
+        must("sh", ["-c", "[ -L \"$$1\" ] || chmod -R u+w \"$$1\" 2>/dev/null; rm -rf \"$$1\" \"$$1.index\"; mkdir -m 700 \"$$1\"", "sh", "$folder"])?
+    }
     // The main folder may hide some files (a sparse checkout). The tests need them all.
-    git(folder, index, ["-c", "core.sparseCheckout=false", "--git-dir", "${repo.git_folder}", "--work-tree", "$folder", "read-tree", "--reset", "-u", "$tree"])?
+    git(folder, "$folder.index", ["-c", "core.sparseCheckout=false", "--git-dir", "${repo.git_folder}", "--work-tree", "$folder", "read-tree", "--reset", "-u", "$tree"])?
+    // The pause keeps the tests' first change from getting the same time as the stamp.
+    must("sh", ["-c", "touch \"$$1.stamp\" && sleep 0.05", "sh", "$folder"])?
+    folder
+}
+
+/// What Go prints for a package or test that passed, and TAP for a test. These come in order, so in
+/// a big repo hundreds can follow the error. Most other tools repeat their errors at the end.
+priv const PASSING: str = "^ok[[:space:]]+[^[:space:]]+[[:space:]]+([0-9.]+s|[(]cached[)])|^[?][[:space:]]+[^[:space:]]+[[:space:]]+.no test files.$$|^ *--- PASS: [^[:space:]]+ [(][0-9.]+s[)]$$|^PASS$$|^ok [0-9]+( - |$$)"
+
+/// The end of what the tests printed, without the lines about what passed unless that's all there is.
+priv fn evidence_in(log: str, folder: str) -> Vec<str> needs { std.sys.Process } fails { Trouble } {
+    let telling = run("sh", ["-c", "LC_ALL=C grep -avE \"$$2\" \"$$1\" | tail -c 65536", "sh", "$log", PASSING], "/", false)?.output
+    let lines = last_lines(telling.replace("$folder/", ""), 12)
+    if !lines.is_empty() { return lines }
+    last_lines(run("tail", ["-c", "65536", "$log"], "/", false)?.output.replace("$folder/", ""), 12)
+}
+
+/// Runs the tests on exactly these files and remembers the result.
+priv fn run_tests(repo: Repo, tree: str) -> Tested needs { std.sys.Process, std.sys.Fs } fails { Trouble } {
+    let folder = clean_copy(repo, tree)?
     // The shell notes its process group, so that programs the tests leave running can be
     // stopped. One that starts a session of its own, with setsid, is missed.
     let group = "${repo.scratch}/$RUNNING"
@@ -261,9 +315,8 @@ priv fn run_tests(repo: Repo, tree: str) -> Tested needs { std.sys.Process, std.
     let done = run_for(repo.seconds, "env", ["-u", "GIT_DIR", "-u", "GIT_WORK_TREE", "-u", "GIT_INDEX_FILE",
         "sh", "-c", KEEP_OUTPUT, "sh", "$group", "${repo.test_command}", "$log"], folder, true)?
     must("sh", ["-c", STOP_TESTS, "sh", "${repo.scratch}"])?
-    let said = run("tail", ["-c", "65536", "$log"], "/", false)?.output
-    let tested = Tested { test_command: repo.test_command.clone(), passed: done.ok, code: done.code, evidence: last_lines(said.replace("$folder/", ""), 12) }
-    must("sh", ["-c", "chmod -R u+w \"$$1\"; rm -rf \"$$1\" \"$$1.log\" \"$$1.index\"", "sh", "$folder"])?
+    let tested = Tested { test_command: repo.test_command.clone(), passed: done.ok, code: done.code, evidence: evidence_in(log, folder)? }
+    must("rm", ["-f", "$log"])?
     remember(repo, tree, tested)?
     tested
 }

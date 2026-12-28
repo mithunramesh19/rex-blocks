@@ -93,6 +93,7 @@ test "a long name keeps both ends, which tell it apart" {
 test "no pane size makes drawing fail" {
     for wide in 1..130u64 { for high in [1u64, 2, 3, 5, 10, 40] {
         assert shown(sample(), "pricing", wide, high).lines().len() == high
+        assert shown(hunt(), "a1", wide, high).lines().len() == high
     } }
     assert shown(Report { verdict: .Testing, summary: "" }, "", 120, 34).contains("TESTING")
 }
@@ -128,7 +129,7 @@ test "0 for an agent means it was tested with everyone who changed something" {
     report.agents = [someone("a", .Passes), someone("b", .Passes), someone("c", .NoChanges), someone("d", .Conflicts)]
     report.fit = ["a", "b"]
     conclude(mut report)
-    assert exit_code(report) == 2 && report.not_tested_with == ["d"] && report.next.contains("tested with d,")
+    assert exit_code(report) == 2 && report.not_tested_with == ["d"] && report.next.contains("may still clash with d,")
     report.agents[3].alone = .NoChanges
     conclude(mut report)
     assert exit_code(report) == 0 && report.next == "Your work fits with everyone's."
@@ -183,4 +184,285 @@ test "three agents that only break as a trio are drawn as one group, not as pair
         // A narrow pane has no sonar, but both name all three.
         for screen in [wide, shown(report, "a1", 60, 20)] { assert screen.contains("✕ $who") }
     }
+}
+
+/// Four agents while Sonar looks for the two that clash.
+priv fn hunt() -> Report {
+    let report = Report { verdict: .Testing, summary: "", main: "main", testing: ["a1", "a2"] }
+    report.agents = [Agent { name: "a${i + 1}", folder: "/a$i", alone: .Passes } for i in 0..4]
+    report.scan = Scan { step: .Narrowing, done: 4, of: 4, passed: 4, agents: ["a1", "a2", "a3", "a4"], tried: ["breaks xxxx", "works ..xx"] }
+    report
+}
+test "a scan shows its steps, and the suspects running out" {
+    let screen = shown(hunt(), "a1", 120, 34)
+    for words in ["✓ main ── ✓ alone 4 of 4 ── ✕ together ── ◌ narrowing, 4 left", "WHO BREAKS IT", "● ● ● ●  ✕ breaks", "· · ● ●  ✓ works", "● ● · ·  ◌ testing"] {
+        assert screen.contains(words)
+    }
+}
+test "the steps say how each part of a scan ended" {
+    let report = hunt()
+    report.testing = []
+    report.scan.step = .Finished
+    report.scan.passed = 3
+    report.problems = [
+        Problem { kind: .Clash, agents: ["a1", "a2"], reason: "", tried: ["breaks xxxx", "works ..xx", "breaks xx.."] }
+        Problem { kind: .Fails, agents: ["a3"], reason: "" }
+    ]
+    report.fit = ["a4"]
+    conclude(mut report)
+    let screen = shown(report, "a1", 120, 34)
+    assert screen.contains("✓ main ── ! alone 3 of 4 ── ✕ together 1 of 3 ── ✓ 1 clash named")
+    assert screen.contains("● ● · ·  ✕ breaks")
+    // It's proof for the clash, so it's shown with the clash.
+    assert !shown(report, "a3", 120, 34).contains("✕ breaks")
+    report.problems = []
+    report.scan.passed = 4
+    report.fit = ["a1", "a2", "a3", "a4"]
+    conclude(mut report)
+    assert shown(report, "a1", 120, 34).contains("✓ main ── ✓ alone 4 of 4 ── ✓ together 4 of 4")
+    report.problems = [Problem { kind: .Fails, reason: "" }]
+    conclude(mut report)
+    let broken = shown(report, "a1", 120, 34)
+    assert broken.contains("✕ main") && !broken.contains("alone 4 of 4")
+}
+test "having no answer isn't shown as a failure" {
+    let report = hunt()
+    report.testing = []
+    report.scan.step = .Finished
+    report.problems = [Problem { kind: .CouldNotCheck, agents: ["a1", "a2", "a3", "a4"], reason: "The tests ran out of time." }]
+    conclude(mut report)
+    assert shown(report, "a1", 120, 34).contains("✓ alone 4 of 4 ── ? together 0 of 4")
+    let trouble = shown(cannot_check("No test command.", []), "", 120, 34)
+    assert !trouble.contains("◌") && !trouble.contains("✓ main")
+}
+test "a search uses its own agents, not the ones in the last answer" {
+    let report = hunt()
+    report.agents = report.agents.slice(1, 4)
+    assert shown(report, "a2", 120, 34).contains("● ● · ·  ◌ testing")
+}
+test "the group that breaks is always shown, even after many that work" {
+    let report = hunt()
+    report.scan.tried = ["breaks xxxx"]
+    for i in 0..12 { report.scan.tried.push("works ...$i") }
+    assert shown(report, "a1", 120, 40).contains("● ● ● ●  ✕ breaks")
+}
+test "in a small pane, an open clash matters more than a new search" {
+    let report = hunt()
+    report.problems = [Problem { kind: .Clash, agents: ["a1", "a2"], reason: "They break together.", tried: ["breaks xx.."] }]
+    for i in 0..7 { report.scan.tried.push("works ...$i") }
+    report.agents[0].pane = "p1"
+    report.agents[0].status = "blocked"
+    assert shown(report, "a1", 80, 24).contains("needs you")
+}
+test "a narrow pane keeps the newest steps whole" {
+    assert shown(hunt(), "a1", 50, 24).contains("✕ together ── ◌ narrowing, 4 left")
+}
+test "with 50 agents, the suspects are counted, because their dots don't fit" {
+    let report = crowd()
+    report.problems[0].tried = ["breaks ${batatui.repeat("x", 50)}", "works ${batatui.repeat("x", 25)}${batatui.repeat(".", 25)}"]
+    let screen = shown(report, "agent-48", 120, 40)
+    assert screen.contains("50 agents  ✕ breaks") && screen.contains("25 agents  ✓ works")
+    report.problems[0].tried.push("works x${batatui.repeat(".", 49)}")
+    assert shown(report, "agent-48", 120, 40).contains("1 agent  ✓ works")
+}
+test "in a small pane, the agents in a clash matter more than how Sonar found them" {
+    let report = hunt()
+    report.testing = []
+    report.scan.step = .Finished
+    report.problems = [Problem { kind: .Clash, agents: ["a1", "a2"], reason: "They break together.", evidence: [batatui.repeat("x", 80) for _ in 0..4], tried: ["breaks xxxx", "works ..xx", "breaks xx.."] }]
+    report.agents[0].pane = "p1"
+    report.agents[0].status = "blocked"
+    conclude(mut report)
+    assert shown(report, "a1", 80, 24).contains("needs you")
+}
+
+/// Two agents in a clash, with what each one changed.
+priv fn fight() -> Report {
+    let report = hunt()
+    report.testing = []
+    report.scan.step = .Finished
+    report.problems = [Problem { kind: .Clash, agents: ["a1", "a2"], reason: "They break together.", evidence: ["cannot import name 'total'"], tried: ["breaks xx.."], changes: [
+        Change { agent: "a1", file: "checkout.py", lines: ["+from prices import total"] }
+        Change { agent: "a2", file: "prices.py", lines: ["-def total(items):", "+def total_price(items):"] }
+    ] }]
+    report.fit = ["a3", "a4"]
+    conclude(mut report)
+    report
+}
+priv fn close_up(report: Report, selected: str, wide: u64, high: u64) -> str {
+    let .Some(p) = clash_of(report, selected) else { return "nothing to look at" }
+    let b = batatui.Buffer.new(batatui.rect(0, 0, wide, high))
+    draw_closer(report, p, selected, mut b)
+    b.plain()
+}
+test "looking closer shows both changes side by side, and what the tests said" {
+    let screen = close_up(fight(), "a1", 120, 34)
+    for words in ["✕ a1 and a2", "› a1", "checkout.py", "+from prices import total", "prices.py", "-def total(items):", "THE TESTS SAY", "cannot import name 'total'", "● ● · ·  ✕ breaks", "Enter back"] {
+        assert screen.contains(words)
+    }
+    let side_by_side = [l.clone() for l in screen.lines() if l.contains("checkout.py") && l.contains("prices.py")]
+    assert side_by_side.len() == 1
+}
+test "in a narrow pane the changes are below each other, with the chosen agent first" {
+    let screen = close_up(fight(), "a2", 60, 30)
+    let first = [l.clone() for l in screen.lines() if l.contains(".py")][0]
+    assert first.contains("prices.py") && screen.contains("checkout.py")
+    for wide in 1..100u64 { for high in [1u64, 3, 8, 24] { assert close_up(fight(), "a1", wide, high).lines().len() == high } }
+}
+test "only an agent in a clash can be looked at more closely" {
+    assert close_up(fight(), "a3", 120, 34) == "nothing to look at"
+    assert shown(fight(), "a1", 120, 34).contains("Enter look closer")
+    assert shown(fight(), "a3", 120, 34).contains("Enter open its pane")
+}
+test "in a small pane, the test output is still there" {
+    let report = fight()
+    for i in 0..2 { report.problems[0].changes[i].lines = ["+line $n" for n in 0..14] }
+    report.problems[0].evidence = ["output $n" for n in 0..6]
+    assert close_up(report, "a1", 80, 24).contains("output 5")
+}
+test "at every ordinary size, the end of the output is there, and at 30 rows the pair that breaks too" {
+    let report = fight()
+    for i in 0..2 { report.problems[0].changes[i].lines = ["+line $n" for n in 0..14] }
+    report.problems[0].evidence = ["output $n" for n in 0..12]
+    report.problems[0].tried = ["breaks xxxx", "works ..xx", "breaks xxx.", "breaks xx..", "works .x..", "works x..."]
+    for (wide, high) in [(80u64, 24u64), (100, 24), (120, 30), (120, 40)] { assert close_up(report, "a1", wide, high).contains("output 11") }
+    for high in [30u64, 40] { assert close_up(report, "a1", 120, high).contains("● ● · ·  ✕ breaks") }
+}
+test "an agent without lines to show still has its place" {
+    let report = fight()
+    report.agents[0].changed_files = ["logo.png"]
+    report.problems[0].changes = []
+    let screen = close_up(report, "a1", 120, 34)
+    assert screen.contains("› a1") && screen.contains("Changed logo.png.") && screen.contains("THE TESTS SAY")
+}
+
+/// The sample, where checkout also reaches pricing's server.
+priv fn noted() -> Report {
+    let report = sample()
+    report.you = "checkout"
+    notice(mut report, [Notice { kind: .SamePort, agents: ["pricing", "checkout"], reason: "checkout uses pricing's server.", next: "Use another port.", label: "port 8123" }])
+    report
+}
+test "what Sonar noticed is shown, but changes neither the verdict nor the exit code" {
+    let plain = sample()
+    plain.you = "checkout"
+    let report = noted()
+    assert (report.verdict, report.summary.clone(), report.fit.clone(), exit_code(report)) == (plain.verdict, plain.summary.clone(), plain.fit.clone(), exit_code(plain))
+    assert report.next.contains("what pricing changed") && report.next.ends_with(" Use another port.")
+    let screen = shown(report, "checkout", 120, 34)
+    for words in ["1 noticed", "Noticed", "◇ pricing and checkout", "checkout uses pricing's server.", " port 8123 ", "break together"] { assert screen.contains(words) }
+    // Noticing the same thing again doesn't repeat the advice, and it goes once there's nothing left.
+    notice(mut report, report.noticed.clone())
+    assert report.next.split("Use another port.").len() == 2
+    notice(mut report, [])
+    assert !report.next.contains("Use another port.") && !shown(report, "checkout", 120, 34).contains("oticed")
+}
+test "only the agents it's about are told, and an agent's notice opens with it" {
+    let report = noted()
+    report.agents.push(Agent { name: "search", folder: "/c", alone: .Passes })
+    report.you = "search"
+    notice(mut report, report.noticed.clone())
+    assert !report.next.contains("another port")
+    let screen = shown(report, "search", 60, 30)
+    assert screen.contains("◇ pricing and checkout") && !screen.contains("uses pricing's server")
+    report.problems = []
+    assert in_order(report) == ["checkout", "pricing", "search"]
+}
+test "work lost in the main folder is open whoever is selected, with its command" {
+    let report = sample()
+    notice(mut report, [Notice { kind: .LostWork, agents: [], reason: "Unfinished changes are gone.", command: "git restore" }])
+    let screen = shown(report, "checkout", 120, 34)
+    for words in ["◇ The main folder", "Unfinished changes are gone.", "git restore"] { assert screen.contains(words) }
+}
+test "a deleted folder can be chosen, and only the chosen one is open" {
+    let report = sample()
+    let long = batatui.repeat("word ", 100)
+    notice(mut report, [Notice { kind: .LostWork, agents: ["$name"], reason: "$name is gone. $long", command: "restore $name" } for name in ["red", "blue"]])
+    // They come after the problems, as they do on the screen, and take no spot on the sonar.
+    assert choices(report) == ["checkout", "pricing", "red", "blue"] && in_order(report) == ["checkout", "pricing"]
+    for (name, other) in [("red", "blue"), ("blue", "red")] {
+        let screen = shown(report, name, 120, 34)
+        for words in ["◇ $name (folder gone)", "$name is gone.", "restore $name"] { assert screen.contains(words) }
+        assert !screen.contains("restore $other")
+    }
+    let screen = shown(report, "checkout", 120, 34)
+    for words in ["◇ red (folder gone)", "◇ blue (folder gone)", "break together"] { assert screen.contains(words) }
+    assert !screen.contains("restore")
+}
+
+/// c keeps the old name working, so b only fits once both a and c are in.
+priv fn ordered() -> Report {
+    let report = Report { verdict: .Testing, summary: "", main: "main", fit: ["a", "b", "c"], merge_order: [["a"], ["c"], ["b"]], wrong_order: ["a", "b"] }
+    for name in ["a", "b", "c"] { report.agents.push(someone(name, .Passes)) }
+    conclude(mut report)
+    report
+}
+test "the screen numbers the agents in the order they can merge" {
+    let report = ordered()
+    assert report.summary == "a, b and c work together. Safe order to merge: a, then c, then b. Merging b right after a breaks main."
+    assert in_order(report) == ["a", "c", "b"]
+    let screen = shown(report, "a", 120, 34)
+    for words in ["a              1 in merge order", "c              2 in merge order", "b              3 in merge order"] { assert screen.contains(words) }
+    // A problem doesn't hide the order.
+    report.problems = [Problem { kind: .Fails, agents: ["d"], reason: "Fails alone." }]
+    report.agents.push(someone("d", .Fails))
+    conclude(mut report)
+    assert shown(report, "a", 120, 40).contains("Safe order to merge")
+}
+test "an agent that's waiting is told who for, and not to build it itself" {
+    let waits = Problem { kind: .Waits, agents: ["web"], needs: ["api"], merge_first: [["api"]], reason: waiting_sentence(["web"], ["api"], [["api"]], "main") }
+    let report = asked_by("web", [waits])
+    assert report.verdict == .NotReady && report.summary == "web needs work from api."
+    assert exit_code(report) == 2 && report.next.contains("combined with api") && report.next.contains("don't write a stand-in")
+    assert exit_code(asked_by("", report.problems)) == 1
+    report.agents = [someone("web", .Fails), someone("api", .Passes)]
+    report.fit = ["api", "web"]
+    assert shown(report, "web", 120, 34).contains("needs others") && shown(report, "web", 120, 34).contains("1 waiting  1 fit")
+    // Its place in the order doesn't make it look finished.
+    report.merge_order = [["api"], ["web"]]
+    assert shown(report, "web", 120, 34).contains("2, needs others")
+}
+test "sentences about order stay true for groups, long orders and unfinished searches" {
+    assert waiting_sentence(["a", "b"], [], [], "main") == "Each fails alone, but they pass together. Merge them in one go."
+    assert waiting_sentence(["w"], ["a", "b"], [], "main") == "Fails alone, but passes with a and b. Merge all of them in one go: Sonar didn't see main pass with only a and b."
+    assert waiting_sentence(["w"], ["a", "b", "c"], [["c"], ["a", "b"]], "main") == "Fails alone, but passes with a, b and c. Merge c, then a and b in one go first."
+    assert waiting_sentence(["a", "b"], ["c"], [["c"]], "main") == "Each fails alone, but they pass together with c. Merge c first, then a and b in one go."
+    assert steps_sentence([["$i"] for i in 1..=50u64]) == "1, then 2, then 3, then 4, then 5, then 45 more"
+    let report = ordered()
+    report.order_stopped = true
+    assert order_sentence(report).contains("Sonar stopped before it could place the rest.")
+    report.merge_order = []
+    assert order_sentence(report) == "Sonar stopped before it found a merge order."
+}
+test "an agent that's waiting isn't counted among those that passed alone" {
+    let report = hunt()
+    report.testing = []
+    report.scan.step = .Finished
+    report.scan.passed = 3
+    report.problems = [Problem { kind: .Waits, agents: ["a4"], needs: ["a1"], reason: "" }]
+    report.fit = ["a1", "a2", "a3", "a4"]
+    conclude(mut report)
+    assert shown(report, "a1", 120, 34).contains("! alone 3 of 4 ── ✓ together 3 of 3")
+}
+test "every count is there, even when they don't fit in one line" {
+    let report = Report { verdict: .Testing, summary: "", main: "main" }
+    for i in 0..15 { report.agents.push(someone("a$i", .Passes)) }
+    report.fit = ["a$i" for i in 3..15]
+    report.problems = [
+        Problem { kind: .Clash, agents: ["a0", "a1"], reason: "" }
+        Problem { kind: .Fails, agents: ["a2"], reason: "" }
+        Problem { kind: .Waits, agents: ["a3"], needs: ["a4"], reason: "" }
+    ]
+    report.noticed = [Notice { kind: .SamePort, agents: ["a4"], reason: "" }]
+    conclude(mut report)
+    let screen = shown(report, "a0", 120, 34)
+    for words in ["1 clash", "1 not ready", "1 waiting", "1 noticed", "11 fit"] { assert screen.contains(words) }
+}
+test "a merge order doesn't hide who one agent breaks with" {
+    let report = ordered()
+    report.agents.push(someone("d", .Passes))
+    report.problems = [Problem { kind: .Clash, agents: ["d", "b", "c"], center: "d", reason: "" }]
+    conclude(mut report)
+    let screen = shown(report, "a", 120, 34)
+    for words in [" 1 a ", " ≠ b ", " ≠ c "] { assert screen.contains(words) }
 }
