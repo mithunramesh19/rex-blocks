@@ -101,7 +101,7 @@ def verify(scratch, evidence):
 
 missing = [tool for tool in ("blood", "rex", "git", "clang") if not shutil.which(tool)]
 if missing:
-    sys.exit(f"Not started. Install these first, as sonar/README.md says: {', '.join(missing)}")
+    sys.exit(f"Not started. Install these first (see README.md): {', '.join(missing)}")
 # An agent's tool or a closed terminal may end this early. Leaving in the ordinary way still cleans up.
 for early in (signal.SIGTERM, signal.SIGHUP):
     signal.signal(early, lambda *_: sys.exit("Stopped early."))
