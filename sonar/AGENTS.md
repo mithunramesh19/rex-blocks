@@ -144,9 +144,11 @@ as a commit, so there's a copy to restore from.
 - Git keeps the saved copy for about two weeks, unless someone runs `git gc --prune=now`.
 - A folder comes back on no branch, because its branch may have moved on or be in use elsewhere. `next` says how
   to switch back if that's possible. Ignored files, edits inside submodules and what was staged don't come back.
-- If another folder has the lost edits now, as after `git stash pop` in the wrong one, the notice names that
-  agent second. It looks at the change and not the whole file, so the other agent may have its own edits
-  there. Once the edits are changed further, or only some of the files moved, it can't tell.
+- If the lost edits turn up in another folder, as after `git stash pop` in the wrong one, the notice names
+  that agent second. If the main folder is one of the two, `reason` says so and `agents` leaves it out.
+- It looks at the change and not the whole file, so the other agent may have its own edits there. It counts
+  only a folder that didn't have the change on the last look. Once the edits are changed further, it can't tell.
+- When that agent takes the edits out again, there's no notice about it.
 
 Missing commits work differently, because Git still has them:
 

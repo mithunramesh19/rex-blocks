@@ -18,9 +18,19 @@ pub struct Unfinished {
     moves: u64
     files: Vec<Edited>
     notices: Vec<Kept>
+    /// The snapshot from the look before, or empty if nothing has changed since.
+    before: str = ""
+    /// Copies of other agents' lost edits that turned up here.
+    guests: Vec<str> = []
 }
-/// A notice, and the commit with the copy it's about.
-priv struct Kept { copy: str, notice: Notice }
+/// A notice, the commit with the copy it's about, and the files as Git names them.
+priv struct Kept {
+    copy: str
+    files: Vec<str>
+    notice: Notice
+    /// The folder that the edits turned up in, or empty.
+    now_in: str = ""
+}
 /// A file with uncommitted edits, and the last snapshot that had them.
 priv struct Edited {
     file: str
@@ -42,7 +52,8 @@ pub struct Losses {
 /// Everything that has gone missing. `now` is from before the folders were read.
 pub fn notice_losses(repo: Repo, mut losses: Losses, folders: Vec<Agent>, now: u64) -> Vec<Notice> needs { std.sys.Process, std.sys.Fs } fails { Trouble } {
     find_deleted(repo, mut losses, folders)?
-    let notices = notice_edits(repo, mut losses, folders, now)?
+    notice_edits(repo, mut losses, folders, now)?
+    let notices = name_receivers(repo, mut losses, folders)?
     let still: Vec<Unfinished> = []
     for old in losses.deleted {
         // Git fails once the copy itself is gone. Then there's nothing left to offer.
@@ -55,13 +66,13 @@ pub fn notice_losses(repo: Repo, mut losses: Losses, folders: Vec<Agent>, now: u
     notices
 }
 
-/// Compares each folder with the last look, and gives back a notice for each loss. A notice
+/// Compares each folder with the last look, and keeps a notice for each loss. A notice
 /// goes away when the files are edited again, or committed.
 ///
 /// Only edits to files Git already knows count. Agents make, rename and delete files of their own
 /// all the time, and a notice about each one would teach people to ignore this.
-priv fn notice_edits(repo: Repo, mut losses: Losses, folders: Vec<Agent>, now: u64) -> Vec<Notice> needs { std.sys.Process, std.sys.Fs } fails { Trouble } {
-    let notices: Vec<Notice> = []
+priv fn notice_edits(repo: Repo, mut losses: Losses, folders: Vec<Agent>, now: u64) needs { std.sys.Process, std.sys.Fs } fails { Trouble } {
+    for s in mut losses.seen { s.before = "" }
     for agent in folders {
         // Sonar couldn't read this folder just now, so what was there last time still stands.
         if agent.snapshot.is_empty() { continue }
@@ -87,58 +98,86 @@ priv fn notice_edits(repo: Repo, mut losses: Losses, folders: Vec<Agent>, now: u
         if at < losses.seen.len() {
             losses.seen[at].at = now
             losses.seen[at].name = agent.name.clone()
-            for n in losses.seen[at].notices { if git_status(repo.folder, "", ["cat-file", "-e", "${n.copy}"])?.ok { notices.push(say_who_has_it(repo, n, agent, folders)?) } }
+        }
+    }
+}
+
+/// All worktrees share one list of stashes. So `git stash pop` can put one agent's edits in another's
+/// folder, and then the notice names both. Only a folder that didn't have the edits on the last look
+/// counts, because two agents can also make the same change.
+priv fn name_receivers(repo: Repo, mut losses: Losses, folders: Vec<Agent>) -> Vec<Notice> needs { std.sys.Process } fails { Trouble } {
+    let notices: Vec<Notice> = []
+    for i in 0..losses.seen.len() {
+        for j in 0..losses.seen[i].notices.len() {
+            let lost = losses.seen[i].notices[j].clone()
+            if !has_commit(repo, lost.copy) { continue }
+            for k in 0..losses.seen.len() {
+                let other = losses.seen[k].clone()
+                if k == i || other.before.is_empty() { continue }
+                let changed = changed_files(repo, "AMTD", other.before, other.snapshot)?
+                if !lost.files.any({ f => changed.contains(f) }) { continue }
+                if !has_edits(repo, other.snapshot, lost)? {
+                    if lost.now_in == other.folder { lost.now_in = "" }
+                } else if !has_edits(repo, other.before, lost)? {
+                    lost.now_in = other.folder.clone()
+                    losses.seen[k].guests.push(lost.copy.clone())
+                }
+            }
+            losses.seen[i].notices[j] = lost.clone()
+            notices.push(with_receiver(repo, lost, folders))
         }
     }
     notices
 }
 
-/// All worktrees share one list of stashes. So `git stash pop` can put one agent's edits in another's
-/// folder, and then the notice names both.
-priv fn say_who_has_it(repo: Repo, lost: Kept, agent: Agent, folders: Vec<Agent>) -> Notice needs { std.sys.Process } fails { Trouble } {
+/// The notice, with the folder that has the edits now.
+priv fn with_receiver(repo: Repo, lost: Kept, folders: Vec<Agent>) -> Notice {
     let notice = lost.notice.clone()
-    for other in folders {
-        if other.folder == agent.folder || other.snapshot.is_empty() { continue }
-        let in_main = other.folder == repo.folder
-        // Rules out most agents without asking Git. The main folder has no such list.
-        if !in_main && ![f.clone() for f in notice.files if !other.changed_files.contains(f)].is_empty() { continue }
-        let started = git(repo.folder, "", ["merge-base", "${repo.main}", "${other.snapshot}"])?
-        // Someone who started from a commit that already had them didn't get them from here.
-        if !has_edits(repo, other.snapshot, lost)? || has_edits(repo, started, lost)? { continue }
-        if !in_main { notice.agents.push(other.name.clone()); notice.label = "moved" }
-        notice.reason = "${notice.reason} ${if in_main { "The main folder" } else { "${other.name}'s folder" }} has them now, as if a git stash was popped in the wrong place."
-        notice.next = "${notice.next} Then take them out of ${if in_main { "the main folder" } else { other.name }}, and leave its own changes alone."
-        break
+    for f in folders {
+        if f.folder != lost.now_in { continue }
+        let in_main = f.folder == repo.folder
+        // No agents means that the main folder lost them, so that has to stay empty.
+        if !in_main && !notice.agents.is_empty() { notice.agents.push(f.name.clone()); notice.label = "moved" }
+        notice.reason = "${notice.reason} ${if in_main { "The main folder" } else { "${f.name}'s folder" }} has them now, as if a git stash was popped in the wrong place."
+        notice.next = "${notice.next} Then take them out of ${if in_main { "the main folder" } else { f.name }}, and leave its own changes alone."
     }
     notice
 }
 
 /// Whether `commit` already has the lost edits. Other changes in the same files don't matter.
 priv fn has_edits(repo: Repo, commit: str, lost: Kept) -> bool needs { std.sys.Process } fails { Trouble } {
-    let merge = git_status(repo.folder, "", ["merge-tree", "--write-tree", "--no-messages", "--merge-base=${lost.copy}^", "$commit", "${lost.copy}"])?
-    if merge.output.is_empty() { fail Trouble { message: "Git couldn't compare two commits." } }
-    let differ = changed_files(repo, "AMTD", commit, merge.output.lines()[0])?
-    [f.clone() for f in differ if lost.notice.files.contains(printable(f))].is_empty()
+    let differ = changed_files(repo, "AMTD", commit, with_edits(repo, commit, lost.copy)?)?
+    !lost.files.any({ f => differ.contains(f) })
+}
+
+/// The files of `commit` with the unfinished edits in `copy` added.
+priv fn with_edits(repo: Repo, commit: str, copy: str) -> str needs { std.sys.Process } fails { Trouble } {
+    // Git merges from where two commits part. This one parts where the edits began. Git 2.40 has
+    // --merge-base for that, and Sonar works with 2.38.
+    let ours = git(repo.folder, "", ["commit-tree", "$commit^{tree}", "-p", "$copy^", "-m", "sonar"])?
+    let merge = git_status(repo.folder, "", ["merge-tree", "--write-tree", "--no-messages", "$ours", "$copy"])?
+    if merge.output.is_empty() { fail Trouble { message: "Git couldn't merge two commits." } }
+    merge.output.lines()[0].clone()
 }
 
 /// What one folder has unfinished now, and what it had on the last look that has gone.
 priv fn look(repo: Repo, old: Option<Unfinished>, agent: Agent) -> Unfinished needs { std.sys.Process } fails { Trouble } {
-    let before = "${agent.snapshot}^"
-    let files = [Edited { file: f.clone(), snapshot: agent.snapshot.clone() } for f in changed_files(repo, "MT", before, agent.snapshot)?]
+    let head = "${agent.snapshot}^"
+    let files = [Edited { file: f.clone(), snapshot: agent.snapshot.clone() } for f in changed_files(repo, "MT", head, agent.snapshot)?]
     let log = log_of(repo, agent)?
     let gone: Vec<Edited> = []
     if old is .Some(last) {
         // Anything still different counts, such as a file the agent went on to delete.
-        let still = changed_files(repo, "MTD", before, agent.snapshot)?
+        let still = changed_files(repo, "MTD", head, agent.snapshot)?
         let committed = committed_since(repo, agent, log.slice(0, batatui.sub(log.len(), last.moves)))?
         for e in last.files {
-            if still.contains(e.file) || committed.contains(e.file) { continue }
+            if still.contains(e.file) || committed.contains(e.file) || was_guest(repo, last, e)? { continue }
             let lost = e.clone()
             // Only the edits are missing. That can also become true later, when a dropped commit is back.
             let only_edits = !changed_files(repo, "MTD", "${e.snapshot}^", agent.snapshot)?.contains(e.file)
             if lost.gone_at.is_empty() || only_edits {
                 lost.gone_at = agent.snapshot.clone()
-                let older = git_status(repo.folder, "", ["merge-base", "--is-ancestor", "$before", "${e.snapshot}^"])?.ok
+                let older = git_status(repo.folder, "", ["merge-base", "--is-ancestor", "$head", "${e.snapshot}^"])?.ok
                 lost.went_back = older || only_edits
             }
             gone.push(lost.clone())
@@ -149,8 +188,24 @@ priv fn look(repo: Repo, old: Option<Unfinished>, agent: Agent) -> Unfinished ne
     // Deleting a big folder takes a while. A look in the middle sees some files gone and no other change.
     let whole = agent.snapshot.clone()
     if old is .Some(last) && changed_files(repo, "d", last.whole, agent.snapshot)?.is_empty() { whole = last.whole.clone() }
-    let born = first_line(log)
-    Unfinished { name: agent.name.clone(), whole, born, folder: agent.folder.clone(), snapshot: agent.snapshot.clone(), moves: log.len(), files: move files, notices: describe(repo, agent, gone) }
+    let notices = describe(repo, agent, gone)
+    let before = ""
+    let guests: Vec<str> = []
+    if old is .Some(last) {
+        for n in mut notices { for o in last.notices { if o.copy == n.copy && o.files == n.files { n.now_in = o.now_in.clone() } } }
+        before = last.snapshot.clone()
+        guests = last.guests.clone()
+    }
+    Unfinished { name: agent.name.clone(), whole, born: first_line(log), folder: agent.folder.clone(), snapshot: agent.snapshot.clone(), moves: log.len(), files: move files, notices, before, guests }
+}
+
+/// Whether a file's edits were only another agent's, which had turned up in this folder. Taking those
+/// out again loses nothing.
+priv fn was_guest(repo: Repo, last: Unfinished, edited: Edited) -> bool needs { std.sys.Process } fails { Trouble } {
+    for copy in last.guests {
+        if !changed_files(repo, "AMTD", with_edits(repo, "${edited.snapshot}^", copy)?, edited.snapshot)?.contains(edited.file) { return true }
+    }
+    false
 }
 
 /// Every commit this folder has been on, newest first, with when and why it moved there.
@@ -333,7 +388,7 @@ priv fn describe(repo: Repo, agent: Agent, gone: Vec<Edited>) -> Vec<Kept> {
         let command = "$git diff --quiet ${g.gone_at[0..12]} -- $quoted && $git restore --source=$copy -- $quoted"
         // A name the terminal can't show would make this a command for some other file.
         if printable(command) != command || same.any({ e => !e.went_back }) { command = "" }
-        notices.push(Kept { copy: g.snapshot.clone(), notice: Notice {
+        notices.push(Kept { copy: g.snapshot.clone(), files: files.clone(), notice: Notice {
             kind: .LostWork, agents: if in_main { [] } else { [agent.name.clone()] }
             reason: "Unfinished changes to ${names([printable(f) for f in files])} in ${if in_main { "the main folder" } else { agent.name }} are gone. Sonar can't tell who removed them, or whether they meant to."
             files: [printable(f) for f in files]
