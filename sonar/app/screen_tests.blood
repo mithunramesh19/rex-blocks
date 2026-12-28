@@ -27,7 +27,7 @@ priv fn crowd() -> Report {
 }
 priv fn shown(report: Report, selected: str, wide: u64, high: u64) -> str {
     let frame = batatui.Terminal {}.frame(batatui.rect(0, 0, wide, high))
-    draw(report, selected, 0, 0, mut frame.buffer)
+    let _ = draw(report, selected, 0, 0, mut frame.buffer)
     frame.buffer.plain()
 }
 priv fn asked_by(you: str, problems: Vec<Problem>) -> Report {
@@ -63,6 +63,35 @@ test "long names never cover each other on the sonar" {
         // Up to ten, there's room for everyone's. The mark before the name is only on the sonar.
         if count <= 10 { for i in 3..count { assert screen.contains("✓ reso…reasons-$i ") || screen.contains("✓ reso…easons-$i ") } }
     } }
+}
+test "every agent on the screen can be clicked, right where its name is" {
+    // So many clashing agents in a small pane that some have no mark on the sonar.
+    let full = crowd()
+    full.problems = [Problem { kind: .Clash, agents: [a.name.clone() for a in full.agents], reason: "" }]
+    for i in 0..50u64 { if i % 3 == 0 { full.agents[i].status = "blocked" } }
+    for (report, size) in [(sample(), (120u64, 34u64)), (sample(), (60, 20)), (crowd(), (120, 40)), (full, (90, 24))] {
+        let frame = batatui.Terminal {}.frame(batatui.rect(0, 0, size.0, size.1))
+        let spots = draw(report, "", 0, 0, mut frame.buffer)
+        let rows = frame.buffer.plain().split("\n")
+        for spot in spots {
+            assert agent_under(spots, spot.area.x + spot.area.w / 2, spot.area.y) == .Some(spot.name.clone())
+            assert spot.area.right() <= size.0 && spot.area.bottom() < size.1
+        }
+        // In a small pane, some are below the edge. In a large one, every problem's agents are there.
+        if size.0 > 100 { for p in report.problems { for name in p.agents {
+            assert [rows[spot.area.y].contains(name) for spot in spots if spot.name == name].contains(true)
+        } } }
+    }
+    assert agent_under([], 3, 3) is .None
+}
+test "clicking a clash around one agent chooses that agent, who is in no other clash" {
+    let report = Report { verdict: .Testing, summary: "", main: "main", agents: [Agent { name: "$n", folder: "/$n", alone: .Passes } for n in ["a", "b", "c", "d", "e"]] }
+    report.problems = [Problem { kind: .Clash, agents: ["a", "b", "c"], center: "a", reason: "" }, Problem { kind: .Clash, agents: ["b", "d", "e"], center: "d", reason: "" }]
+    let frame = batatui.Terminal {}.frame(batatui.rect(0, 0, 120, 34))
+    let spots = draw(report, "a", 0, 0, mut frame.buffer)
+    let rows = frame.buffer.plain().split("\n")
+    let row = rows.find_index { line => line.contains("d against") } ?? 0
+    assert agent_under(spots, 100, row) == .Some("d")
 }
 test "a narrow pane keeps the facts and drops the sonar" {
     let screen = shown(sample(), "checkout", 60, 20)
@@ -175,6 +204,27 @@ test "Sonar's tab calls a person only when one is needed" {
     let partly = asked_by("", [one])
     partly.fit = ["b"]
     assert tab_state(partly) == "idle"
+}
+test "Sonar's tab counts the test runs of a scan" {
+    let report = sample()
+    report.problems = []
+    report.verdict = .Clear
+    report.testing = ["checkout"]
+    report.scan = Scan { step: .Alone, done: 4, of: 8 }
+    assert tab_status(report).starts_with("state=working:progress=50:app=sonar:msg=")
+    report.scan.step = .Together
+    assert tab_status(report).starts_with("state=working:progress=90:")
+    // How many runs it takes to find a clash depends on what they say.
+    report.scan.step = .Narrowing
+    assert tab_status(report).starts_with("state=working:app=sonar:")
+    report.scan.step = .Finished
+    report.testing = []
+    assert tab_status(report).starts_with("state=idle:app=sonar:")
+    // A clash still needs someone while Sonar checks again.
+    let again = sample()
+    again.testing = ["pricing"]
+    again.scan = Scan { step: .Alone, done: 0, of: 2 }
+    assert tab_status(again).starts_with("state=blocked:progress=25:")
 }
 test "sentences fit the number of agents" {
     assert names(["a"]) == "a" && names(["a", "b", "c", "d"]) == "a, b, c and d"

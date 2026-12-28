@@ -4,7 +4,9 @@ New here? Start with [the overview](../README.md). It shows what Sonar does and 
 This page is for setting it up on your own repo and reading what it shows.
 
 [Set it up](#set-it-up) · [Read the screen](#read-the-screen) · [When main moves on](#when-main-moves-on) ·
-[Lock files](#when-only-a-lock-file-conflicts) · [Merge in the right order](#merge-in-the-right-order) · [Same port](#when-two-agents-want-the-same-port) · [Get lost work back](#get-lost-work-back) ·
+[Lock files](#when-only-a-lock-file-conflicts) · [Merge in the right order](#merge-in-the-right-order) ·
+[Same port](#when-two-agents-want-the-same-port) · [New files](#when-two-new-files-cant-live-together) ·
+[Shared folder](#when-two-agents-share-a-folder) · [Get lost work back](#get-lost-work-back) ·
 [Stop clashes before they start](#stop-clashes-before-they-start) · [What it can miss](#what-it-can-miss)
 
 ## Set it up
@@ -56,8 +58,9 @@ see the list, make the window wider.
 | `~` grey | It failed once, then passed on the same files. It counts as passing | Nobody yet |
 | `◇` pale | Worth a look, but nothing is proven wrong. A dotted line joins the agents it's about | You decide |
 
-Choose an agent with ↑ and ↓. Enter opens a clash, with both changes side by side, and Enter again goes
-back. In Rex, `o` jumps to the agent's pane. For an agent that isn't in a clash, Enter does that too.
+Choose an agent with ↑ and ↓, or click it. Enter or a second click opens a clash, with both changes side by
+side, and Enter again goes back. In Rex, `o` jumps to the agent's pane. For an agent that isn't in a clash,
+Enter does that too. To select text with the mouse, hold Shift while you drag.
 
 ![Sonar halfway through a scan of 12 agents. The top line says how far it has got. On the right, each row of dots is a group of agents it tested.](demo/scan-steps.png)
 
@@ -71,6 +74,9 @@ by itself, after 30 seconds at first and then less often.
 
 In Rex, Sonar's tab shows that you're needed when there's a clash, when main fails, or when Sonar can't
 check anyone. One agent failing by itself doesn't do that, because it's normal halfway through a job.
+
+During a scan, the tab shows how far it is. Finding out who breaks it comes last, and has no percentage,
+because nobody knows how long it takes.
 
 ## When main moves on
 
@@ -133,6 +139,27 @@ You need `lsof` for this. Macs have it, and on Linux you may have to install it.
 It doesn't see servers inside Docker, or visits made by a script. With coding agents other than Claude Code,
 it only sees connections that are open at that moment, and two servers on one port.
 
+## When two agents share a folder
+
+Two agents in one folder can erase each other's work, or commit it half done. If you run them in Rex, Sonar
+notices as soon as the second one starts there, before anything goes wrong.
+
+![Before: a second agent starts in search's folder and Sonar only says all clear. After: Sonar says that 2 agents work there, and to give each its own worktree.](demo/shared-folder.png)
+
+It counts the panes where an agent tells Rex how it's doing, as Claude Code does. Subagents don't have a pane
+of their own, so Sonar can't see those.
+
+## When two new files can't live together
+
+`pricing` and `checkout` both add a database migration, and both take the next number, 0002. Git keeps both
+files and the tests pass. The trouble starts when someone runs the migrations.
+
+![Before: pricing and checkout both add migration 0002, and Sonar says nothing. After: a dotted line labelled "number 0002" joins them.](demo/new-files.png)
+
+Sonar notices when two new files take the same number in a numbered folder. It also notices names that
+differ only in small and capital letters, such as `Icon.png` and `icon.png`, because on most Macs and on
+Windows that's one file. It checks agents against each other and against main.
+
 ## Get lost work back
 
 An agent tidies up with `git checkout .`, `git stash` or `git reset --hard`, and someone else's unfinished edits are gone. No test fails, so
@@ -145,6 +172,11 @@ The same goes for a folder that's deleted with unfinished work in it. The comman
 with the work inside. If several are gone, choose one with ↑ and ↓ to see its command.
 
 ![Before: search's folder was deleted and Sonar only says all clear. After: it says which unfinished work went with it, with the command that brings the folder back.](demo/deleted-folder.png)
+
+All worktrees share one list of stashes, so an agent that runs `git stash pop` can get someone else's work.
+Then Sonar says whose folder it ended up in.
+
+![Before: search's edits are gone and Sonar doesn't say where to. After: a dotted line labelled "moved" joins search and pricing, and the list says that pricing's folder has them now.](demo/stash-popped-elsewhere.png)
 
 Commits get lost too. After `git reset --hard HEAD~1`, the last commit may be on no branch at all. Sonar gives
 you its title and a command that puts it back.

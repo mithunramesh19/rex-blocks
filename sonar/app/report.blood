@@ -104,7 +104,7 @@ pub struct Scan {
 }
 
 @derive(std.Json, Eq, Copy)
-pub enum Sign { LostWork, SamePort }
+pub enum Sign { LostWork, SamePort, SharedFolder, SameNumber, SameName }
 
 /// Something Sonar saw that may matter, though Git and the tests didn't prove anything broken, and
 /// someone may have meant it. So it never changes the verdict, the exit code or who fits.
@@ -353,6 +353,35 @@ pub fn tab_state(r: Report) -> str {
         .CouldNotCheck if r.fit.is_empty() => "blocked"
         _ => "idle"
     }
+}
+
+/// The state, progress and message for Sonar's tab, for Rex's Program Status Protocol. A person who's
+/// needed stays needed while Sonar checks again, so progress then goes beside "blocked".
+pub fn tab_status(r: Report) -> str {
+    let scanning = !r.testing.is_empty() && r.scan.step != .Finished
+    let state = tab_state(r)
+    if scanning && state == "idle" { state = "working" }
+    let words = r.summary.clone()
+    if scanning && state == "working" {
+        words = match r.scan.step {
+            .Main => "Testing main"
+            .Alone => "Testing each agent's work alone: ${r.scan.done} of ${r.scan.of}"
+            .Together => "Testing everyone's work together"
+            .Narrowing => "Finding out who breaks it"
+            _ => "Looking further"
+        }
+    }
+    // Main, each agent and everyone together are one run each. After that, nobody knows how many
+    // more it takes, and Rex shows a spinner without a number.
+    let runs = r.scan.of + 2
+    let progress = match r.scan.step {
+        .Main if scanning => ":progress=0"
+        .Alone if scanning => ":progress=${(r.scan.done + 1) * 100 / runs}"
+        .Together if scanning => ":progress=${(runs - 1) * 100 / runs}"
+        _ => ""
+    }
+    let message = std.enc.base64_str(std.bytes.of_str(printable(words)), .Standard)
+    "state=$state$progress:app=sonar:msg=$message"
 }
 
 /// Warns about work in the main folder. Without this, agents that share it would seem all clear.

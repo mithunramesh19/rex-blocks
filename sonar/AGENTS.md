@@ -78,6 +78,11 @@ Each has a `kind`, the `agents` it's about (none means the main folder), a `reas
 screen.
 
 - `SamePort`: two agents want the same port. Move your own server, and never stop someone else's.
+- `SharedFolder`: more than one agent works in this folder. Move to a worktree of your own before you change files. Sonar
+  counts Rex panes that report a status, as Claude Code's do. It can't see subagents, because they share a
+  pane, or agents outside Rex.
+- `SameNumber` and `SameName`: new `files` that Git keeps side by side, but that take one number or are one
+  file on a Mac. Rename your own.
 - `LostWork`: `files` lost unfinished edits or commits, and `command`, unless it's empty, brings them back. **Ask the person before you run
   it.** `sonar --json` checks once and has nothing to compare with, so only the screen and `sonar watch`
   can notice a loss.
@@ -112,6 +117,17 @@ and reuse any result they need too. One slow test run therefore holds up everyon
 
 Results are remembered in `.git/sonar` for each exact set of files, so unchanged work isn't tested
 again, along with the pairs that clashed. You can delete that folder at any time.
+
+### How it notices new files that can't live together
+
+A number is three to six digits before a `_` or `-`, as in `0002_add_stock.sql`, or a Flyway version, as in
+`V2__add_stock.sql`. It counts only if main has the number before it in that folder and repeats none there.
+So dates and `404_page.html` don't count.
+
+Then Sonar merges the agents two by two, or one with main if main already has the number or name, and
+looks whether both files are left. If Git can't merge a pair, that pair is a clash, and isn't noticed here
+too. With more than two agents, each is merged with the first only. One example is shown for the same agents,
+even if more of their files collide.
 
 ### How it notices a shared port
 
@@ -150,6 +166,11 @@ as a commit, so there's a copy to restore from.
 - Git keeps the saved copy for about two weeks, unless someone runs `git gc --prune=now`.
 - A folder comes back on no branch, because its branch may have moved on or be in use elsewhere. `next` says how
   to switch back if that's possible. Ignored files, edits inside submodules and what was staged don't come back.
+- If the lost edits turn up in another folder, as after `git stash pop` in the wrong one, the notice names
+  that agent second. If the main folder is one of the two, `reason` says so and `agents` leaves it out.
+- It looks at the change and not the whole file, so the other agent may have its own edits there. It counts
+  only a folder that didn't have the change on the last look. Once the edits are changed further, it can't tell.
+- When that agent takes the edits out again, there's no notice about it.
 
 Missing commits work differently, because Git still has them:
 
@@ -186,6 +207,7 @@ each other's plan.
 | [repo.blood](app/repo.blood) | Saves, merges and tests work with Git (steps 1 to 3) |
 | [check.blood](app/check.blood) | Runs the six steps in order, and repeats them when files change |
 | [ports.blood](app/ports.blood) | Notices agents that want the same port |
+| [filenames.blood](app/filenames.blood) | Notices new files that Git keeps, but that can't live together |
 | [panes.blood](app/panes.blood) | Asks Rex which pane each agent is in, and whether it needs you |
 | [lost.blood](app/lost.blood) | Notices when unfinished work, or the folder it was in, disappears |
 | [dropped.blood](app/dropped.blood) | Notices commits that went missing from a branch, and main moving back |
