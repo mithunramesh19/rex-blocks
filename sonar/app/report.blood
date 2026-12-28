@@ -107,7 +107,7 @@ pub struct Scan {
 }
 
 @derive(std.Json, Eq, Copy)
-pub enum Sign { LostWork, SamePort, SharedFolder, SameNumber, SameName, RemovedTest, SharedDatabase }
+pub enum Sign { LostWork, SamePort, SharedFolder, SameNumber, SameName, RemovedTest, SharedDatabase, SameFunction }
 
 /// Something Sonar saw that may matter, though Git and the tests didn't prove anything broken, and
 /// someone may have meant it. So it never changes the verdict, the exit code or who fits.
@@ -342,6 +342,19 @@ pub fn notice(mut r: Report, move found: Vec<Notice>) {
     r.next = advice(r)
     for n in found { if n.agents.contains(r.you) && !n.next.is_empty() { r.next.push(" ${n.next}") } }
     r.noticed = move found
+}
+
+/// What each agent should do, in the order of `r.agents`: what `next` says when that agent asks.
+pub fn next_for_each(r: Report) -> Vec<str> {
+    let result: Vec<str> = []
+    for a in r.agents {
+        let answer = r.clone()
+        answer.you = a.name.clone()
+        conclude(mut answer)
+        notice(mut answer, r.noticed.clone())
+        result.push(answer.next)
+    }
+    result
 }
 
 /// 0 all clear, 1 something breaks, 2 couldn't check. For an agent, it's only about its own work,

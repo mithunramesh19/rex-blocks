@@ -27,6 +27,7 @@ Sonar can already show these conflicts:
 - A change to main broke an agent's work.
 - Two agents' work conflicts only in a lock file.
 - Two new files take the same migration number, or are one file on a Mac.
+- Two agents write the same function, and Git keeps both.
 - An agent took out a test that its work no longer passes.
 - An agent on another computer pushed work that clashes, if you ask Sonar to check pushed branches.
 - Agents use one database, so one's changes to it reach the others.

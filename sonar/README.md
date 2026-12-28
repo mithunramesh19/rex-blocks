@@ -173,6 +173,11 @@ the other one's next commit lands in the wrong place.
 And after `git add -A`, a commit can take in the other agent's half-done files. Then Sonar names the commit and
 says how to take it back without losing anything.
 
+Sometimes two agents undo each other's edit over and over, because each takes the other's for a mistake. Sonar
+shows both versions, so you can settle it.
+
+![Before: tea goes from 5 to 6 and back in search's folder, and Sonar only says that 2 agents work there. After: it shows the two versions that keep taking turns.](demo/undoing-each-other.png)
+
 It counts the panes where an agent tells Rex how it's doing, as Claude Code does. Subagents don't have a pane
 of their own, so Sonar can't see those.
 
@@ -186,6 +191,21 @@ files and the tests pass. The trouble starts when someone runs the migrations.
 Sonar notices when two new files take the same number in a numbered folder. It also notices names that
 differ only in small and capital letters, such as `Icon.png` and `icon.png`, because on most Macs and on
 Windows that's one file. It checks agents against each other and against main.
+
+## When two agents write the same function
+
+`pricing` needs a small helper and writes one. So does `checkout`, a minute later. Git keeps both and the tests
+pass. Now there are two, and one day somebody fixes a bug in only one of them.
+
+It's worse if both have the same name in the same Python file, because then Python quietly uses the last one. It
+happened to two of the agents that built Sonar. Each added a `commit()` to the same test class, and once both
+were joined, five tests broke:
+
+![Before: name-the-merge and new-files work together, and Sonar says nothing. After: a dotted line labelled "same function" joins them, until one gives its function another name.](demo/same-function.gif)
+
+Sonar compares the code, so it also notices a copy with another name in another file. There it stays quiet
+about short functions, methods, tests, and functions that your project already repeats. It can't tell when two agents solve the
+same problem in different ways.
 
 ## When an agent removes a test
 
@@ -281,6 +301,45 @@ merged or thrown away, take the plan down with `rex block call -b plans done` in
 It's only a notice board. An agent that has already planned doesn't hear about later plans unless it asks
 again, and nothing stops an agent from ignoring one. Each repo needs its own block, and the agents have to
 run on the same computer as the Rex server.
+
+### Let one scan answer every agent
+
+With Sonar's screen open in the same Rex session, agents don't each have to run the tests. The screen gives
+its answer to the block after every scan, and an agent asks for the part about its own work:
+
+```sh
+rex block call -b plans check
+```
+
+An agent can also wait to be told. This command ends when a scan finds a new clash with `checkout` in it:
+
+```sh
+bash -c 'grep -m1 "\"clash\".*\"checkout\"" <(rex events -s my-session --json)'
+```
+
+The answer is about the files as they were in the last scan, and `seconds_ago` says when that was. Before
+work is merged, `sonar --json` is still the one to trust.
+
+### Show it in Claude Code
+
+![Claude Code in checkout's folder says that its tests pass. The line under its input box says in red that this work breaks with pricing.](demo/status-line.png)
+
+_This is Claude Code's own screen, but a script answers here instead of the model._
+
+Each agent's pane can show what Sonar last said about its work, so you see at a glance who's in a clash. Put
+this in `~/.claude/settings.json`. If you already have settings there, add only the `statusLine` part:
+
+```json
+{
+  "statusLine": { "type": "command", "command": "python3 ~/.config/rex/plans/status_line.py", "refreshInterval": 5 }
+}
+```
+
+If you copied the plans block earlier, copy it again to get `status_line.py`.
+
+The line asks the block every 5 seconds and runs no tests. It ends with the age of the scan, because the answer
+is about the files as they were then. It stays the same after a new change until Sonar's screen has tested that,
+and for as long as the screen is closed. Outside Rex, or if Rex doesn't answer, the line is empty.
 
 ## What it can miss
 

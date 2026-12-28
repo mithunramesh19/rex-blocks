@@ -112,6 +112,31 @@ pub fn part_about(agent: str, diff: str, others: str, output: str, git_refused: 
     best
 }
 
+/// Lines that a diff adds one after another in a file, without their "+".
+pub struct Run { pub file: str, pub lines: Vec<str> }
+
+pub fn added_runs(diff: str) -> Vec<Run> {
+    let result: Vec<Run> = []
+    let file = ""
+    let left: (u64, u64) = (0, 0)
+    let going = false
+    for line in diff.lines() {
+        if left.0 == 0 && left.1 == 0 {
+            going = false
+            file = file_in(line, file)
+            if line.starts_with("@@ ") { left = sizes(line) }
+            continue
+        }
+        left = take(line, left)
+        if !line.starts_with("+") { going = false; continue }
+        if !going { result.push(Run { file: file.clone(), lines: [] }) }
+        going = true
+        let last = result.len() - 1
+        result[last].lines.push(line[1..line.len()].clone())
+    }
+    result
+}
+
 /// How many old and new lines are left in a hunk after this one. "\\ No newline" isn't a line.
 pub fn take(line: str, left: (u64, u64)) -> (u64, u64) {
     if line.starts_with("\\") { return left }

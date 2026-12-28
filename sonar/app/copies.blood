@@ -1,0 +1,295 @@
+// Notices when two agents write the same function. Git keeps both copies and the tests pass, so it stays
+// that way until somebody fixes a bug in only one of them.
+namespace sonar
+
+/// A function that an agent added.
+pub struct Function {
+    pub file: str
+    pub name: str
+    /// The keyword up to the name. For a Go method that includes the type: "func ( c * Cart ) Total".
+    pub heading: str
+    /// Its words and signs, without spacing and lines that are only a comment.
+    pub code: Vec<str>
+    /// Each three of those in a row, to compare it by.
+    pub runs: Set<str>
+    /// How far its first line is indented.
+    pub indent: u64
+    /// Whether a copy of it elsewhere would be news. Methods and tests repeat each other on purpose.
+    pub is_comparable: bool
+}
+
+/// How many words and signs a function needs, and how much of it has to be the same, to count as a copy.
+/// In thousands of changes to next.js, Home Assistant, Grafana and Prometheus, shorter or less similar ones
+/// were mostly not copies. Under different names, short ones are often one pattern, such as two icons.
+priv const LONG_ENOUGH: u64 = 40
+priv const LONG_ENOUGH_RENAMED: u64 = 100
+priv const PERCENT_ALIKE: u64 = 85
+/// shortcut: an agent that adds more functions than this probably brought in someone else's library, so
+/// the rest aren't looked at. Raise it if agents write that much themselves.
+priv const MOST: u64 = 100
+
+/// The words and signs in a line: "a.b(1)" is "a", ".", "b", "(", "1" and ")".
+priv fn tokens_in(line: str) -> Vec<str> {
+    let result: Vec<str> = []
+    let word = ""
+    for c in line.chars() {
+        if (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c == 95 || c > 127 {
+            std.text.push_char(mut word, std.text.Char(c))
+            continue
+        }
+        if !word.is_empty() { result.push(word); word = "" }
+        if c > 32 {
+            let sign = ""
+            std.text.push_char(mut sign, std.text.Char(c))
+            result.push(sign)
+        }
+    }
+    if !word.is_empty() { result.push(word) }
+    result
+}
+
+/// The place after a group in brackets that starts here, or the same place if none does.
+priv fn after_brackets(tokens: Vec<str>, at: u64) -> u64 {
+    if at >= tokens.len() || tokens[at] != "(" { return at }
+    let i = at
+    while i < tokens.len() && tokens[i] != ")" { i += 1 }
+    i + 1
+}
+
+/// How far a line is indented.
+priv fn indent_of(line: str) -> u64 { line.len() - std.text.trim_start(line).len() }
+
+/// Whether a JavaScript value is a function, and not the result of calling one with a function.
+priv fn is_function(line: str) -> bool {
+    // From the "=" on.
+    let value = line[line.find(" = ") ?? line.len()..line.len()].clone()
+    let words = tokens_in(value)
+    let start: u64 = if words.len() > 1 && words[1] == "async" { 2 } else { 1 }
+    if words.len() < start + 2 { return false }
+    words[start] == "function" || (value.contains("=>") && (words[start] == "(" || words[start + 1] == "="))
+}
+
+/// The function that starts on this line, if one does.
+priv fn starts_here(file: str, line: str) -> Option<Function> {
+    let tokens = tokens_in(line)
+    let i: u64 = 0
+    while i < tokens.len() && ["export", "default", "async", "pub", "public", "private", "internal", "static", "suspend", "unsafe", "local"].any({ w => w == tokens[i] }) {
+        // Rust's pub(crate).
+        i = after_brackets(tokens, i + 1)
+    }
+    if i >= tokens.len() { return .None }
+    let start = i
+    // JavaScript also names functions like values: const total = (items) => ...
+    let is_value = ["const", "let", "var"].any({ w => w == tokens[i] })
+    if is_value && !is_function(line) { return .None }
+    if !is_value && !["def", "func", "fun", "fn", "function"].any({ w => w == tokens[i] }) { return .None }
+    // Go puts a method's type before its name.
+    i = after_brackets(tokens, i + 1)
+    if i + 1 >= tokens.len() || tokens[i].len() < 2 { return .None }
+    if !is_value && !["(", "[", "<"].any({ w => w == tokens[i + 1] }) { return .None }
+    .Some(Function { file: file.clone(), name: tokens[i].clone(), heading: std.text.join(tokens.slice(start, i + 1), " "), code: [], runs: Set.new(), indent: indent_of(line), is_comparable: false })
+}
+
+/// Nobody writes generated files or libraries by hand, and tests aren't used elsewhere.
+priv fn is_own_code(file: str) -> bool {
+    let path = "/${std.text.lower(file)}"
+    !is_test(file) && !["/testdata/", "/vendor/", "/node_modules/", "/dist/", ".pb.", ".min.", "generated"].any({ w => path.contains(w) })
+}
+
+/// The functions and methods whose first line a diff adds. A function inside another is part of that one.
+pub fn functions_in(diff: str) -> Vec<Function> {
+    let result: Vec<Function> = []
+    for run in added_runs(diff) {
+        let inside = false
+        for line in run.lines {
+            let text = line.trim()
+            if text.is_empty() || ["#", "//", "*", "/*"].any({ mark => text.starts_with(mark) }) { continue }
+            // A block goes on while lines are indented more than its first one, or close it, as in "})".
+            if inside && indent_of(line) <= result[result.len() - 1].indent && ![")", "]", "}", "end"].any({ w => text.starts_with(w) }) { inside = false }
+            if !inside && starts_here(run.file, line) is .Some(f) { result.push(f); inside = true }
+            if !inside { continue }
+            let last = result.len() - 1
+            result[last].code.append_cloned(tokens_in(line))
+        }
+    }
+    for f in mut result {
+        f.is_comparable = f.indent == 0 && f.code.len() >= LONG_ENOUGH && is_own_code(f.file)
+        for i in 2..f.code.len() { f.runs.insert("${f.code[i - 2]} ${f.code[i - 1]} ${f.code[i]}") }
+    }
+    result
+}
+
+/// Whether one block of a file, such as a class, has this function more than once. Classes often share names
+/// for their methods.
+priv fn has_twice(text: str, heading: str) -> bool {
+    // The first lines of the blocks around this line: how far each is indented, and whether it has one yet.
+    let blocks: Vec<(u64, bool)> = [(0, false)]
+    let before = ""
+    for line in text.lines() {
+        if line.trim().is_empty() { continue }
+        let indent = indent_of(line)
+        while blocks.len() > 1 && blocks[blocks.len() - 1].0 >= indent { blocks = blocks.slice(0, blocks.len() - 1) }
+        // In Python these go with another function of that name on purpose.
+        let is_partner = before.trim().starts_with("@") && [".setter", ".getter", ".deleter", "overload"].any({ w => before.contains(w) })
+        if !is_partner && starts_here("", line) is .Some(f) && f.heading == heading {
+            let last = blocks.len() - 1
+            if blocks[last].1 { return true }
+            blocks[last].1 = true
+        }
+        blocks.push((indent, false))
+        before = line.clone()
+    }
+    false
+}
+
+/// Whether two functions are nearly the same code: how many runs they share.
+priv fn alike(a: Function, b: Function) -> bool {
+    if a.name != b.name && batatui.min(a.code.len(), b.code.len()) < LONG_ENOUGH_RENAMED { return false }
+    let needed = (PERCENT_ALIKE * (a.runs.len() + b.runs.len()) + 199) / 200
+    if batatui.min(a.runs.len(), b.runs.len()) < needed { return false }
+    // Most pairs differ from the start, so stop as soon as too many are missing.
+    let may_miss = a.runs.len() - needed
+    for run in a.runs.items_view() {
+        if b.runs.contains(run) { continue }
+        if may_miss == 0 { return false }
+        may_miss -= 1
+    }
+    true
+}
+
+/// Which of these names main already uses for a function. A framework may ask every plugin for a setup()
+/// that looks the same.
+priv fn known_in_main(repo: Repo, names: Vec<str>) -> Vec<str> needs { std.sys.Process } fails { Trouble } {
+    if names.is_empty() { return [] }
+    let found = git_status(repo.folder, "", ["grep", "--no-color", "-howE", "(def|func|fun|fn|function|const|let|var)( \\([^)]*\\))? +(${std.text.join(names, "|")})", repo.main.clone(), "--"])?
+    // Git exits with 1 if it finds nothing.
+    if !found.ok && found.code != 1 { fail Trouble { message: "Git couldn't search ${repo.branch}." } }
+    let result: Vec<str> = []
+    // The name is the last word of what it found.
+    for line in found.output.lines() { let words = tokens_in(line); result.push(words.pop() ?? "") }
+    result
+}
+
+/// A function that several agents wrote: agent number `by[i]` wrote `functions[i]`.
+priv struct Copies { by: Vec<u64>, functions: Vec<Function> }
+
+/// Merges two agents' work, and remembers the tree in `trees`. It's empty if Git can't merge them.
+priv fn merge_two(repo: Repo, mut trees: Map<str, str>, agents: Vec<Agent>, i: u64, j: u64) -> str needs { std.sys.Process } fails { Trouble } {
+    if trees.lookup("$i $j") is .Some(tree) { return tree.clone() }
+    let tree = match combine(repo, [agents[i].snapshot.clone(), agents[j].snapshot.clone()])? { .Tree(tree) => tree, .Conflict(_) => "" }
+    trees.insert("$i $j", tree.clone())
+    tree
+}
+
+/// A file in a tree, or nothing if it isn't there.
+priv fn text_in(repo: Repo, tree: str, file: str) -> str needs { std.sys.Process } fails { Trouble } {
+    let found = git_status(repo.folder, "", ["show", "$tree:$file"])?
+    if found.ok { found.output } else { "" }
+}
+
+priv fn is_in(functions: Vec<Function>, f: Function) -> bool { functions.any({ g => g.file == f.file && g.heading == f.heading }) }
+
+/// Everything there is to notice about functions that more than one agent wrote.
+pub fn notice_copies(repo: Repo, agents: Vec<Agent>) -> Vec<Notice> needs { std.sys.Process } fails { Trouble } {
+    let work: Vec<Vec<Function>> = []
+    for a in agents {
+        let added = if a.changed_files.is_empty() { [] } else { functions_in(work_in(repo, a.snapshot, [])?) }
+        work.push(added.slice(0, batatui.min(added.len(), MOST)))
+    }
+    let trees: Map<str, str> = Map.new()
+    let result = describe_all(agents, kept_twice(repo, mut trees, agents, work)?, true)
+    result.append_move(describe_all(agents, written_twice(repo, mut trees, agents, work)?, false))
+    result
+}
+
+/// Functions that agents added under one name to one block of a file, if Git keeps them all. Only in
+/// languages where the last one then wins without an error. Others allow it, or refuse to compile.
+priv fn kept_twice(repo: Repo, mut trees: Map<str, str>, agents: Vec<Agent>, work: Vec<Vec<Function>>) -> Vec<Copies> needs { std.sys.Process } fails { Trouble } {
+    let places: Map<str, Copies> = Map.new()
+    for i in 0..work.len() { for f in work[i] {
+        if ![".py", ".rb", ".lua"].any({ end => f.file.ends_with(end) }) { continue }
+        let copies = (places.lookup("${f.file}\n${f.heading}") ?? Copies { by: [], functions: [] }).clone()
+        if copies.by.contains(i) { continue }
+        copies.by.push(i)
+        copies.functions.push(f.clone())
+        places.insert("${f.file}\n${f.heading}", copies)
+    } }
+    let result: Vec<Copies> = []
+    for all in places.values_view() {
+        let kept = Copies { by: [all.by[0]], functions: [all.functions[0].clone()] }
+        for n in 1..all.by.len() {
+            // Git keeps one if they added it in the same way, and if it can't merge them that's a clash already.
+            let tree = merge_two(repo, mut trees, agents, all.by[0], all.by[n])?
+            if tree.is_empty() || !has_twice(text_in(repo, tree, all.functions[0].file)?, all.functions[0].heading) { continue }
+            kept.by.push(all.by[n])
+            kept.functions.push(all.functions[n].clone())
+        }
+        if kept.by.len() > 1 { result.push(kept) }
+    }
+    result
+}
+
+/// Functions that are nearly the same code in different places, or under different names.
+priv fn written_twice(repo: Repo, mut trees: Map<str, str>, agents: Vec<Agent>, work: Vec<Vec<Function>>) -> Vec<Copies> needs { std.sys.Process } fails { Trouble } {
+    // Each function is compared with the first of each kind, and not with all the others.
+    let kinds: Vec<Copies> = []
+    for i in 0..work.len() { for f in work[i] {
+        if !f.is_comparable { continue }
+        if kinds.find_index({ k => alike(k.functions[0], f) }) is .Some(at) {
+            // If one agent has both, it built on the other's work, or wrote both itself.
+            if is_in(work[i], kinds[at].functions[0]) || is_in(work[kinds[at].by[0]], f) || kinds[at].by.contains(i) { continue }
+            kinds[at].by.push(i)
+            kinds[at].functions.push(f.clone())
+        } else { kinds.push(Copies { by: [i], functions: [f.clone()] }) }
+    } }
+    kinds = [k.clone() for k in kinds if k.by.len() > 1]
+
+    let all_names: Vec<str> = []
+    for k in kinds { for f in k.functions { if !all_names.contains(f.name) { all_names.push(f.name.clone()) } } }
+    let known = known_in_main(repo, all_names)?
+    let result: Vec<Copies> = []
+    for k in kinds {
+        let left = Copies { by: [], functions: [] }
+        for n in 0..k.by.len() {
+            if known.contains(k.functions[n].name) { continue }
+            // One may have moved or renamed the other's, and then Git keeps only one.
+            if !left.by.is_empty() {
+                let tree = merge_two(repo, mut trees, agents, left.by[0], k.by[n])?
+                if !tree.is_empty() && !(still_has(repo, tree, left.functions[0])? && still_has(repo, tree, k.functions[n])?) { continue }
+            }
+            left.by.push(k.by[n])
+            left.functions.push(k.functions[n].clone())
+        }
+        if left.by.len() > 1 { result.push(left) }
+    }
+    result
+}
+
+/// Whether a function is still where it was added.
+priv fn still_has(repo: Repo, tree: str, f: Function) -> bool needs { std.sys.Process } fails { Trouble } {
+    text_in(repo, tree, f.file)?.lines().any({ line => starts_here("", line) is .Some(g) && g.heading == f.heading })
+}
+
+/// One notice for each group of agents. Its first function stands for the others.
+priv fn describe_all(agents: Vec<Agent>, all: Vec<Copies>, kept: bool) -> Vec<Notice> {
+    let groups: Map<str, Vec<Copies>> = Map.new()
+    for c in all { groups.push_entry(std.text.join(["$i" for i in c.by], " "), c.clone()) }
+    let result: Vec<Notice> = []
+    for group in groups.values_view() {
+        let who = [agents[i].name.clone() for i in group[0].by]
+        let (one, two) = (group[0].functions[0].clone(), group[0].functions[1].clone())
+        let also = if who.len() > 2 { " So did ${names(who.slice(2, who.len()))}." } else { "" }
+        let more = if group.len() > 1 { " The same goes for ${group.len() - 1} more." } else { "" }
+        let files: Vec<str> = []
+        for c in group { for f in c.functions { if !files.contains(printable(f.file)) { files.push(printable(f.file)) } } }
+        result.push(Notice {
+            kind: .SameFunction, files, label: "same function"
+            reason: if kept { "${names(who)} each added ${one.name}() to ${printable(one.file)}. Git keeps ${if who.len() == 2 { "both" } else { "them all" }}, and the last one wins without an error.$more" }
+                else { "${who[0]} added ${one.name}() in ${printable(one.file)}, and ${who[1]} added nearly the same code as ${two.name}() in ${printable(two.file)}.$also$more" }
+            next: if kept { "Keep one, or give yours another name. Whoever merges later should change theirs." }
+                else { "Keep one of them. Whoever merges later should use the other's and delete their own." }
+            agents: who
+        })
+    }
+    result
+}

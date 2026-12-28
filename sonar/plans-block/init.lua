@@ -21,20 +21,20 @@ local FIND_FOLDER = [[
 
 local function name_of(folder) return folder:match("[^/]+$") end
 
--- Gives the caller's worktree, or nil and what to tell the agent.
-local function find_folder(block, caller)
+-- Gives the caller's worktree and its repo, or nil and what to tell the agent.
+local function find_folder(caller)
   local found = rex.exec({ "sh", "-c", FIND_FOLDER, "sh", tostring(caller.principal.pid) })
   local folder, repo = found.stdout:match("^(.-)\n(.-)\n")
   if not folder then return nil, "Run this from inside your own Git worktree." end
-  -- One block serves one repo: the first one that calls it.
-  block.state.repo = block.state.repo or repo
-  if block.state.repo ~= repo then return nil, "This block is for another repo: " .. block.state.repo end
-  return folder
+  return folder, repo
 end
 
 local function plan(block, args, caller)
-  local folder, problem = find_folder(block, caller)
-  if not folder then return nil, problem end
+  local folder, repo = find_folder(caller)
+  if not folder then return nil, repo end
+  -- One block serves one repo: that of the first plan.
+  block.state.repo = block.state.repo or repo
+  if block.state.repo ~= repo then return nil, "This block is for another repo: " .. block.state.repo end
   block.state.plans[folder] = args.text
   local others = {}
   for other, text in pairs(block.state.plans) do
@@ -55,12 +55,72 @@ local function plan(block, args, caller)
 end
 
 local function done(block, _, caller)
-  local folder, problem = find_folder(block, caller)
+  local folder, problem = find_folder(caller)
   if not folder then return nil, problem end
   block.state.plans[folder] = nil
   block:redraw()
   return { you = name_of(folder) }
 end
+
+-- Sonar's screen calls this when a scan ends, and earlier when it has proven a new clash. The block keeps the report for `check`, and sends
+-- a "clash" event for each clash that wasn't in the last one. Anyone can listen for that:
+--
+--   rex events -s SESSION --json
+local function hear(block, args, caller)
+  local folder, repo = find_folder(caller)
+  if not folder then return nil, repo end
+  if block.state.repo and block.state.repo ~= repo then return nil, "This block is for another repo." end
+  block.state.report, block.state.next, block.state.heard_at = args.report, args.next, os.time()
+  -- A scan that couldn't check doesn't show that a clash is over, so it isn't new again after that.
+  if args.report.verdict ~= "CouldNotCheck" then
+    local known = block.state.clashes or {}
+    block.state.clashes = {}
+    for _, p in ipairs(args.report.problems) do
+      if p.kind == "Clash" then
+        local who = table.concat(p.agents, "\n")
+        block.state.clashes[who] = true
+        if not known[who] then block:emit("clash", { agents = p.agents, reason = p.reason }) end
+      end
+    end
+  end
+  block:redraw()
+  return {}
+end
+
+-- What the last scan said about the caller's work. It answers at once, because the tests already ran.
+local function check(block, _, caller)
+  local folder, problem = find_folder(caller)
+  if not folder then return nil, problem end
+  local report, you, next = block.state.report, name_of(folder), nil
+  for i, agent in ipairs(report and report.agents or {}) do
+    if agent.folder == folder then you, next = agent.name, block.state.next[i] end
+  end
+  if not next then
+    return { you = you, next = "Sonar's screen hasn't reported on your worktree. Run sonar --json instead." }
+  end
+  local mine = {}
+  for _, p in ipairs(report.problems) do
+    -- A problem without agents is about main or the computer, and so about everyone.
+    local about_you = #p.agents == 0
+    for _, name in ipairs(p.agents) do about_you = about_you or name == you end
+    if about_you then
+      -- Lua can't tell an empty list from an empty object, so say which it is.
+      local copy = {}
+      for key, value in pairs(p) do copy[key] = type(value) == "table" and rex.json.array(value) or value end
+      mine[#mine + 1] = copy
+    end
+  end
+  return {
+    you = you, problems = rex.json.array(mine), fit = rex.json.array(report.fit),
+    seconds_ago = os.time() - block.state.heard_at,
+    next = next .. " This is about your files as they were in Sonar's last scan. Its screen scans again by "
+      .. "itself after a change, so ask here again instead of running sonar --json. Only run that if your change "
+      .. "still isn't in the answer a few minutes later.",
+  }
+end
+
+-- Any other verdict is yellow: nothing is known to break together.
+local COLORS = { Clear = "#48dc9c", Clash = "#ff5860", MainBroken = "#ff5860" }
 
 rex.block_type({
   name = "io.github.mithunramesh19.sonar.plans",
@@ -76,14 +136,34 @@ rex.block_type({
       description = "Take your plan down, once your work is merged or thrown away.",
       run = done,
     },
+    check = {
+      description = "See what Sonar's last scan said about your work, without running any tests.",
+      run = check,
+    },
+    hear = {
+      description = "Sonar's screen reports here after each scan, and as soon as it has proven a new clash.",
+      args = { report = "object", next = "any" },
+      run = hear,
+    },
   },
+  events = { clash = { agents = "any", reason = "string" } },
   draw = function(block, screen)
     local bold = rex.tui.style({ bold = true })
     local folders = {}
     for folder in pairs(block.state.plans) do folders[#folders + 1] = folder end
     table.sort(folders)
-    if #folders == 0 then screen:print(2, 1, "No agent has said what it's changing yet.") end
     local y = 1
+    local report = block.state.report
+    if report then
+      local style = rex.tui.style({ fg = COLORS[report.verdict] or "#ffc460", bold = true })
+      -- The time shows how old this is, because it stays when Sonar's screen is closed.
+      for _, line in ipairs(rex.text.wrap(os.date("%H:%M ", block.state.heard_at) .. report.summary, screen.width - 3)) do
+        screen:print(2, y, style(line))
+        y = y + 1
+      end
+      y = y + 1
+    end
+    if #folders == 0 then screen:print(2, y, "No agent has said what it's changing yet.") end
     for _, folder in ipairs(folders) do
       if y > screen.height then break end -- The rest can't be seen, so don't spend time wrapping it.
       screen:print(2, y, bold(name_of(folder)))

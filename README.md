@@ -13,12 +13,12 @@ them, and the build breaks.
 Sonar finds that out while they're still working. It combines everyone's unfinished changes in a
 temporary folder, runs your tests there, and shows you who breaks whom.
 
-![Sonar's screen: nine agents in a circle around master. Lines light up between the ones that break together: one agent against three others, and two more pairs. One by one the agents fix their work, until all nine lines are green.](sonar/demo/kubernetes.gif)
+![Five agents work in a Rex window around Sonar's screen. Each says its tests pass. Sonar finds that their work breaks together and marks who is involved. Those agents read each other's changes and fix their own side, until all five fit.](sonar/demo/agents-at-work.gif)
 
-_Nine Claude agents working on Kubernetes. Sonar named all three clashes in under 3 minutes, and
-everyone fit together after 6, with one decision from outside. We picked jobs that were likely to collide
-and didn't tell the agents. The clip is drawn from a real Rex pane's contents and plays about 30 times
-faster._
+_Five Claude agents working on Kubernetes, with Sonar in the big pane. We picked jobs that were likely to
+collide, and Claude made the last decision in a person's place. Each agent's pane shows its live log, not
+Claude Code's own screen. The clip is drawn from the panes' contents and sped up, the colored frames were
+added, and 28 minutes of waiting are cut near the end._
 
 ## Why Git doesn't catch it
 
@@ -38,8 +38,17 @@ so the agents can fix it before you merge.
 | **Only a lock file conflicts** | Two agents each added a package. You get the command that writes the file again, so nobody merges it by hand |
 | **This one isn't broken, it's waiting** | It needs another agent's work. Sonar says what to merge first |
 | **A change to main broke this one** | It passed until main got a change that Sonar names, so the agent knows what to read |
-| **These two want the same port** | One may be testing the other's server without knowing |
-| **This work just vanished** | While Sonar is open, it notices when an agent's edits are wiped or its folder is deleted. It usually has a command that brings the work back |
+
+Some trouble breaks no test. While Sonar is open, it also speaks up when:
+
+- an agent's edits, commits or whole folder vanish. It usually has a command that brings them back
+- two agents use the same port, or the same PostgreSQL or SQLite database
+- two agents work in the same folder, if you run them in Rex
+- two agents each add a database migration with the same number
+- an agent removes a test that its own work would fail
+- two agents write the same function, and Git keeps both
+
+Some of these may be on purpose, so Sonar only points them out.
 
 When Sonar can't tell, it says so. If your tests hang, or can't run on your computer, it reports that it
 couldn't check. It never calls that all clear, and never blames an agent for it.
@@ -120,7 +129,8 @@ Sonar runs in any terminal. In [Rex](https://www.superlogical.com/rex), a termin
 sit side by side, it does more: press `o` to jump to an agent's pane, and Sonar's tab tells you when you're
 needed. With the Rex 1.1 preview, you can also open a small
 [plans block](sonar/README.md#stop-clashes-before-they-start) where agents say what they're about to change,
-so some clashes never happen.
+so some clashes never happen. The same block passes on what Sonar's last scan found, so an agent can hear
+about a clash without running the tests itself.
 
 Sonar is written in [Blood](https://github.com/anomalyco/blood) and drawn with
 [Batatui](https://github.com/orhun/batatui).

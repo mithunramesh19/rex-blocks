@@ -703,6 +703,94 @@ class Shop(InShop):
         self.sonar()
         self.assertEqual(len(count.read_text().split()), 15)
 
+    def clash_in_pairs(self, *pairs):
+        """Ten agents, where each of these pairs clashes. Gives back a function that counts the runs since its last call."""
+        if not os.path.exists(self.shop + "/a"):
+            self.use_marker_agents(*"abcdefghij")
+        count = pathlib.Path(self.root, "count")
+        self.set_tests(f"echo run >> {count}; test ! -e broken" + "".join(f" && ! {{ test -e {a} && test -e {b}; }}" for a, b in pairs))
+        def runs():
+            ran = len(count.read_text().split())
+            count.write_text("")
+            return ran
+        return runs
+
+    def test_checks_the_pairs_it_knows_first(self):
+        runs = self.clash_in_pairs("af", "cj")
+        both = [("Clash", ["a", "f"]), ("Clash", ["c", "j"])]
+        self.assertCountEqual(self.kinds(self.sonar(code=1)), both)
+        self.assertGreater(runs(), 30)
+        pathlib.Path(self.shop, "e", "e").write_text("more")  # someone else's work
+        self.assertCountEqual(self.kinds(self.sonar(code=1)), both)
+        # e alone, everyone, the six in no pair, and then those six with a, f, both, c, j and both.
+        self.assertEqual(runs(), 9)
+
+    def test_a_known_pair_that_someone_else_fixed_is_no_clash(self):
+        """a and f still break when only those two are combined, but not with what b adds."""
+        fixed = "! { test -e a && test -e f && ! test -e fix; }"
+        for others, rules, left in (("alone", fixed, []),
+                                    ("beside another clash", f"{fixed} && ! {{ test -e c && test -e j; }}", [("Clash", ["c", "j"])]),
+                                    ("while f breaks with g", f"{fixed} && ! {{ test -e f && test -e g; }}", [("Clash", ["f", "g"])])):
+            with self.subTest(others):
+                self.clash_in_pairs("af", "cj")
+                pathlib.Path(self.shop, "b", "fix").unlink(missing_ok=True)
+                self.sonar(code=1)
+                pathlib.Path(self.shop, "b", "fix").write_text(others)
+                self.set_tests(rules)
+                report = self.sonar(code=1 if left else 0)
+                self.assertEqual(self.kinds(report), left)
+                self.assertEqual(self.kinds(self.sonar(code=1 if left else 0)), left)
+
+    def test_known_pairs_that_fix_each_other_are_no_clash(self):
+        """Whoever fixes a pair can be in a known pair too."""
+        for pairs, cures in ((("ab", "cd"), {"ab": "c", "cd": "a"}), (("ab", "ac"), {"ab": "c", "ac": "c"})):
+            with self.subTest(pairs=pairs):
+                self.clash_in_pairs(*pairs)
+                for agent in "ac":
+                    pathlib.Path(self.shop, agent, f"cure-{agent}").unlink(missing_ok=True)
+                self.sonar(code=1)
+                for agent in set(cures.values()):
+                    pathlib.Path(self.shop, agent, f"cure-{agent}").write_text("")
+                self.set_tests(" && ".join(f"! {{ test -e {p[0]} && test -e {p[1]} && ! test -e cure-{cure}; }}" for p, cure in cures.items()))
+                self.assertEqual((self.sonar()["verdict"], self.sonar()["verdict"]), ("Clear", "Clear"))
+
+    def test_remembers_each_pair_once(self):
+        self.clash_in_pairs("ab", "ac", "ad")
+        for text in ("", "more", "even more"):
+            pathlib.Path(self.shop, "e", "e").write_text(text)
+            self.assertEqual(self.kinds(self.sonar(code=1)), [("Clash", ["a", "b", "c", "d"])])
+        known = json.loads(pathlib.Path(self.shop, "main/.git/sonar/clashes").read_text())
+        self.assertEqual(known, [["a", "b"], ["a", "c"], ["a", "d"]])
+
+    def test_a_known_pair_is_not_believed_without_testing(self):
+        self.clash_in_pairs("af", "cj")
+        self.sonar(code=1)
+        # f fixes its half, and at the same moment b starts to clash with d.
+        self.sh("mv f fixed", "f")
+        self.clash_in_pairs("af", "cj", "bd")
+        self.assertCountEqual(self.kinds(self.sonar(code=1)), [("Clash", ["b", "d"]), ("Clash", ["c", "j"])])
+
+    def test_remembers_a_pair_while_one_of_them_is_broken(self):
+        runs = self.clash_in_pairs("af", "cj")
+        self.sonar(code=1)
+        broken = pathlib.Path(self.shop, "a", "broken")
+        broken.write_text("")  # halfway through an edit
+        self.assertCountEqual(self.kinds(self.sonar(code=1)), [("Fails", ["a"]), ("Clash", ["c", "j"])])
+        broken.unlink()
+        pathlib.Path(self.shop, "e", "e").write_text("more")
+        runs()
+        self.assertCountEqual(self.kinds(self.sonar(code=1)), [("Clash", ["a", "f"]), ("Clash", ["c", "j"])])
+        self.assertEqual(runs(), 9)
+
+    def test_a_damaged_list_of_known_pairs_only_costs_time(self):
+        self.clash_in_pairs("af")
+        self.sonar(code=1)
+        [known] = pathlib.Path(self.shop, "main/.git/sonar").glob("clashes")
+        for text in ("", "[[", '[["a"], [], ["a", "a"], ["gone", "f"], ["a", "b", "c"]]'):
+            with self.subTest(text=text):
+                known.write_text(text)
+                self.assertEqual(self.kinds(self.sonar(code=1)), [("Clash", ["a", "f"])])
+
     def test_agents_checking_at_once_share_one_run_at_a_time(self):
         self.fix_the_clash()
         count = pathlib.Path(self.root, "count")
@@ -1363,20 +1451,39 @@ class Shop(InShop):
         pathlib.Path(self.shop, "red", "red.txt").write_text("")
         with self.watch() as report:
             seen = [report()]
-            while seen[-1]["verdict"] == "Testing":
+            while seen[-1]["scan"]["step"] != "Finished":
                 seen.append(report())
         scans = [r["scan"] for r in seen]
         steps = [s["step"] for s in scans]
         self.assertEqual(list(dict.fromkeys(steps)), ["Main", "Alone", "Together", "Narrowing", "Following", "Finished"])
         self.assertEqual([s["done"] for s in scans if s["step"] == "Alone"], [0, 1, 2, 3])
+        # The clash is the answer as soon as it's proven, and it stays that while Sonar looks for others involved.
+        self.assertEqual([(r["verdict"], r["summary"]) for r in seen[steps.index("Following"):]],
+            [("Clash", "checkout and pricing break together. red and search work together.")] * steps.count("Following") + [("Clash", seen[-1]["summary"])])
         # Agents are in the order of the report: checkout, pricing, red, search.
         self.assertEqual(scans[steps.index("Narrowing")]["tried"], ["breaks xxxx"])
         self.assertEqual(seen[-1]["problems"][0]["tried"], ["breaks xxxx", "works ..xx", "breaks xx..", "works .x..", "works x..."])
+
+    def test_a_known_clash_never_loses_an_agent_while_sonar_checks_again(self):
+        for name in ("checkout", "pricing", "search"):
+            pathlib.Path(self.shop, name, name + ".mark").write_text("")
+        self.set_tests("! { [ -e checkout.mark ] && { [ -e pricing.mark ] || [ -e search.mark ]; }; }")
+        self.sh("git worktree add -q -b blue ../blue")
+        with self.watch() as report:
+            while report()["scan"]["step"] != "Finished":
+                pass
+            pathlib.Path(self.shop, "blue", "blue.txt").write_text("")
+            seen = [report()]
+            while seen[-1]["scan"]["step"] != "Finished":
+                seen.append(report())
+        self.assertIn("Following", [r["scan"]["step"] for r in seen])
+        self.assertEqual({(r["verdict"], *r["problems"][0]["agents"]) for r in seen}, {("Clash", "checkout", "pricing", "search")})
 
     def test_a_new_agent_keeps_the_search_in_line_with_its_names(self):
         with self.watch() as report:
             while report()["verdict"] == "Testing":
                 pass
+            os.remove(self.shop + "/main/.git/sonar/clashes")  # or Sonar tries the pair it knows, with no search
             self.sh("git worktree add -q -b aaa ../aaa")
             pathlib.Path(self.shop, "aaa", "aaa.txt").write_text("")
             while (now := report())["scan"]["step"] != "Narrowing":
@@ -2223,15 +2330,17 @@ sys.exit(code)
             until(lambda r: r["noticed"] and "took in" not in str(r["noticed"]))
 
     def test_ordinary_steps_in_a_shared_folder_are_not_mix_ups(self):
-        self.two_agents_in(self.shop + "/search")
         self.sh("echo '# up' >> prices.py; echo '# up' | cat - search.py > new; mv new search.py; git commit -qam Upstream; git branch -q src")
-        steps = {
+        self.are_not_mix_ups({
             "stashed, then took main's commit": "git stash -q; git merge -q --ff-only main; git stash pop -q",
             "started a branch after committing": "for f in search.py test_shop.py; do git commit -qm $f $f; done; git switch -q -c next; echo '# n' >> search.py",
             "two careful commits": "echo 1 > a.txt; echo 1 > b.txt; git add search.py; git commit -qm A; git add a.txt b.txt; git commit -qm B",
             "left main's old commit and came back": "git checkout -q --detach; echo '# d' >> search.py; git switch -q next",
             "rebased": "git commit -qam d; git rebase -q --force-rebase main; echo '# r' >> search.py",
-        }
+        })
+
+    def are_not_mix_ups(self, steps):
+        self.two_agents_in(self.shop + "/search")
         with self.answers() as until:
             until(lambda r: self.shared_folders(r["noticed"]))
             for i, (title, step) in enumerate(steps.items()):
@@ -2241,6 +2350,14 @@ sys.exit(code)
                     self.sh(f"echo 1 > new{i}.txt", "pricing")
                     shared = [n for n in until(lambda r: f"new{i}.txt" in str(r["agents"]))["noticed"] if n["kind"] == "SharedFolder"]
                     self.assertEqual([n["files"] for n in shared], [[]], shared)
+
+    def test_going_back_and_forth_in_a_shared_folder_is_not_an_argument(self):
+        self.sh("git branch src")
+        self.are_not_mix_ups({
+            "looked at another branch and came back, twice": "for f in search.py test_shop.py; do git commit -qm $f $f; done; for i in 1 2; do git switch -q src; sleep 2; git switch -q search; sleep 2; done",
+            "stashed one file and popped it": "sed -i 's/word/term/' search.py; sleep 2; git stash push -q -- search.py; sleep 2; git stash pop -q; sleep 2; git commit -qm term search.py",
+            "stashed and popped, twice": "echo '# e' >> search.py; for i in 1 2; do git stash -q; sleep 2; git stash pop -q; sleep 2; done",
+        })
 
     def test_a_commit_that_left_a_new_file_in_the_main_folder_is_fine(self):
         self.two_agents_in(self.shop + "/main")
@@ -2277,6 +2394,22 @@ sys.exit(code)
             until(lambda r: not r["noticed"])
             self.rex.open(self.shop + "/search", "working")
             until(lambda r: "(Better)" in str(r["noticed"]))
+
+    def test_watch_says_when_agents_keep_undoing_each_other(self):
+        self.two_agents_in(self.shop + "/search")
+        with self.answers() as until:
+            until(lambda r: self.shared_folders(r["noticed"]))
+            def price(old, new, i):
+                self.edit("search", "prices.py", f'"tea": {old}', f'"tea": {new}')
+                # Work elsewhere in the same file doesn't hide it.
+                self.sh(f"echo '# {i}' >> prices.py; echo 1 > new{i}.txt", "search")
+                return until(lambda r: f"new{i}.txt" in str(r["agents"]))["noticed"]
+            for i, (old, new) in enumerate([(4, 5), (5, 6), (6, 5), (5, 6)]):  # taken out to see a test fail, and put back
+                self.assertNotIn("undone", str(price(old, new, i)))
+            [notice] = price(6, 5, 4)
+            self.assertIn("An edit in prices.py keeps being undone and made again", notice["reason"])
+            self.assertIn('"tea": 5', notice["reason"])
+            self.assertEqual((notice["agents"], notice["files"]), (["search"], ["prices.py"]))
 
     def test_one_agent_alone_may_switch_and_commit(self):
         self.stays_silent("search", {
@@ -2497,6 +2630,113 @@ sys.exit(code)
     def names_noticed(self, agent="main"):
         return [(n["kind"], sorted(n["agents"]), n["label"]) for n in self.sonar(agent)["noticed"]]
 
+    HELPER = """
+
+def {name}(items, limit):
+    kept = []
+    for item in sorted(items, key=lambda i: (-len(i), i)):
+        if len(kept) < limit and item not in kept:
+            kept.append(item.strip().lower())
+    if len(items) > len(kept):
+        kept.append(str(len(items) - len(kept)) + " more")
+    return ", ".join(kept) or "nothing"
+"""
+
+    def write(self, agent, file, text, how="a"):
+        with open(f"{self.shop}/{agent}/{file}", how) as f:
+            f.write(text)
+
+    def test_notices_the_same_function_written_twice(self):
+        self.fix_the_clash()
+        self.write("pricing", "offers.py", self.HELPER.format(name="longest"))
+        self.write("checkout", "receipts.py", self.HELPER.format(name="top_names").replace("limit", "most"))
+        report = self.sonar("checkout")
+        [copy] = report["noticed"]
+        self.assertEqual((copy["kind"], sorted(copy["agents"]), copy["label"], sorted(copy["files"])), ("SameFunction", ["checkout", "pricing"], "same function", ["offers.py", "receipts.py"]))
+        self.assertIn("longest() in offers.py", copy["reason"])
+        self.assertIn("top_names() in receipts.py", copy["reason"])
+        self.assertEqual((report["verdict"], copy["next"] in report["next"]), ("Clear", True))
+        # Many copies between two agents are one thing to notice.
+        for agent, file in ("pricing", "more.py"), ("checkout", "extra.py"):
+            self.write(agent, file, "def add_up(prices):\n    return " + " + ".join(f"prices[{i}]" for i in range(20)) + "\n")
+        [copy] = self.sonar()["noticed"]
+        self.assertIn("1 more", copy["reason"])
+        with self.watch() as report:
+            while not report()["noticed"]:
+                pass
+            for agent, file in ("checkout", "extra.py"), ("checkout", "receipts.py"):
+                os.remove(f"{self.shop}/{agent}/{file}")
+            while report()["noticed"]:
+                pass
+
+    def test_notices_a_function_that_git_keeps_twice(self):
+        """Each adds discount() to offers.py in another place. Python quietly takes the last one."""
+        self.fix_the_clash()
+        self.write("main", "offers.py", "".join(f"LINE_{i} = {i}\n" for i in range(9)))
+        self.commit_work("main")
+        for agent, line, how in ("checkout", 1, "x // 2"), ("search", 7, "x - 1"):
+            self.sh("git merge -q --ff-only main", agent)
+            self.edit(agent, "offers.py", f"LINE_{line} = {line}\n", f"LINE_{line} = {line}\ndef discount(x):\n    return {how}\n")
+        [copy] = self.sonar()["noticed"]
+        self.assertEqual((copy["kind"], sorted(copy["agents"]), copy["files"]), ("SameFunction", ["checkout", "search"], ["offers.py"]))
+        self.assertIn("Git keeps both", copy["reason"])
+
+    def test_notices_a_method_that_git_keeps_twice(self):
+        """Two of the agents that built Sonar both added commit() to the class Shop in this file. Five tests broke."""
+        self.fix_the_clash()
+        lines = "".join(f"    LINE_{i} = {i}\n" for i in range(9))
+        self.write("main", "test_orders.py", f"class Shop:\n{lines}\nclass Other:\n    LAST = 1\n")
+        self.commit_work("main")
+        for agent, line, method in ("checkout", 1, "def commit(self, message): pass"), ("search", 7, "def commit(self, agent): pass"):
+            self.sh("git merge -q --ff-only main", agent)
+            self.edit(agent, "test_orders.py", f"    LINE_{line} = {line}\n", f"    LINE_{line} = {line}\n    {method}\n")
+        self.assertEqual([(n["kind"], n["files"]) for n in self.sonar()["noticed"]], [("SameFunction", ["test_orders.py"])])
+        # What an agent repeats by itself is its own business.
+        self.sh("git checkout -q test_orders.py", "search")
+        self.edit("checkout", "test_orders.py", "    LINE_7 = 7\n", "    LINE_7 = 7\n    def commit(self): pass\n")
+        self.assertEqual(self.sonar()["noticed"], [])
+        # In another class it's another method.
+        self.edit("checkout", "test_orders.py", "    LINE_7 = 7\n    def commit(self): pass\n", "    LINE_7 = 7\n")
+        self.edit("search", "test_orders.py", "    LAST = 1\n", "    LAST = 1\n    def commit(self, agent): pass\n")
+        self.assertEqual(self.sonar()["noticed"], [])
+
+    def test_the_same_work_in_two_branches_is_not_written_twice(self):
+        self.fix_the_clash()
+        for agent in ("pricing", "checkout"):
+            self.write(agent, "offers.py", self.HELPER.format(name="longest"))
+        self.assertEqual(self.sonar()["noticed"], [])
+        # checkout takes in pricing's work and gives the helper another name. After a merge there's one.
+        self.commit_work("pricing")
+        self.sh("rm offers.py && git add . && git commit -qm work --allow-empty && git merge -q --no-edit pricing", "checkout")
+        self.edit("checkout", "offers.py", "def longest(", "def top_names(")
+        self.assertEqual(self.sonar()["noticed"], [])
+        # Now it keeps pricing's helper, and writes one like it. That's in its own work, so it knows.
+        self.write("checkout", "offers.py", self.HELPER.format(name="longest"))
+        self.assertEqual(self.sonar()["noticed"], [])
+        # The same when the agent whose name comes later does it.
+        self.sh("git add . && git commit -qm work", "checkout")
+        self.sh("git checkout -q . && git merge -q --no-edit checkout", "pricing")
+        self.sh("git reset -q --hard HEAD~1", "checkout")
+        self.assertEqual(self.sonar()["noticed"], [])
+
+    def test_many_copies_of_one_function_are_one_thing_to_notice(self):
+        self.fix_the_clash()
+        for agent in ("pricing", "checkout", "search"):
+            self.write(agent, f"{agent}.py", self.HELPER.format(name="longest"))
+        # An agent that wrote it twice counts once.
+        self.write("search", "again.py", self.HELPER.format(name="longest"))
+        [copy] = self.sonar()["noticed"]
+        self.assertEqual((sorted(copy["agents"]), len(copy["files"])), (["checkout", "pricing", "search"], 3))
+
+    def test_what_main_already_repeats_is_not_a_copy(self):
+        """Every plugin of a framework has a setup() that looks the same."""
+        self.fix_the_clash()
+        self.write("main", "one.py", self.HELPER.format(name="setup"))
+        self.commit_work("main")
+        for agent, file in ("pricing", "two.py"), ("checkout", "three.py"):
+            self.write(agent, file, self.HELPER.format(name="setup"))
+        self.assertEqual(self.sonar()["noticed"], [])
+
     def test_notices_a_removed_test_that_the_work_fails(self):
         self.fix_the_clash()
         shop = pathlib.Path(self.shop)
@@ -2534,6 +2774,23 @@ sys.exit(code)
         self.assertIn("put the tests back", seen["next"])
         # The agent's files are as it left them.
         self.assertFalse((shop / "search/test_refund.py").exists())
+        # search takes out only the test, and checkout breaks what it checked. checkout passes with search's work,
+        # but merging search first is no way to fix that.
+        (shop / "search/refund.py").write_text((shop / "main/refund.py").read_text())
+        self.commit_work("checkout")
+        subprocess.run(["git", "merge", "-q", "--no-edit", "main"], cwd=shop / "checkout", check=True)
+        (shop / "checkout/refund.py").write_text("def refund(amount, paid):\n    return amount\n")
+        seen = self.sonar("checkout", code=2)
+        self.assertEqual([(p["kind"], p["agents"], p["needs"]) for p in seen["problems"]], [("Waits", ["checkout"], ["search"])])
+        self.assertEqual([(n["kind"], n["agents"], n["files"]) for n in seen["noticed"]], [("RemovedTest", ["search", "checkout"], ["test_refund.py"])])
+        self.assertIn("Before anyone merges search", seen["next"])
+        # pricing needs a new file of checkout's, so it waits for both. It broke nothing, so it isn't named.
+        (shop / "checkout/receipt.py").write_text("LINES = 2\n")
+        (shop / "pricing/test_receipt.py").write_text(
+            "import unittest\nimport receipt\n\nclass Receipt(unittest.TestCase):\n    def test_lines(self):\n        self.assertEqual(receipt.LINES, 2)\n")
+        seen = self.sonar("main", code=1)
+        self.assertEqual({p["agents"][0]: sorted(p["needs"]) for p in seen["problems"]}, {"checkout": ["search"], "pricing": ["checkout", "search"]})
+        self.assertEqual([n["agents"] for n in seen["noticed"]], [["search", "checkout"]])
 
     def test_notices_new_files_that_cannot_live_together(self):
         self.fix_the_clash()
@@ -2833,11 +3090,148 @@ class Plans(InShop):
         self.sh("git worktree remove --force ../search")
         self.assertEqual(self.plan("pricing", "Rename total()")["others"], [])
 
+    def test_tells_an_agent_what_the_last_scan_said_about_its_work(self):
+        self.assertIn("run sonar --json", self.plan("checkout", None, "check")["next"].lower())
+        # The command from the README, with this test's session.
+        listen = re.search(r"^bash -c 'grep.*", pathlib.Path(HERE, "README.md").read_text(), re.M)[0].replace("my-session", "shop")
+        told = subprocess.Popen(["sh", "-c", listen], env=self.env, stdout=subprocess.PIPE, text=True)
+        time.sleep(0.5)
+        self.rex.start_sonar()
+        self.wait_until(lambda: self.plan("checkout", None, "check").get("problems"), "the screen never told the block")
+        answer = self.plan("pricing", None, "check")
+        self.assertEqual((answer["you"], answer["problems"][0]["agents"]), ("pricing", ["checkout", "pricing"]))
+        self.assertIn("ImportError", " ".join(answer["problems"][0]["evidence"]))
+        self.assertEqual(answer["problems"][0]["conflict_files"], [])
+        # Rex draws a block once it has a size, which an open app would give it.
+        self.rex.rex("block", "call", "-s", "shop", "-b", "plans", "resize", '{"columns":60,"rows":12}')
+        shown = self.rex.rex("capture", "-s", "shop", "-b", "plans")
+        self.assertIn("checkout and pricing break together", " ".join(shown.split()))
+        search = self.plan("search", None, "check")
+        self.assertEqual((search["problems"], search["fit"]), ([], ["search"]))
+        # The advice is what the agent would get if it ran the tests itself.
+        for agent, code in ("pricing", 1), ("search", 2):
+            self.assertTrue(self.plan(agent, None, "check")["next"].startswith(self.sonar(agent, code)["next"]), agent)
+        # An agent that listens hears about the clash, and its command ends.
+        self.assertIn("they break together", told.communicate(timeout=5)[0])
+        self.fix_the_clash()
+        self.wait_until(lambda: self.plan("pricing", None, "check")["problems"] == [], "the block kept the old answer")
+        self.rex.close_sonar()
+
+    def status_line(self, agent, **env):
+        """What Claude Code would show in this agent's folder: the color, the words and the scan's age."""
+        env = {**self.env, "REX_BLOCK": self.rex.first, **env}  # which Rex sets in a pane
+        done = subprocess.run([sys.executable, HERE + "/plans-block/status_line.py"], cwd=f"{self.shop}/{agent}", env=env, capture_output=True, text=True)
+        self.assertEqual(done.stderr, "")
+        if not done.stdout:
+            return None, "", ""
+        color, words, age = re.fullmatch("\033\\[([^m]*)m(.*?)(?: \\(scan (.*) ago\\))?\033\\[0m\n", done.stdout).groups()
+        return {"1;38;2;255;88;96": "red", "1;38;2;72;220;156": "green", "38;2;255;196;96": "yellow"}[color], words, age
+
+    def test_shows_each_agent_its_answer_on_claude_codes_status_line(self):
+        def shows(agent, color, words):
+            self.wait_until(lambda: self.status_line(agent)[:2] == (color, words), f"{agent}'s line never said: {words}")
+        shows("pricing", "yellow", "◌ Sonar: no scan of this folder")
+        self.sh("git worktree add -q -b idle ../idle main")
+        self.rex.start_sonar()
+        shows("pricing", "red", "✕ Sonar: breaks with checkout")
+        shows("search", "green", "✓ Sonar: no clash so far")
+        shows("idle", "yellow", "◌ Sonar: nothing changed yet")
+        shows("main", "yellow", "◌ Sonar: no scan of this folder")
+        self.assertRegex(self.status_line("pricing")[2], r"^\d+ s$")
+        self.assertEqual(self.status_line("..")[1], "")  # not a repo
+        self.assertEqual(self.status_line("pricing", REX_BLOCK="")[1], "")  # not in a Rex pane
+        self.fix_the_clash()
+        shows("search", "green", "✓ Sonar: fits with everyone")
+        self.edit("search", "test_shop.py", "13", "14")
+        self.wait_until(lambda: self.status_line("search")[1].startswith("! Sonar: Fails without anyone else's work"), "the line hid a failure")
+        self.assertEqual(self.status_line("search")[0], "yellow")
+        self.rex.close_sonar()
+
+    def test_the_status_line_reads_every_kind_of_answer(self):
+        # Sonar's own report about three agents, with one part changed at a time.
+        real = self.sonar("checkout", 1)
+        clash = next(p for p in real["problems"] if p["kind"] == "Clash")
+        names = [a["name"] for a in real["agents"]]
+
+        def line(agent, problems, next="", fit=()):
+            report = {**real, "problems": problems, "fit": list(fit)}
+            said = {"report": report, "next": [next] * len(names)}
+            subprocess.run(["rex", "block", "call", "-s", "shop", "-b", "plans", "hear", "-"], input=json.dumps(said), cwd=self.shop + "/main", env=self.env, check=True, capture_output=True, text=True)
+            return self.status_line(agent)[:2]
+        # Everyone breaks with checkout, and not with each other.
+        around = {**clash, "agents": ["checkout", "pricing", "search"], "center": "checkout"}
+        self.assertEqual(line("pricing", [around]), ("red", "✕ Sonar: breaks with checkout"))
+        self.assertEqual(line("checkout", [around]), ("red", "✕ Sonar: breaks with pricing, search"))
+        flaky = {**clash, "kind": "Flaky", "agents": ["pricing"], "center": ""}
+        self.assertEqual(line("pricing", [flaky], fit=["pricing"]), ("green", "✓ Sonar: no clash so far"))
+        self.assertEqual(line("pricing", [flaky, clash]), ("red", "✕ Sonar: breaks with checkout"))
+        # No agents means that it's about main, and so about everyone.
+        broken = {**clash, "kind": "Fails", "agents": [], "center": "", "reason": "main\033[2J is\nbroken"}
+        self.assertEqual(line("pricing", [broken], fit=["pricing"]), ("yellow", "! Sonar: main[2J isbroken"))
+        self.assertEqual(line("search", []), ("yellow", "◌ Sonar: not tested yet"))
+
+    def test_the_status_line_goes_blank_when_rex_hangs(self):
+        # Claude Code asks every 5 seconds, and keeps an old line if the answer takes longer.
+        server = json.loads(self.rex.rex("server", "status", "--json"))["pid"]
+        os.kill(server, signal.SIGSTOP)
+        try:
+            start = time.monotonic()
+            self.assertEqual(self.status_line("pricing")[1], "")
+            self.assertLess(time.monotonic() - start, 4)
+        finally:
+            os.kill(server, signal.SIGCONT)
+        self.assertEqual(self.status_line("pricing")[1], "◌ Sonar: no scan of this folder")
+
+    def test_a_clash_is_told_early_and_not_again_when_someone_else_saves(self):
+        # checkout breaks with pricing and with search. blue and red fit, so there's more to test after the proof.
+        for name in ("blue", "red"):
+            self.sh(f"git worktree add -q -b {name} ../{name}")
+            pathlib.Path(self.shop, name, name + ".txt").write_text("")
+        for name in ("checkout", "pricing", "search"):
+            pathlib.Path(self.shop, name, name + ".mark").write_text("")
+        self.set_tests("sleep 0.2; ! { [ -e checkout.mark ] && { [ -e pricing.mark ] || [ -e search.mark ]; }; }")
+        events = subprocess.Popen(["rex", "events", "-s", "shop", "--json"], env=self.env, stdout=subprocess.PIPE, text=True)
+        self.addCleanup(events.stdout.close)
+        time.sleep(0.5)
+        self.rex.start_sonar()
+        self.wait_until(lambda: self.plan("checkout", None, "check").get("problems"), "the block never heard", 30)
+        self.assertIn("looking further", self.rex.screen())
+        final = ["checkout", "pricing", "search"]
+        self.wait_until(lambda: self.plan("search", None, "check")["problems"][:1] and self.plan("search", None, "check")["problems"][0]["agents"] == final, "no final answer", 30)
+        before = self.plan("checkout", None, "check")["seconds_ago"]
+        time.sleep(1.1)
+        pathlib.Path(self.shop, "blue", "blue.txt").write_text("more")
+        self.wait_until(lambda: self.plan("checkout", None, "check")["seconds_ago"] <= before, "it didn't scan again", 30)
+        self.rex.close_sonar()
+        events.terminate()
+        told = [json.loads(line)["payload"]["event"]["payload"]["payload"]["agents"] for line in events.communicate()[0].splitlines() if '"clash"' in line]
+        self.assertEqual([len(agents) for agents in told], [2, 3])
+
     def test_refuses_callers_from_outside_the_repo(self):
         self.plan("pricing", "Rename total()")
         self.assertIn("inside your own Git worktree", self.plan("..", "x"))
         self.sh("git init -q ../other")
         self.assertIn("another repo", self.plan("other", "x"))
+
+    def hear(self, folder, verdict, problems):
+        report = {"verdict": verdict, "summary": verdict, "problems": problems, "fit": [], "agents": []}
+        self.sh(f"rex block call -s shop -b plans hear - <<'END'\n{json.dumps({'report': report, 'next': []})}\nEND", folder)
+
+    def test_a_screen_for_another_repo_does_not_take_the_block(self):
+        self.sh("git init -q ../other")
+        self.hear("other", "Clear", [])
+        self.assertEqual(self.plan("pricing", "Rename total()")["you"], "pricing")
+
+    def test_tells_about_a_clash_once_even_if_a_scan_in_between_failed(self):
+        clash = {"kind": "Clash", "agents": ["checkout", "pricing"], "reason": "They break together."}
+        events = subprocess.Popen(["rex", "events", "-s", "shop", "--json"], env=self.env, stdout=subprocess.PIPE, text=True)
+        self.addCleanup(events.stdout.close)
+        time.sleep(0.5)
+        for verdict, problems in (("Clash", [clash]), ("CouldNotCheck", []), ("Clash", [clash])):
+            self.hear("main", verdict, problems)
+        time.sleep(0.5)
+        events.terminate()
+        self.assertEqual(events.communicate()[0].count("They break together."), 1)
 
 
 if __name__ == "__main__":
