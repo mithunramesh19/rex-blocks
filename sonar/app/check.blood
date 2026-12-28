@@ -107,7 +107,11 @@ pub fn try_files(repo: Repo, tree: str, group: Vec<str>, last: Option<Report>, s
 /// steps are always this scan's.
 pub fn meanwhile(report: Report, last: Option<Report>) -> Option<Report> {
     let .Some(shown) = last.clone() else { return .None }
-    if shown.verdict == .Testing || shown.verdict == .Clear { shown = report.clone() }
+    if report.verdict == .Clash {
+        // Already proven. More agents may have been added to it since, so sum it up again.
+        shown = report.clone()
+        conclude(mut shown)
+    } else if shown.verdict == .Testing || shown.verdict == .Clear { shown = report.clone() }
     shown.scan = report.scan.clone()
     .Some(shown)
 }
@@ -201,6 +205,12 @@ priv fn find_problems(repo: Repo, mut report: Report, last: Option<Report>)
     report.fit = ready
     report.scan.step = .Following
     report.scan.tried = []
+    // What follows can take minutes, and nobody should wait that long for a proven clash. If the last
+    // answer had a clash, that stays in view instead, because it may name more agents than this one so
+    // far. An agent that fails waits too, because what follows can show that it isn't its fault.
+    let known = if last is .Some(l) { l.verdict == .Clash } else { false }
+    let unsure = report.problems.any { p => p.kind == .Fails || p.kind == .Conflicts }
+    if !known && !unsure && report.problems.any({ p => p.kind == .Clash }) { report.verdict = .Clash }
     name_everyone(repo, mut report, last)?
     find_waiting(repo, mut report, last)?
     blame_main(repo, mut report, last)?
@@ -314,6 +324,7 @@ pub fn check(repo: Repo, move agents: Vec<Agent>, last: Option<Report>) -> Repor
         // Only a check can find removed tests, so this one looks for them again.
         noticed: if last is .Some(l) { [n.clone() for n in l.noticed if n.kind != .RemovedTest] } else { [] }
         main: repo.branch.clone(), test_command: repo.test_command.clone(), agents: move agents
+        unchecked: unchecked_sentence(repo.uncommitted).trim().clone()
     }
     if last is .Some(l) && l.verdict == .Clear {
         report.summary = "Something changed, so Sonar is checking again. Before the change: ${l.summary}"
@@ -345,7 +356,6 @@ pub fn check(repo: Repo, move agents: Vec<Agent>, last: Option<Report>) -> Repor
     report.scan.step = .Finished
     report.scan.tried = []
     report.scan.agents = []
-    report.unchecked = unchecked_sentence(repo.uncommitted).trim().clone()
     conclude(mut report)
     // Now that there's a conclusion, the advice can include what was noticed.
     let noticed = report.noticed.clone()

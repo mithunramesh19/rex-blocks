@@ -101,8 +101,10 @@ screen.
 
 `sonar watch` prints the same JSON on one line each time something changes. **While `testing` has names in
 it, there's no answer yet about the current files.** Until there is, the rest is the last answer if that
-found a problem, so it stays in view. Otherwise it's what has been found so far. If work changes during a
-check, Sonar checks again and doesn't give an answer about the old files.
+found a problem, so it stays in view. Otherwise it's what has been found so far. If the last answer had no
+clash, a new one gets the verdict `Clash` while Sonar still looks for others involved, unless an agent
+fails alone or conflicts with main. That early answer may name fewer agents than the final one. If work
+changes during a check, Sonar checks again and doesn't give a final answer about the old files.
 
 ## How it works
 
