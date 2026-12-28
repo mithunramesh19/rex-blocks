@@ -2739,11 +2739,58 @@ class Plans(InShop):
         self.sh("git worktree remove --force ../search")
         self.assertEqual(self.plan("pricing", "Rename total()")["others"], [])
 
+    def test_tells_an_agent_what_the_last_scan_said_about_its_work(self):
+        self.assertIn("run sonar --json", self.plan("checkout", None, "check")["next"].lower())
+        # The command from the README, with this test's session.
+        listen = re.search(r"^bash -c 'grep.*", pathlib.Path(HERE, "README.md").read_text(), re.M)[0].replace("my-session", "shop")
+        told = subprocess.Popen(["sh", "-c", listen], env=self.env, stdout=subprocess.PIPE, text=True)
+        time.sleep(0.5)
+        self.rex.start_sonar()
+        self.wait_until(lambda: self.plan("checkout", None, "check").get("problems"), "the screen never told the block")
+        answer = self.plan("pricing", None, "check")
+        self.assertEqual((answer["you"], answer["problems"][0]["agents"]), ("pricing", ["checkout", "pricing"]))
+        self.assertIn("ImportError", " ".join(answer["problems"][0]["evidence"]))
+        self.assertEqual(answer["problems"][0]["conflict_files"], [])
+        # Rex draws a block once it has a size, which an open app would give it.
+        self.rex.rex("block", "call", "-s", "shop", "-b", "plans", "resize", '{"columns":60,"rows":12}')
+        shown = self.rex.rex("capture", "-s", "shop", "-b", "plans")
+        self.assertIn("checkout and pricing break together", " ".join(shown.split()))
+        search = self.plan("search", None, "check")
+        self.assertEqual((search["problems"], search["fit"]), ([], ["search"]))
+        # The advice is what the agent would get if it ran the tests itself.
+        for agent, code in ("pricing", 1), ("search", 2):
+            self.assertTrue(self.plan(agent, None, "check")["next"].startswith(self.sonar(agent, code)["next"]), agent)
+        # An agent that listens hears about the clash, and its command ends.
+        self.assertIn("they break together", told.communicate(timeout=5)[0])
+        self.fix_the_clash()
+        self.wait_until(lambda: self.plan("pricing", None, "check")["problems"] == [], "the block kept the old answer")
+        self.rex.close_sonar()
+
     def test_refuses_callers_from_outside_the_repo(self):
         self.plan("pricing", "Rename total()")
         self.assertIn("inside your own Git worktree", self.plan("..", "x"))
         self.sh("git init -q ../other")
         self.assertIn("another repo", self.plan("other", "x"))
+
+    def hear(self, folder, verdict, problems):
+        report = {"verdict": verdict, "summary": verdict, "problems": problems, "fit": [], "agents": []}
+        self.sh(f"rex block call -s shop -b plans hear - <<'END'\n{json.dumps({'report': report, 'next': []})}\nEND", folder)
+
+    def test_a_screen_for_another_repo_does_not_take_the_block(self):
+        self.sh("git init -q ../other")
+        self.hear("other", "Clear", [])
+        self.assertEqual(self.plan("pricing", "Rename total()")["you"], "pricing")
+
+    def test_tells_about_a_clash_once_even_if_a_scan_in_between_failed(self):
+        clash = {"kind": "Clash", "agents": ["checkout", "pricing"], "reason": "They break together."}
+        events = subprocess.Popen(["rex", "events", "-s", "shop", "--json"], env=self.env, stdout=subprocess.PIPE, text=True)
+        self.addCleanup(events.stdout.close)
+        time.sleep(0.5)
+        for verdict, problems in (("Clash", [clash]), ("CouldNotCheck", []), ("Clash", [clash])):
+            self.hear("main", verdict, problems)
+        time.sleep(0.5)
+        events.terminate()
+        self.assertEqual(events.communicate()[0].count("They break together."), 1)
 
 
 if __name__ == "__main__":

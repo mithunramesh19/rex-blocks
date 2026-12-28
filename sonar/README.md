@@ -279,6 +279,24 @@ It's only a notice board. An agent that has already planned doesn't hear about l
 again, and nothing stops an agent from ignoring one. Each repo needs its own block, and the agents have to
 run on the same computer as the Rex server.
 
+### Let one scan answer every agent
+
+With Sonar's screen open in the same Rex session, agents don't each have to run the tests. The screen gives
+its answer to the block after every scan, and an agent asks for the part about its own work:
+
+```sh
+rex block call -b plans check
+```
+
+An agent can also wait to be told. This command ends when a scan finds a new clash with `checkout` in it:
+
+```sh
+bash -c 'grep -m1 "\"clash\".*\"checkout\"" <(rex events -s my-session --json)'
+```
+
+The answer is about the files as they were in the last scan, and `seconds_ago` says when that was. Before
+work is merged, `sonar --json` is still the one to trust.
+
 ## What it can miss
 
 - **It's only as good as your tests.** If no test covers the place where two agents' work meets, Sonar says
