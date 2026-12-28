@@ -76,6 +76,10 @@ pub struct Problem {
     /// `needs` in steps, where main passes after each one. Empty if Sonar found no such order: then
     /// `needs` and `agents` have to land together. If there are two or more `agents`, those always do.
     pub merge_first: Vec<Vec<str>> = []
+    /// For `Fails` and `Conflicts`: the changes to main that broke this work, as Git writes a range:
+    /// "abc..def". Along first parents, one commit there means Sonar is sure. Empty if main isn't to
+    /// blame, or if Sonar can't tell.
+    pub broken_by: str = ""
 }
 
 /// The steps of a scan, in order. Narrowing only happens if everyone's work breaks together.
@@ -191,6 +195,8 @@ pub fn conclude(mut r: Report) {
     }
     let conflicts = involved(r.problems, .Conflicts)
     let fails = involved(r.problems, .Fails)
+    let moved = [p.agents[0].clone() for p in r.problems if p.kind == .Fails && !p.broken_by.is_empty()]
+    let own = [a.clone() for a in fails if !moved.contains(a)]
     // Someone in a clash was checked, even if Sonar couldn't find out who else is in it.
     let clashing = involved(r.problems, .Clash)
     let unknown = [a.clone() for a in involved(r.problems, .CouldNotCheck) if !clashing.contains(a)]
@@ -200,7 +206,8 @@ pub fn conclude(mut r: Report) {
         else if has(r.problems, .CouldNotCheck) { .CouldNotCheck }
         else { .Clear }
     if !conflicts.is_empty() { parts.push("Git can't combine ${names(conflicts)} with ${r.main}.") }
-    if !fails.is_empty() { parts.push("${names(fails)} ${if fails.len() == 1 { "fails" } else { "fail" }} without anyone else's work.") }
+    if !moved.is_empty() { parts.push("A change to ${r.main} broke ${names(moved)}.") }
+    if !own.is_empty() { parts.push("${names(own)} ${if own.len() == 1 { "fails" } else { "fail" }} without anyone else's work.") }
     for p in r.problems { if p.kind == .Waits {
         parts.push(if p.needs.is_empty() { "${names(p.agents)} need each other's work." } else { "${names(p.agents)} ${if p.agents.len() == 1 { "needs" } else { "need" }} work from ${names(p.needs)}." })
     } }
@@ -252,6 +259,9 @@ priv fn advice(r: Report) -> str {
     if p.agents.is_empty() || p.kind == .CouldNotCheck {
         return LEAVE_IT
     }
+    if !p.broken_by.is_empty() {
+        return "A change to ${r.main} broke your work. Read it with: git log -p --first-parent ${p.broken_by}. Then commit your work, merge ${r.main} into your branch, fix your side, commit that too, and run sonar --json again."
+    }
     match p.kind {
         .Clash => {
             // With a center, everyone else only has to look at it. Someone can break with two centers.
@@ -263,7 +273,7 @@ priv fn advice(r: Report) -> str {
             }
             "Read what ${names(others)} changed, fix your side in your own folder, then run sonar --json again."
         }
-        .Conflicts => "Bring the latest ${r.main} into your branch, then run sonar --json again."
+        .Conflicts => "Commit your work, merge ${r.main} into your branch and commit the merge, then run sonar --json again."
         .Fails => "Your work fails the tests by itself. Fix it in your own folder, then run sonar --json again."
         _ => "Your tests failed once and then passed on the same files. Sonar counted that as passing."
     }

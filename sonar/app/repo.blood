@@ -170,6 +170,20 @@ pub fn find_agents(repo: Repo) -> Vec<Agent> needs { std.sys.Process, std.sys.Fs
     agents
 }
 
+/// The commit an agent last had in common with main, then each step main took since. Merging a
+/// branch is one step.
+pub fn steps_of_main(repo: Repo, snapshot: str) -> Vec<str> needs { std.sys.Process } fails { Trouble } {
+    let start = git(repo.folder, "", ["merge-base", "${repo.main}", "$snapshot"])?
+    let steps: Vec<str> = [start]
+    for l in git(repo.folder, "", ["rev-list", "--first-parent", "--reverse", "${steps[0]}..${repo.main}"])?.lines() { if !l.is_empty() { steps.push(l.clone()) } }
+    steps
+}
+
+/// A commit's title and short ID, as in: "Fix the total" (1a2b3c4).
+pub fn title_of(repo: Repo, commit: str) -> str needs { std.sys.Process } fails { Trouble } {
+    printable(git(repo.folder, "", ["show", "--no-patch", "--no-show-signature", "--format=\"%s\" (%h)", "$commit"])?)
+}
+
 /// Merges the snapshots into main one after another, without checking anything out.
 pub fn combine(repo: Repo, snapshots: Vec<str>) -> Combined needs { std.sys.Process } fails { Trouble } {
     let commit = repo.main.clone()
