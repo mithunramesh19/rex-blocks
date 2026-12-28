@@ -31,7 +31,7 @@ It has only run on Linux so far, with Rex 1.0.1 and 1.1.0-preview.4.
   files are Sonar's screen, the `.html` files are the same in color, and the `.json` files are what the
   agent was told. `4-pane-opened.json` is Rex's own word on which pane is in front.
 - Show the person the lines it printed, and the screens from before and after the fix.
-- If it says something is missing, install it as `sonar/README.md` says. "Not started" isn't a pass.
+- If it says something is missing, install it: the README says how, and links to Rex. "Not started" isn't a pass.
 - If it fails, fix Sonar. Change the check only if Sonar was meant to change, and say that you did.
 
 It doesn't cover the edge cases, which are in `sonar/check_everything.py`, or a real agent's work.

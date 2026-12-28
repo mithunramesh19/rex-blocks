@@ -48,6 +48,22 @@ test "a clash of six agents has one label, and everyone's name" {
     assert screen.split(" break as a group of 6 ").len() == 2
     for i in 1..=6u64 { assert screen.contains("✕ agent-$i") }
 }
+test "long names never cover each other on the sonar" {
+    // Names like these, from real agents, share a row near the top and the bottom of the circle.
+    for count in [6u64, 9, 10, 12, 20, 50] { for size in [(100u64, 30u64), (120, 40), (150, 44)] {
+        let report = Report { verdict: .Testing, summary: "", main: "main" }
+        for i in 1..=count { report.agents.push(Agent { name: "resource-reasons-$i", folder: "/$i", alone: .Passes }) }
+        report.problems = [Problem { kind: .Clash, agents: ["resource-reasons-1", "resource-reasons-2", "resource-reasons-$count"], reason: "" }]
+        let screen = shown(report, "resource-reasons-1", size.0, size.1)
+        for i in [1u64, 2, count] { assert screen.contains("✕ reso…reasons-$i ") || screen.contains("✕ reso…easons-$i ") }
+        // Every name that is there is whole.
+        let started = screen.split("reso…").len() - 1
+        let whole = screen.split("reso…reasons-").len() + screen.split("reso…easons-").len() - 2
+        assert started == whole
+        // Up to ten, there's room for everyone's. The mark before the name is only on the sonar.
+        if count <= 10 { for i in 3..count { assert screen.contains("✓ reso…reasons-$i ") || screen.contains("✓ reso…easons-$i ") } }
+    } }
+}
 test "a narrow pane keeps the facts and drops the sonar" {
     let screen = shown(sample(), "checkout", 60, 20)
     assert screen.contains("✕ CLASH") && screen.contains("ImportError")

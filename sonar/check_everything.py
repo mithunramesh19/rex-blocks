@@ -176,6 +176,12 @@ class Shop(InShop):
         self.assertIn("+    from prices import total", checkout["lines"])
         self.assertTrue([l for l in pricing["lines"] if l.startswith("-def total(")])
 
+    def test_agents_md_explains_every_field(self):
+        page = pathlib.Path(HERE, "AGENTS.md").read_text()
+        report = self.sonar(code=1)
+        fields = {*report, *report["problems"][0], *report["scan"], *report["agents"][0]}
+        self.assertEqual([f for f in sorted(fields) if f"`{f}`" not in page], [])
+
     def test_a_change_that_is_hard_to_show_is_still_a_clash(self):
         with open(self.shop + "/pricing/huge.txt", "w") as huge:
             huge.writelines("total\n" * 100000 for _ in range(250))  # 150 MB, more than Sonar can read from Git
@@ -1229,12 +1235,14 @@ class Shop(InShop):
                     self.assertEqual(until(lambda r: f"new{i}.txt" in str(r))["noticed"], [])
 
     def test_a_dropped_commit_whose_work_is_kept_is_fine(self):
-        self.sh("git commit -qam 'Ignore capitals'", "search")
+        # src has a commit that fits on top of search's work, and one that doesn't.
+        self.sh("git commit -qam 'Ignore capitals'; git switch -qc src; for f in fits clashes; do echo src > $f.txt; git add .; git commit -qm $f; done; git switch -q search; echo search > clashes.txt; git add .; git commit -qm Mine", "search")
         self.stays_silent("search", {
             "undone, to commit it differently": "git reset -q --soft HEAD~1; echo '# more' >> search.py",
             "and committed": "git commit -qam 'Ignore capitals, again'",
             "squashed": "echo x > a.txt; git add .; git commit -qm a; git reset -q --soft HEAD~2; echo y >> a.txt; git add .; git commit -qm both",
             "amended": "git commit -q --amend -m better",
+            "a cherry-pick that was given up": "git cherry-pick src~1 src || git cherry-pick --abort",
             "still on a branch": "echo x > b.txt; git add .; git commit -qm b; git branch keep; git reset -q --hard HEAD~1",
         })
 

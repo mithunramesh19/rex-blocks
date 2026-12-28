@@ -1,4 +1,4 @@
-# Checks Sonar the same way sonar/README.md tells you to.
+# Checks Sonar the same way sonar/AGENTS.md tells you to.
 name: sonar
 on:
   pull_request:
@@ -22,12 +22,11 @@ jobs:
           submodules: true
       - name: Install Blood
         run: |
-          curl -fsSLO https://raw.githubusercontent.com/anomalyco/blood/v0.0.19/tools/install/install.sh
-          sh install.sh --version 0.0.19
+          curl -fsSLO https://raw.githubusercontent.com/anomalyco/blood/v0.0.25/tools/install/install.sh
+          sh install.sh --version 0.0.25
           echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
       - run: blood check
-      # Without --release, Blood 0.0.19 can fail to link the tests on a clean Ubuntu.
-      - run: blood test sonar --release
+      - run: blood test sonar
       - run: blood build sonar.main -o ./sonar
       # The fake Rex runs here. The two tests that need the real one are skipped.
       - run: python3 check_everything.py -v

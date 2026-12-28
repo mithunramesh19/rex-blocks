@@ -33,6 +33,8 @@ they're already there. Then use them at these points:
 - Keep each pull request to one behavior. Leave unrelated cleanup for another one.
 - Add a test for each behavior you change. Report the commands you ran, their results, and anything you
   couldn't verify.
+- Follow the pull request template: the benefit in one bold sentence, then a picture, then the rest. Leave the
+  walkthrough and the review folded.
 - In the walkthrough, trace one input through the new code to its output. Explain a Lua or Rex idea
   where it first appears.
 - Use made-up conversations in tests. Never commit real transcripts.
@@ -41,15 +43,15 @@ they're already there. Then use them at these points:
 
 ## Working on Sonar
 
-[sonar/README.md](sonar/README.md) says what each file does. After a change in `sonar/`, run these from
-that folder:
+Read [sonar/AGENTS.md](sonar/AGENTS.md) first. It has the exact output, how Sonar works, what each file does,
+and the checks to run after a change.
 
-```sh
-blood check && blood test sonar --release
-blood build sonar.main -o ./sonar && python3 check_everything.py
-```
+Keep each page for its own reader:
 
-`sonar/batatui` is someone else's code, pinned to one commit. Don't edit it.
+- [README.md](README.md) sells Sonar to someone who has never heard of it. No field names, file names or
+  edge cases.
+- [sonar/README.md](sonar/README.md) helps a person set it up and read the screen.
+- [sonar/AGENTS.md](sonar/AGENTS.md) has everything precise, including new report fields and limits.
 
 ## How we work
 
