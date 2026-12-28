@@ -1,0 +1,56 @@
+// One look at the repo: who is working on what, and what there is to notice about it without any tests.
+namespace sonar
+
+/// What earlier looks found, to compare the next one with.
+pub struct Seen {
+    /// What each folder had unfinished.
+    losses: Losses = Losses {}
+    origin: Origin = Origin {}
+    ports: Memory = Memory {}
+    databases: SeenDatabases = SeenDatabases {}
+    /// The latest notices of each kind, to show again if Git can't answer.
+    lost: Vec<Notice> = [], erased: Vec<Notice> = [], filenames: Vec<Notice> = [], copies: Vec<Notice> = []
+}
+
+pub struct Look {
+    repo: Repo
+    agents: Vec<Agent>
+    /// Everything in the repo and the settings that the tests' answer depends on.
+    work: str
+    noticed: Vec<Notice>
+}
+
+/// Reads everyone's work again. `checked` is the `work` that the last check was about, or empty
+/// if there was none or Sonar has had trouble since.
+pub fn look_again(folder: str, scratch: str, checked: str, mut seen: Seen) -> Look needs { std.sys.Process, std.sys.Fs, std.sys.Clock } fails { Trouble } {
+    let repo = open_repo(folder, scratch)?
+    let now = wall_seconds()
+    let agents = find_agents(repo)?
+    let shared = add_panes(repo, mut agents)
+    let folders = agents.clone()
+    ask_origin(repo, mut seen.origin)
+    add_pushed(repo, mut seen.origin, mut agents)
+    // main's own edits aren't tested, but agents working in its folder can still lose them. An
+    // empty snapshot means that Git couldn't save it, and that mustn't stop the check.
+    folders.push(Agent { name: "", folder: repo.folder.clone(), snapshot: take_snapshot(repo, repo.folder, "--update") catch { Trouble { .. } => "" } })
+    // If Git can't answer now, what was noticed earlier still stands.
+    shared = add_mix_ups(repo, mut seen.losses, folders, shared, now) catch { Trouble { .. } => shared.clone() }
+    seen.lost = notice_losses(repo, mut seen.losses, folders, now) catch { Trouble { .. } => seen.lost.clone() }
+    seen.erased = notice_forced_pushes(repo, mut seen.origin, seen.losses, agents) catch { Trouble { .. } => seen.erased.clone() }
+    // Last, because everything above looks at this repo's own folder and main.
+    shared.append_move(join_repos(mut repo, mut agents)?)
+    let work = "${repo.main} ${repo.branch} ${repo.here} ${repo.uncommitted} ${repo.test_command} ${repo.seconds} ${repo.order} ${none_match(repo, seen.origin)} ${std.text.join(["${a.name} ${a.folder} ${a.snapshot} ${a.trouble}" for a in agents], " ")}"
+    // Names can only change with the work, unlike ports.
+    if work != checked {
+        seen.filenames = notice_filenames(repo, agents) catch { Trouble { .. } => seen.filenames.clone() }
+        seen.copies = notice_copies(repo, agents) catch { Trouble { .. } => seen.copies.clone() }
+    }
+    let noticed = seen.lost.clone()
+    noticed.append_cloned(seen.erased)
+    noticed.append_move(shared)
+    noticed.append_cloned(seen.filenames)
+    noticed.append_cloned(seen.copies)
+    noticed.append_move(notice_ports(agents, mut seen.ports))
+    noticed.append_move(notice_databases(agents, mut seen.databases))
+    Look { repo, agents, work, noticed }
+}
