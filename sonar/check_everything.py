@@ -1900,6 +1900,10 @@ sys.exit(code)
             said = lambda: json.loads(rex.rex("block", "call", "-b", first, "program_status"))["records"]
             self.wait_until(lambda: said() and said()[0]["state"] == "blocked", "Sonar never told Rex about the clash")
             self.assertEqual((said()[0]["app"], said()[0]["msg"]), ("sonar", "checkout and pricing break together. search passes."))
+            self.set_tests("sleep 0.5; python3 -m unittest")  # another command, so it scans again
+            self.wait_until(lambda: said()[0].get("progress"), "Sonar never told Rex how far it is")
+            self.assertEqual(said()[0]["state"], "blocked")
+            self.wait_until(lambda: said()[0].get("progress") is None, "the scan never ended")
         rex.press_enter()
         self.wait_until(lambda: "THE TESTS SAY" in rex.screen(), "Enter didn't open the clash")
         self.assertEqual(rex.focused(), first)

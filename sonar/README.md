@@ -76,6 +76,9 @@ by itself, after 30 seconds at first and then less often.
 In Rex, Sonar's tab shows that you're needed when there's a clash, when main fails, or when Sonar can't
 check anyone. One agent failing by itself doesn't do that, because it's normal halfway through a job.
 
+During a scan, the tab shows how far it is. Finding out who breaks it comes last, and has no percentage,
+because nobody knows how long it takes.
+
 ## When main moves on
 
 ![Before, Sonar only says that queue-log fails. After, it says that queue-log passed until master got the merge of rename-getwork. The agent fixes its work, and everything is clear.](demo/main-broke.gif)
