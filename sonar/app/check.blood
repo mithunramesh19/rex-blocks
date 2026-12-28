@@ -186,6 +186,7 @@ priv fn find_problems(repo: Repo, mut report: Report, last: Option<Report>)
     report.scan.tried = []
     name_everyone(repo, mut report, last)?
     find_waiting(repo, mut report, last)?
+    blame_main(repo, mut report, last)?
     find_order(repo, mut report, last)?
 }
 

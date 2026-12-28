@@ -466,3 +466,15 @@ test "a merge order doesn't hide who one agent breaks with" {
     let screen = shown(report, "a", 120, 34)
     for words in [" 1 a ", " ≠ b ", " ≠ c "] { assert screen.contains(words) }
 }
+test "an agent that main broke is told what to read, and isn't said to have failed by itself" {
+    let p = Problem { kind: .Fails, agents: ["checkout"], broken_by: "abc..def", reason: "Passed until main got \"Merge pricing\" (def)." }
+    let report = asked_by("checkout", [p])
+    assert report.summary == "A change to main broke checkout." && report.verdict == .NotReady
+    assert exit_code(report) == 1 && report.next.contains("git log -p --first-parent abc..def")
+    report.agents = [someone("checkout", .Fails), someone("search", .Fails)]
+    report.problems.push(Problem { kind: .Fails, agents: ["search"], reason: "" })
+    conclude(mut report)
+    assert report.summary == "A change to main broke checkout. search fails without anyone else's work."
+    let screen = shown(report, "checkout", 120, 34)
+    assert screen.contains("! broken by main") && screen.contains("! search") && screen.contains("Passed until main got")
+}

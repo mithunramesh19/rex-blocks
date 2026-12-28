@@ -1,0 +1,84 @@
+// Works out whether a change to main broke an agent's work, and which one.
+namespace sonar
+
+/// How an agent's work did on some version of main. Unknown means Sonar has no answer it can trust.
+@derive(Eq, Copy)
+pub enum Fit { Fine, Broken, Unknown }
+
+/// The step that broke it is after `from`, and no later than `to`.
+pub struct Span { pub from: u64, pub to: u64 }
+
+/// Finds which step of main broke an agent's work. The work fits step 0, where the agent started,
+/// and doesn't fit the last one. Nothing here touches Git.
+///
+/// It walks back from now to the newest step that's known to fit. Going forward from the start would
+/// blame a change that was undone since. A step without an answer leaves a gap, and then the span has
+/// more than one step in it.
+///
+/// shortcut: it looks at 100 steps, because each takes Git a moment. If main has moved on further, the
+/// span is wider than it has to be, and still right.
+pub fn find_step(count: u64, fit: u64 -> Fit fails E) -> Span fails E {
+    let span = Span { from: count - 2, to: count - 1 }
+    let gap = false
+    let looks: u64 = 100
+    while span.from > 0 {
+        if looks == 0 { span.from = 0; break }
+        looks -= 1
+        match fit(span.from)? {
+            .Fine => { break }
+            .Broken => { if !gap { span.to = span.from } }
+            .Unknown => { gap = true }
+        }
+        span.from -= 1
+    }
+    span
+}
+
+/// Whether work that conflicts, or that fails, does so on this version of main, going by results Sonar already has.
+priv fn known_fit(then: Repo, agent: Agent) -> Fit needs { std.sys.Process, std.sys.Fs } fails { Trouble } {
+    match combine(then, [agent.snapshot.clone()])? {
+        .Conflict(_) => .Broken
+        // For work that conflicts now, the question is only when that began.
+        .Tree(tree) => if agent.alone == .Conflicts { .Fine } else { match remembered(then, tree) {
+            .Some(old) if old.passed && !old.flaky => .Fine
+            .Some(old) if old.confirmed => .Broken
+            _ => .Unknown
+        } }
+    }
+}
+
+/// Looks for the change to main behind each agent that fails alone or conflicts with main. Tests can
+/// be slow, so it runs them only on the version of main where the agent started: once for each agent,
+/// each time its work changes.
+pub fn blame_main(repo: Repo, mut report: Report, last: Option<Report>)
+    needs { std.sys.Process, std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+    for i in 0..report.problems.len() {
+        let p = report.problems[i].clone()
+        if p.kind != .Fails && p.kind != .Conflicts { continue }
+        for agent in report.agents {
+            if agent.name != p.agents[0] { continue }
+            // What was found so far holds even if Git can't look back, as in a clone without all of main.
+            find_cause(repo, mut report, i, agent.clone(), last) catch {
+                Trouble { message } => { report.problems[i].reason.push(" Sonar couldn't tell whether ${repo.branch} broke it: $message") }
+                std.sys.IoError { kind, path } => fail std.sys.IoError { kind, path }
+            }
+        }
+    }
+}
+
+priv fn find_cause(repo: Repo, mut report: Report, problem: u64, agent: Agent, last: Option<Report>)
+    needs { std.sys.Process, std.sys.Fs, std.sys.Stdio } fails { Trouble, std.sys.IoError } {
+    let steps = steps_of_main(repo, agent.snapshot)?
+    if steps.len() < 2 { return }
+    let then = repo.clone()
+    then.main = steps[0].clone()
+    let conflicts = agent.alone == .Conflicts
+    // Work can't conflict with the version it started from.
+    if !conflicts && try_group(then, report.agents, [agent.name.clone()], meanwhile(report, last), false)?.answer != .Works { return }
+    let span = find_step(steps.len()) { i => then.main = steps[i].clone(); known_fit(then, agent)? }?
+    let title = title_of(repo, steps[span.to])?
+    let count = span.to - span.from
+    let change = if count == 1 { title } else { "one of the $count changes up to $title" }
+    report.problems[problem].broken_by = "${steps[span.from]}..${steps[span.to]}"
+    report.problems[problem].reason = "${if conflicts { "Merged cleanly" } else { "Passed" }} until ${repo.branch} got $change. ${report.problems[problem].reason}"
+}
