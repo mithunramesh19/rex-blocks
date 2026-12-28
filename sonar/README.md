@@ -97,8 +97,9 @@ it.** In the main folder, the exit code is about everyone: 0 only if nothing is 
 | `not_tested_with` | If your work passes: the agents it hasn't been tested with, because they have a problem of their own. You may still clash with them |
 | `verdict` | For everyone: `Clear`, `Clash`, `NotReady`, `MainBroken` or `CouldNotCheck` |
 | `summary` | Everything in a sentence or two |
-| `problems` | Each has a `kind`, the `agents` it's about, a `reason`, and `evidence` (the end of the test output) or `conflict_files`. The kinds are `Clash`, `Conflicts` (with main), `Fails` (alone), `CouldNotCheck` and `Flaky`. No `agents` means it's about main or the computer. If main is flaky, `agents` has main's name |
+| `problems` | Each has a `kind`, the `agents` it's about, a `reason`, and `evidence` (the end of the test output) or `conflict_files`. A clash also has `tried`: each group Sonar tested to find it, with an x for each agent whose work was in, in the order of the report's `agents`. The kinds are `Clash`, `Conflicts` (with main), `Fails` (alone), `CouldNotCheck` and `Flaky`. No `agents` means it's about main or the computer. If main is flaky, `agents` has main's name |
 | `fit` | The agents whose work passes when it's all combined |
+| `scan` | How far this check has got: its `step` (`Main`, `Alone`, `Together`, `Narrowing`, `Finished`) and how many agents are `done` and `passed` alone, `of` those that changed something. While it's narrowing, `tried` has the groups tested so far, with an x for each of `scan.agents` whose work was in |
 | `agents` | Each agent's `folder`, `changed_files`, and how its work does `alone` |
 
 If you're in a clash, read the other agent's changed files in its `folder`. Fix the problem in your

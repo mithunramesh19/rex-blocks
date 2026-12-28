@@ -60,7 +60,7 @@ pub struct Problem {
     pub conflict_files: Vec<str> = []
     /// The end of the test output.
     pub evidence: Vec<str> = []
-    /// How Sonar found who's in a clash. See `Scan.tried`.
+    /// How Sonar found who's in a clash. See `Scan.tried`. The order is that of the report's agents.
     pub tried: Vec<str> = []
 }
 
@@ -75,8 +75,12 @@ pub struct Scan {
     /// How many agents have been tested alone, out of how many that changed something.
     pub done: u64 = 0
     pub of: u64 = 0
+    /// How many of them passed alone.
+    pub passed: u64 = 0
+    /// Everyone in this scan. The report's own agents can still be the last scan's.
+    pub agents: Vec<str> = []
     /// Each group tested while narrowing down a clash, such as "breaks xx..". There's a character for
-    /// each agent, in the report's order, and an x means that its work was in.
+    /// each of `agents`, in order, and an x means that its work was in.
     pub tried: Vec<str> = []
 }
 

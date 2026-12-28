@@ -16,7 +16,7 @@ pub fn send(report: Report) needs { std.sys.Stdio } fails { std.sys.IoError } {
 
 /// A report for when Sonar couldn't check anyone.
 pub fn cannot_check(message: str, evidence: Vec<str>) -> Report {
-    let report = Report { verdict: .CouldNotCheck, summary: "", problems: [Problem { kind: .CouldNotCheck, reason: message.clone(), evidence: evidence.clone() }] }
+    let report = Report { verdict: .CouldNotCheck, summary: "", scan: Scan { step: .Finished }, problems: [Problem { kind: .CouldNotCheck, reason: message.clone(), evidence: evidence.clone() }] }
     conclude(mut report)
     // Sonar may not know yet who's asking, but the advice is the same for everyone.
     report.next = LEAVE_IT.clone()
@@ -128,6 +128,7 @@ priv fn find_problems(repo: Repo, mut report: Report, last: Option<Report>)
         if alone.flaky { note_flaky(mut report, ["$name"], alone) }
         let (state, kind, reason): (Alone, Kind, str) = if alone.answer == .Works {
             report.agents[i].alone = .Passes
+            report.scan.passed += 1
             ready.push(name)
             continue
         } else if alone.answer == .Unknown { (.CouldNotCheck, .CouldNotCheck, alone.reason.clone()) }
@@ -193,6 +194,7 @@ pub fn check(repo: Repo, move agents: Vec<Agent>, last: Option<Report>) -> Repor
     if last is .Some(l) && l.verdict == .Clear {
         report.summary = "Something changed, so Sonar is checking again. Before the change: ${l.summary}"
     }
+    report.scan.agents = [a.name.clone() for a in report.agents]
     for agent in report.agents { if agent.folder == repo.here { report.you = agent.name.clone() } }
     try {
         // Git doesn't list this folder, for example because it was moved. "Clear" would be about the others.
@@ -204,6 +206,7 @@ pub fn check(repo: Repo, move agents: Vec<Agent>, last: Option<Report>) -> Repor
         // What was found before the trouble may be the trouble's fault, so drop it.
         Trouble { message, evidence } => {
             report.problems = [Problem { kind: .CouldNotCheck, reason: message, evidence }]
+            report.scan = Scan {}
             for i in 0..report.agents.len() {
                 if report.agents[i].alone != .NoChanges && report.agents[i].alone != .CouldNotCheck { report.agents[i].alone = .Untested }
             }
@@ -215,9 +218,10 @@ pub fn check(repo: Repo, move agents: Vec<Agent>, last: Option<Report>) -> Repor
         for p in report.problems { if p.kind == kind { sorted.push(p.clone()) } }
     }
     report.problems = sorted
-    // The clash keeps its own list, so agents don't have to read it twice.
+    // The clash and the report have these now, so agents don't have to read them twice.
     report.scan.step = .Finished
     report.scan.tried = []
+    report.scan.agents = []
     report.unchecked = unchecked_sentence(repo.uncommitted).trim().clone()
     conclude(mut report)
     report

@@ -637,6 +637,18 @@ class Shop(InShop):
         self.assertEqual(scans[steps.index("Narrowing")]["tried"], ["breaks xxxx"])
         self.assertEqual(seen[-1]["problems"][0]["tried"], ["breaks xxxx", "works ..xx", "breaks xx..", "works .x..", "works x..."])
 
+    def test_a_new_agent_keeps_the_search_in_line_with_its_names(self):
+        with self.watch() as report:
+            while report()["verdict"] == "Testing":
+                pass
+            self.sh("git worktree add -q -b aaa ../aaa")
+            pathlib.Path(self.shop, "aaa", "aaa.txt").write_text("")
+            while (now := report())["scan"]["step"] != "Narrowing":
+                pass
+        self.assertEqual([a["name"] for a in now["agents"]], ["checkout", "pricing", "search"])  # the last answer
+        self.assertEqual(now["scan"]["agents"], ["aaa", "checkout", "pricing", "search"])
+        self.assertEqual(now["scan"]["tried"][0], "breaks xxxx")
+
     def test_watch_never_gives_an_answer_about_old_files(self):
         self.fix_the_clash()
         self.set_tests("sleep 1; test ! -e broken")
