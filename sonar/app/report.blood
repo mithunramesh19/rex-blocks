@@ -317,7 +317,7 @@ priv fn advice(r: Report) -> str {
     if !rewrite.is_empty() {
         let why = if p.kind == .Conflicts { "Your work and ${r.main} both changed a file that a tool writes, so don't merge it by hand. Commit your work, then" }
             else { "Sonar can't test your work with ${names(others)}'s, because you both changed a file that a tool writes. Don't merge it by hand. Once ${names(others)}'s work is in ${r.main}, commit yours, then" }
-        return "$why run this in your repo's top folder: $rewrite . If you made an update only in that file, make it again. Then run sonar --json again."
+        return "$why run this in your repo's top folder. Git says there's a conflict, and the rest of the command settles it: $rewrite . If you had updated a package without changing any other file, do that update again. Then run sonar --json again."
     }
     if !p.broken_by.is_empty() {
         return "A change to ${r.main} broke your work. Read it with: git log -p --first-parent ${p.broken_by}. Then commit your work, merge ${r.main} into your branch, fix your side, commit that too, and run sonar --json again."

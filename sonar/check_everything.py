@@ -582,7 +582,7 @@ class Shop(InShop):
             self.sh(f"git add . && git commit -qm {agent}", agent)
         self.sh("git merge -q --no-edit a")
         # Now b does exactly what it's told.
-        command = self.sonar("b", code=1)["next"].split("top folder: ")[1].split(" . If")[0]
+        command = self.sonar("b", code=1)["next"].split("settles it: ")[1].split(" . If")[0]
         self.sh(command, "b")
         self.assertEqual(self.sonar("b")["verdict"], "Clear")
         packages = json.loads(pathlib.Path(self.shop, "b/package-lock.json").read_text())["packages"]
