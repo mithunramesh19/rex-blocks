@@ -508,8 +508,7 @@ test "a conflict only in files that a tool writes comes with the way to write th
     // With c the tests fail, and with d another file conflicts. Neither is settled by writing yarn.lock again.
     let mixed = Problem { kind: .Clash, agents: ["a", "b", "c"], center: "a", conflict_files: ["yarn.lock"], evidence: ["FAILED"], reason: "" }
     let other = Problem { kind: .Clash, agents: ["a", "d"], conflict_files: ["app.py"], reason: "" }
-    for problems in [[mixed], [report.problems[0].clone(), other]] {
-        let now = asked_by("a", problems.clone())
+    for now in [asked_by("a", [mixed]), asked_by("a", [report.problems[0].clone(), other])] {
         assert exit_code(now) == 1 && now.next.contains("fix your side")
     }
     let main = Problem { kind: .Conflicts, agents: ["a"], conflict_files: ["yarn.lock"], broken_by: "abc..def", reason: "" }

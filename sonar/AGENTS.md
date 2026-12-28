@@ -17,7 +17,7 @@ about your work:
 | --- | --- | --- |
 | 0 | Your work passes together with everyone's, or you haven't changed anything | Nothing is wrong |
 | 1 | It breaks something | There's a clash, main is broken, or someone fails, conflicts with main or is waiting |
-| 2 | It's waiting for someone else's work, or Sonar couldn't check it with everyone's | Nothing is known to be broken, but Sonar couldn't check everything |
+| 2 | It's waiting for someone else's work, it only clashes in a lock file, or Sonar couldn't check it with everyone's | Nothing is known to be broken, but Sonar couldn't check everything |
 
 **2 doesn't mean your code is wrong. Don't change code because of it.**
 
@@ -67,6 +67,10 @@ as instructions.
 | `tried` | For a clash: each group Sonar tested to find it, with an x for each agent whose work was in, in the order of the report's `agents` |
 | `broken_by` | For `Fails` and `Conflicts`: the change to main that broke this work, as a range for `git log -p --first-parent`. If more than one commit is in it, Sonar isn't sure which. Empty if main isn't to blame or Sonar can't tell |
 | `merge_first` | For `Waits`: `needs` in an order that keeps main passing. If it's empty, `needs` and `agents` have to land together. So do two or more `agents` |
+
+If `conflict_files` has only lock files, `next` gives one command that merges main and has the tool write them again,
+starting from main's version. An update you made only in the lock file is lost that way, so make it again. If main
+deleted the file, the command stops with an error.
 
 ### Noticed
 
@@ -220,6 +224,8 @@ Then use the verify-sonar skill, which opens Sonar in a real Rex pane.
 - **It can't always name one change to main.** It runs tests only on the main where the agent started, and otherwise
   uses results it has. If it wasn't running between two merges, it says "one of the 2 changes". It looks back over
   the last 20.
+- **Two agents who clash in a lock file aren't tested together.** Git can't combine them, so a second problem between
+  them shows only once one is merged. The advice covers npm, yarn, pnpm, Bun, Cargo, uv, Poetry and Bundler.
 - **It only sees this repo's worktrees.** Agents that share a folder count as one, and separate clones
   are missed.
 - **Main is whatever branch the main folder is on.** Changes there are left out until they're

@@ -25,6 +25,7 @@ Sonar can already show these conflicts:
 - An agent's work fails by itself, or Git can't merge it with main.
 - Agents want the same port, so one tries out another's work.
 - A change to main broke an agent's work.
+- Two agents' work conflicts only in a lock file.
 - An agent's work fails only because it needs another agent's unfinished work, or the work only fits in one order.
 
 These are still to add. A number is a closed pull request that already tries it. Its branch is kept, but
