@@ -56,8 +56,9 @@ see the list, make the window wider.
 | `~` grey | It failed once, then passed on the same files. It counts as passing | Nobody yet |
 | `◇` pale | Worth a look, but nothing is proven wrong. A dotted line joins the agents it's about | You decide |
 
-Choose an agent with ↑ and ↓. Enter opens a clash, with both changes side by side, and Enter again goes
-back. In Rex, `o` jumps to the agent's pane. For an agent that isn't in a clash, Enter does that too.
+Choose an agent with ↑ and ↓, or click it. Enter or a second click opens a clash, with both changes side by
+side, and Enter again goes back. In Rex, `o` jumps to the agent's pane. For an agent that isn't in a clash,
+Enter does that too. To select text with the mouse, hold Shift while you drag.
 
 ![Sonar halfway through a scan of 12 agents. The top line says how far it has got. On the right, each row of dots is a group of agents it tested.](demo/scan-steps.png)
 

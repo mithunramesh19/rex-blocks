@@ -2,7 +2,7 @@
 
     blood build sonar.main -o ./sonar && python3 check_everything.py
 """
-import concurrent.futures, contextlib, json, os, pathlib, pty, shutil, signal, socket, subprocess, sys, tempfile, threading, time, unittest
+import concurrent.futures, contextlib, json, os, pathlib, pty, re, shutil, signal, socket, subprocess, sys, tempfile, threading, time, unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SONAR = HERE + "/sonar"
@@ -43,6 +43,9 @@ class RealRex:
 
     def press(self, key):
         self.rex("send-key", "-b", self.first, key.decode())
+
+    def click(self, column, row):
+        self.rex("send", "-b", self.first, f"\x1b[<0;{column};{row}M\x1b[<0;{column};{row}m")
 
     def close_sonar(self):
         self.rex("block", "close", self.first)
@@ -1907,6 +1910,45 @@ sys.exit(code)
     @unittest.skipUnless(shutil.which("rex"), "rex isn't installed")
     def test_reads_panes_and_opens_one_with_the_real_rex(self):
         self.check_panes(RealRex(self))
+
+    def test_a_second_click_on_an_agent_opens_its_clash(self):
+        rex = FakeRex(self)
+        self.env = rex.env
+        rex.start_sonar()
+        self.wait_until(lambda: "CLASH" in rex.screen(), "the screen never showed the clash")
+        # The list is on the right. Clicking every row means this doesn't depend on the layout.
+        def click(row): rex.press(b"\x1b[<0;80;%dM\x1b[<0;80;%dm" % (row, row))
+        for row in range(1, 41):
+            click(row)
+            time.sleep(0.1)  # long enough to be drawn
+            self.assertNotIn("THE TESTS SAY", rex.screen(), "one click opened the clash")
+            click(row)
+            time.sleep(0.1)
+            if "THE TESTS SAY" in rex.screen():
+                break
+        else:
+            self.fail("a second click didn't open the clash")
+        rex.close_sonar()
+
+    @unittest.skipUnless(shutil.which("rex"), "rex isn't installed")
+    def test_a_second_click_opens_the_same_clash_although_the_list_has_moved(self):
+        for name in ("red", "blue"):
+            self.sh(f"git worktree add -q -b {name} ../{name} && echo {name} > ../{name}/paint.txt")
+        rex = RealRex(self)
+        self.env = rex.env
+        rex.open(self.shop + "/main")
+        rex.rex("block", "call", "-b", rex.first, "resize", '{"columns":130,"rows":40}')
+        rex.start_sonar()
+        self.wait_until(lambda: "2 clashes named" in rex.screen(), "the screen never showed both clashes")
+        # Only the first clash is open. Choosing the second closes it, so the second moves up.
+        row, line = [(i, l) for i, l in enumerate(rex.screen().split("\n"), 1) if re.search(r"✕ \w+ and \w+", l)][-1]
+        heading = re.search(r"✕ \w+ and \w+", line)
+        rex.click(heading.start() + 3, row)
+        self.wait_until(lambda: heading[0] not in rex.screen().split("\n")[row - 1], "the list didn't move")
+        rex.click(heading.start() + 3, row)
+        self.wait_until(lambda: "Enter back" in rex.screen(), "a second click didn't open the clash")
+        self.assertIn(heading[0], rex.screen())
+        rex.close_sonar()
 
     def test_enter_never_opens_a_pane_you_did_not_choose(self):
         rex = FakeRex(self)
