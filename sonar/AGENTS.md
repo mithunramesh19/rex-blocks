@@ -286,8 +286,8 @@ worktree replaces the old one, and deleting the worktree removes it. If you make
 path, the old plan can stay up until the next agent there shares its own. Agents that share a folder overwrite
 each other's plan.
 
-Its `check` answers with your `problems`, `fit` and `next` from the last report, and `seconds_ago`. For
-[wait.py](plans-block/wait.py) it adds what that answer depends on:
+Its `check` answers with your `problems`, `fit` and `next` from the last report, and `seconds_ago`. `note`
+says that the answer can be old. For [wait.py](plans-block/wait.py) it adds what that answer depends on:
 
 | Field | Meaning |
 | --- | --- |
@@ -298,6 +298,9 @@ Its `check` answers with your `problems`, `fit` and `next` from the last report,
 wait.py asks every 2 seconds until all of that is still the case. If your work fits, it doesn't compare the files of
 those it fits with. Its exit codes are those that `sonar --json` would give for the same files, and 2 if there's no
 answer in time.
+
+Where the advice from `sonar --json` says to run that again, `next` names the command that gave the answer. If you may
+only clash with others who have a problem to fix first, wait.py says that you can stop.
 
 ## Change it
 
