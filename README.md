@@ -145,3 +145,7 @@ Sonar is written in [Blood](https://github.com/anomalyco/blood) and drawn with
 | Build on Sonar, or change it | [sonar/AGENTS.md](sonar/AGENTS.md) |
 | See where this is going | [VISION.md](VISION.md) |
 | See how we review changes | [CONTRIBUTING.md](CONTRIBUTING.md) |
+
+## License
+
+Sonar is free to use, change and share under the [MIT license](LICENSE).
