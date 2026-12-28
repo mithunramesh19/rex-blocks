@@ -89,14 +89,29 @@ priv fn draw_against_many(mut canvas: batatui.Canvas, report: Report, p: Problem
     " ${short_name(p.center)} against ${p.agents.len() - 1} "
 }
 
-/// Writes text centered on a point of the sonar, `below` rows further down.
-priv fn write_at(canvas: batatui.Canvas, p: batatui.Point, below: u64, words: str, style: batatui.Style, mut b: batatui.Buffer) {
+/// Where `words` go when centered on a point of the sonar, `below` rows further down.
+priv fn place_at(canvas: batatui.Canvas, p: batatui.Point, below: u64, words: str) -> batatui.Rect {
     // The canvas counts Braille dots, which are 2 across and 4 down in each character.
-    let .Some(dot) = canvas.project(p) else { return }
+    let .Some(dot) = canvas.project(p) else { return batatui.rect(0, 0, 0, 0) }
     let area = canvas.area
     let wide = batatui.min(batatui.width(words), area.w)
     let left = batatui.min(batatui.sub(dot.0 / 2, wide / 2), area.w - wide)
-    let _ = b.write(batatui.rect(area.x + left, area.y + dot.1 / 4 + below, wide, 1).intersection(area), words, style)
+    batatui.rect(area.x + left, area.y + dot.1 / 4 + below, wide, 1).intersection(area)
+}
+
+priv fn write_at(canvas: batatui.Canvas, p: batatui.Point, below: u64, words: str, style: batatui.Style, mut b: batatui.Buffer) {
+    let _ = b.write(place_at(canvas, p, below, words), words, style)
+}
+
+/// The free place nearest to `wanted`, looking up to three rows up or down.
+priv fn free_place(wanted: batatui.Rect, taken: Vec<batatui.Rect>, area: batatui.Rect) -> Option<batatui.Rect> {
+    for away in 0..=3u64 { for up in [false, true] {
+        if up && wanted.y < area.y + away { continue }
+        let r = batatui.rect(wanted.x, if up { wanted.y - away } else { wanted.y + away }, wanted.w, wanted.h)
+        if r.bottom() > area.bottom() { continue }
+        if ![t.intersection(r).empty() for t in taken].contains(false) { return .Some(r) }
+    } }
+    .None
 }
 
 /// Keeps both ends of a long name, which usually tell it apart. The JSON has the whole name.
@@ -180,16 +195,17 @@ priv fn draw_sonar(report: Report, selected: str, tick: u64, area: batatui.Rect,
         labels.push((center, groups, " break as a group of ${clashing.len()} ", BAD))
     }
     canvas.layer(mut b)
-    // On a crowded sonar there's no room for a label on every pair's line.
-    for (place, words) in notes {
-        if count <= ROOM_FOR_NAMES && !words.is_empty() { write_at(canvas, place, 0, " $words ", batatui.Style { fg: DEEP, bg: NOTED }, mut b) }
-    }
-    for (place, below, words, color) in labels {
-        if count <= ROOM_FOR_NAMES || below > 0 { write_at(canvas, place, below, words, batatui.Style { fg: DEEP, bg: color, add: batatui.BOLD }, mut b) }
-    }
-    write_at(canvas, center, 0, " ${report.main} ", bold(if report.verdict == .MainBroken { BAD } else { PLAIN }), mut b)
-    // Plain marks go first and clashing agents last, so that nothing covers their names.
-    for layer in 0..3u64 { for i in 0..count {
+    let middle = " ${report.main} "
+    write_at(canvas, center, 0, middle, bold(if report.verdict == .MainBroken { BAD } else { PLAIN }), mut b)
+    // Each piece of text takes its place in turn, and later ones move up or down to stay clear of it.
+    // So the chosen agent goes first, then the clashing ones, and plain marks go last.
+    let taken: Vec<batatui.Rect> = [place_at(canvas, center, 0, middle)]
+    // A group's label sits under main and doesn't move, so names must keep clear of it.
+    for (place, below, words, color) in labels { if below > 0 {
+        write_at(canvas, place, below, words, batatui.Style { fg: DEEP, bg: color, add: batatui.BOLD }, mut b)
+        taken.push(place_at(canvas, place, below, words))
+    } }
+    for layer in 0..4u64 { for i in 0..count {
         let agent = report.agents[i]
         let problem = problem_of(report, agent.name)
         let (words, color) = alone_look(agent.alone)
@@ -201,11 +217,46 @@ priv fn draw_sonar(report: Report, selected: str, tick: u64, area: batatui.Rect,
         if report.testing.contains(agent.name) { icon = "◌"; color = WAIT }
         let chosen = agent.name == selected
         let named = count <= ROOM_FOR_NAMES || chosen || agent.status == "blocked" || (problem is .Some(p) && p.kind != .Flaky) || is_noticed(report, agent.name)
-        if layer != (if problem is .Some(p) && p.kind == .Clash { 2 } else if named { 1 } else { 0 }) { continue }
+        if layer != (if chosen { 0 } else if problem is .Some(p) && p.kind == .Clash { 1 } else if named { 2 } else { 3 }) { continue }
         let style = if chosen { batatui.Style { fg: DEEP, bg: color, add: batatui.BOLD } } else { bold(color) }
-        write_at(canvas, places[i], 0, if named { " $icon ${short_name(agent.name)} " } else { "$icon" }, style, mut b)
-        if agent.status == "blocked" { write_at(canvas, places[i], 1, " needs you ", bold(WAIT), mut b) }
+        let waits = agent.status == "blocked"
+        let name = " $icon ${short_name(agent.name)} "
+        let wanted = place_at(canvas, places[i], 0, if named { name } else { "$icon" })
+        if waits {
+            // "needs you" goes under the name, and can be wider.
+            let more = batatui.sub(11, wanted.w)
+            wanted.x = batatui.max(canvas.area.x, batatui.sub(wanted.x, more / 2))
+            wanted.w += more
+            wanted.h = 2
+        }
+        // Without a free place there's only a mark, or nothing if that's covered too. The list beside
+        // the sonar has everyone.
+        let place = free_place(wanted, taken, canvas.area)
+        if named && place is .Some(r) {
+            let wide = batatui.width(name)
+            let _ = b.write(batatui.rect(r.x + batatui.sub(r.w, wide) / 2, r.y, wide, 1), name, style)
+            if waits { let _ = b.write(batatui.rect(r.x + batatui.sub(r.w, 11) / 2, r.y + 1, 11, 1), " needs you ", bold(WAIT)) }
+            taken.push(r)
+        } else {
+            let r = place_at(canvas, places[i], 0, "$icon")
+            if ![t.intersection(r).empty() for t in taken].contains(false) { let _ = b.write(r, icon, style) }
+        }
     } }
+    // The labels of lines go last, because a line already says what it is about.
+    // On a crowded sonar there's no room for them.
+    let last: Vec<(batatui.Point, str, batatui.Style)> = []
+    for (place, below, words, color) in labels { if below == 0 { last.push((place, words.clone(), batatui.Style { fg: DEEP, bg: color, add: batatui.BOLD })) } }
+    for (place, words) in notes { if !words.is_empty() { last.push((place, " $words ", batatui.Style { fg: DEEP, bg: NOTED })) } }
+    for (place, words, style) in last {
+        if count > ROOM_FOR_NAMES { continue }
+        // An empty row above and below, or it would look like part of someone else's name.
+        let wanted = place_at(canvas, place, 0, words)
+        let roomy = batatui.rect(wanted.x, batatui.sub(wanted.y, 1), wanted.w, 3)
+        if free_place(roomy, taken, canvas.area) is .Some(r) {
+            let _ = b.write(batatui.rect(r.x, r.y + 1, r.w, 1), words, style)
+            taken.push(r)
+        }
+    }
 }
 
 /// Writes wrapped text at the top of `area` and gives back the space left under it.
