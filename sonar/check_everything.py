@@ -4,7 +4,7 @@
 
 PART=1/3 runs the first third, so that several computers can share the work.
 """
-import concurrent.futures, contextlib, json, os, pathlib, pty, re, shutil, signal, socket, subprocess, sys, tempfile, threading, time, unittest
+import concurrent.futures, contextlib, json, os, pathlib, pty, re, shutil, signal, socket, subprocess, sys, tempfile, threading, time, unittest, unittest.mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SONAR = HERE + "/sonar"
@@ -2668,6 +2668,7 @@ def {name}(items, limit):
         self.assertEqual([(c["agent"], c["file"]) for c in report["problems"][0]["changes"]], [("pricing", "main/api.py"), ("web:cart", "web/test_web.py")])
         self.assertIn("KeyError", str(report["problems"][0]["evidence"]))
         self.assertEqual((report["main"], report["repo"]), ("main", "main"))
+        self.assertEqual(report["main_commit"], self.sh("git rev-parse HEAD").strip())  # wait.py compares them
         # The same answer for the agent, and nothing is left in either repo's files.
         self.assertEqual(self.sonar("pricing", code=1)["you"], "pricing")
         self.assertEqual(self.sh("git status --porcelain", "web") + self.sh("git status --porcelain"), "")
@@ -3307,6 +3308,94 @@ class Plans(InShop):
             os.kill(server, signal.SIGCONT)
         self.assertEqual(self.status_line("pricing")[1], "◌ Sonar: no scan of this folder")
 
+    def wait_for_sonar(self, agent, seconds):
+        command = [sys.executable, HERE + "/plans-block/wait.py", str(seconds)]
+        done = subprocess.run(command, cwd=f"{self.shop}/{agent}", env={**self.env, "REX_SESSION": "shop"}, capture_output=True, text=True)
+        self.assertEqual(done.stderr, "")
+        return done.returncode, json.loads(done.stdout)
+
+    def test_an_agent_can_wait_for_the_answer_about_its_latest_files(self):
+        code, answer = self.wait_for_sonar("pricing", 0)
+        self.assertEqual((code, "problems" in answer), (2, False))
+        self.rex.start_sonar()
+        code, answer = self.wait_for_sonar("pricing", 60)
+        self.assertEqual((code, answer["problems"][0]["agents"]), (1, ["checkout", "pricing"]))
+        self.sonar("search", self.wait_for_sonar("search", 60)[0])  # gives the same code: 2, as checkout and pricing come first
+        # The block still has the old answer at this point.
+        self.fix_the_clash()
+        self.assertEqual(self.plan("pricing", None, "check")["problems"][0]["kind"], "Clash")
+        for agent in "checkout", "pricing":
+            code, answer = self.wait_for_sonar(agent, 60)
+            self.assertEqual((code, answer["problems"]), (0, []), agent)
+        # Nobody scans this file, so the last answer isn't about this work any more.
+        staged = self.sh("git -C ../search status --porcelain")
+        self.rex.close_sonar()
+        self.assertEqual(self.wait_for_sonar("search", 0)[0], 0)
+        self.assertEqual(self.sh("git -C ../search status --porcelain"), staged)
+        # None of these are in the last answer: a file that Git doesn't know yet, a commit, and a change to main.
+        for change, undo, agent in (
+            ("echo 'x = 1' > new.py", "rm new.py", "search"),
+            ("git commit -qam Same", "git reset -q --soft HEAD^", "search"),
+            ("git commit -q --allow-empty -m Next", "git reset -q --soft HEAD^", "main"),
+        ):
+            self.sh(change, agent)
+            code, answer = self.wait_for_sonar("search", 0)
+            self.assertEqual((code, "problems" in answer), (2, False), change)
+            self.sh(undo, agent)
+            self.assertEqual(self.wait_for_sonar("search", 0)[0], 0, undo)
+
+    def test_waiting_gives_the_same_code_as_sonar(self):
+        self.edit("search", "test_shop.py", "13", "14")  # fails by itself
+        self.sh("git worktree add -q -b idle ../idle main")
+        self.rex.start_sonar()
+        for agent, code in ("search", 1), ("checkout", 1), ("idle", 0):
+            self.assertEqual(self.wait_for_sonar(agent, 60)[0], code, agent)
+            self.sonar(agent, code)
+        # A lock file that both changed says nothing about their code.
+        for agent in "checkout", "pricing":
+            self.sh("git reset -q --hard")
+            pathlib.Path(self.shop, agent, "package-lock.json").write_text(agent)
+        self.assertEqual(self.wait_for_sonar("checkout", 60)[0], 2)
+        self.sonar("checkout", 2)
+        self.edit("main", "prices.py", "9", "nothing")
+        self.sh("git commit -qam 'Break main'")
+        self.assertEqual(self.wait_for_sonar("checkout", 60)[0], 2)
+        self.sonar("checkout", 2)
+        self.rex.close_sonar()
+
+    def test_waiting_does_not_trust_a_scan_that_could_not_read_the_folder(self):
+        self.sh("git init -q nested", "search")  # Git can't add a repo without commits
+        self.rex.start_sonar()
+        code, answer = self.wait_for_sonar("search", 60)
+        self.assertEqual((code, [p["kind"] for p in answer["problems"]]), (2, ["CouldNotCheck"]))
+        self.rex.close_sonar()
+        self.sh("rm -rf nested", "search")
+        self.assertNotIn("problems", self.wait_for_sonar("search", 0)[1])
+
+    def test_waiting_ends_at_once_in_the_main_folder_or_without_rex(self):
+        self.assertIn("This is the main folder", self.wait_for_sonar("main", 60)[1]["next"])
+        os.makedirs(self.root + "/bin")
+        os.symlink(shutil.which("git"), self.root + "/bin/git")
+        with unittest.mock.patch.dict(self.env, PATH=self.root + "/bin"):
+            code, answer = self.wait_for_sonar("pricing", 60)
+        self.assertEqual(code, 2)
+        self.assertIn("wait.py stopped", answer["next"])
+
+    def test_waiting_works_in_a_clash_with_a_pushed_branch(self):
+        Shop.second_computer(self)
+        self.sh("git config sonar.branches 'claude/*'")
+        self.rex.start_sonar()
+        code, answer = self.wait_for_sonar("pricing", 60)
+        self.assertEqual((code, sorted(answer["problems"][0]["agents"])), (1, ["origin/claude/checkout", "pricing"]))
+        self.rex.close_sonar()
+
+    def test_waiting_ends_at_once_without_the_block(self):
+        blocks = json.loads(self.rex.rex("block", "ls", "-s", "shop", "--json"))["blocks"]
+        self.rex.rex("block", "close", next(b["block_id"] for b in blocks if b["block_id"] != self.rex.first))
+        code, answer = self.wait_for_sonar("pricing", 60)
+        self.assertEqual(code, 2)
+        self.assertIn("The plans block didn't answer", answer["next"])
+
     def test_a_clash_is_told_early_and_not_again_when_someone_else_saves(self):
         # checkout breaks with pricing and with search. blue and red fit, so there's more to test after the proof.
         for name in ("blue", "red"):
@@ -3321,6 +3410,10 @@ class Plans(InShop):
         self.rex.start_sonar()
         self.wait_until(lambda: self.plan("checkout", None, "check").get("problems"), "the block never heard", 30)
         self.assertIn("looking further", self.rex.screen())
+        # One of these isn't named yet, so its answer has to wait for the end of the scan.
+        with concurrent.futures.ThreadPoolExecutor() as pool:
+            codes = list(pool.map(lambda agent: self.wait_for_sonar(agent, 30)[0], ("pricing", "search")))
+        self.assertEqual(codes, [1, 1])
         final = ["checkout", "pricing", "search"]
         self.wait_until(lambda: self.plan("search", None, "check")["problems"][:1] and self.plan("search", None, "check")["problems"][0]["agents"] == final, "no final answer", 30)
         before = self.plan("checkout", None, "check")["seconds_ago"]
