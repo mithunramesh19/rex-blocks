@@ -418,6 +418,137 @@ class Shop(InShop):
         self.assertEqual((report["verdict"], report["problems"][0]["conflict_files"]), ("NotReady", ["search.py"]))
         self.assertIn("Git can't combine search with main", report["summary"])
 
+    def broken_by(self):
+        """The titles of the changes to main that each agent's trouble is blamed on, newest first."""
+        report = self.sonar(code=1)
+        return {p["agents"][0]: self.sh(f"git log --first-parent --format=%s {p['broken_by']}").splitlines()
+                for p in report["problems"] if p["broken_by"]}
+
+    def commit(self, message, file="note", text="", agent="main"):
+        pathlib.Path(self.shop, agent, file).write_text(text or message)
+        self.sh(f"git add .; git commit -qm '{message}'", agent)
+
+    def merge_pricing(self):
+        self.commit("Count in cents", "cents", agent="pricing")
+        self.sh("git merge -q --no-ff -m 'Merge pricing' pricing")
+
+    def test_says_which_merge_broke_an_agent(self):
+        self.merge_pricing()
+        self.assertEqual(self.broken_by(), {"checkout": ["Merge pricing"]})
+        report = self.sonar("checkout", code=1)
+        merge = self.sh("git log -1 --format='\"%s\" (%h)'").strip()
+        self.assertIn(f"Passed until main got {merge}.", report["problems"][0]["reason"])
+        self.assertIn("A change to main broke checkout.", report["summary"])
+        # The command it's told to run shows what happened.
+        command = report["next"].split("Read it with: ")[1].split(". Then")[0]
+        self.assertIn("Merge pricing", self.sh(command, "checkout"))
+        # Doing what it says fixes it.
+        self.sh("git add . && git commit -qm Receipts && git merge -q --no-edit main", "checkout")
+        self.edit("checkout", "checkout.py", "import total", "import total_cents")
+        self.edit("checkout", "checkout.py", "{total(items)}", "{total_cents(items) // 100}")
+        self.assertEqual(self.sonar()["verdict"], "Clear")
+
+    def test_names_one_change_only_when_it_is_sure(self):
+        runs = pathlib.Path(self.root, "runs")
+        self.set_tests(f"echo run >> {runs}; python3 -m unittest")
+        # main breaks and is fixed again before the change that really broke checkout.
+        self.commit("Break main", "test_new.py", "oops(")
+        self.commit("Fix main", "test_new.py", "# Nothing to test yet.")
+        self.merge_pricing()
+        self.assertEqual(self.broken_by(), {"checkout": ["Merge pricing", "Fix main", "Break main"]})
+        self.assertIn("one of the 3 changes up to", self.sonar(code=1)["problems"][0]["reason"])
+        # main; search; checkout twice, then main again; checkout with search, that twice more to be
+        # sure, then main again; and checkout where it started. The second look adds none.
+        self.assertEqual(len(runs.read_text().split()), 10)
+
+    def test_names_the_change_if_it_saw_the_work_pass_before_it(self):
+        self.commit("First")
+        self.commit("Second")
+        self.sonar(code=1)
+        self.merge_pricing()
+        self.assertEqual(self.broken_by(), {"checkout": ["Merge pricing"]})
+        self.commit("Third")
+        self.assertEqual(self.broken_by(), {"checkout": ["Merge pricing"]})
+
+    def test_does_not_blame_a_change_that_was_undone(self):
+        self.merge_pricing()
+        self.sonar(code=1)
+        # Sonar never sees main while the merge is undone, so it can't rule that part out.
+        self.sh("git revert -m 1 --no-commit HEAD")
+        self.commit("Undo pricing")
+        self.sh("git revert --no-commit HEAD")
+        self.commit("Bring pricing back")
+        self.assertEqual(self.broken_by(), {"checkout": ["Bring pricing back", "Undo pricing", "Merge pricing"]})
+
+    def test_says_which_change_an_agent_conflicts_with(self):
+        self.fix_the_clash()
+        self.commit("First")
+        self.edit("main", "search.py", "if word in name", "if word in name.lower()")
+        self.sh("git commit -qam 'Search in lower case'")
+        self.commit("Last")
+        self.assertEqual(self.broken_by(), {"search": ["Search in lower case"]})
+        self.assertIn("Merged cleanly until main got", self.sonar(code=1)["problems"][0]["reason"])
+
+    def test_does_not_blame_main_for_work_that_never_passed(self):
+        self.fix_the_clash()
+        self.edit("search", "search.py", "word.lower()", "word.upper()")
+        self.commit("First")
+        self.assertEqual(self.broken_by(), {})
+        self.assertIn("search fails without anyone else's work.", self.sonar(code=1)["summary"])
+
+    def test_a_shaky_result_does_not_make_it_sure_about_a_change(self):
+        """On an older main, checkout failed once and nobody repeated it, or it failed and then passed."""
+        self.fix_the_clash()
+        self.set_tests("test ! -f checkout.py || test ! -f stop")
+        for shaky in ({"passed": False, "code": 1}, {"passed": True, "flaky": True}):
+            with self.subTest(shaky=shaky):
+                self.commit("First", "first", str(shaky))
+                self.sonar()
+                for file in pathlib.Path(self.shop, "main/.git/sonar").glob("*.json"):
+                    files = self.sh(f"git ls-tree --name-only {file.stem}").split()
+                    if "checkout.py" in files and "first" in files:
+                        file.write_text(json.dumps({**json.loads(file.read_text()), "confirmed": False, **shaky}))
+                self.commit("Stop", "stop")
+                self.assertEqual(self.broken_by()["checkout"], ["Stop", "First"])
+                self.sh("git reset -q --hard HEAD~2")
+
+    def test_an_old_conflict_is_not_the_change_that_broke_the_tests(self):
+        self.use_marker_agents("a")
+        self.commit("Start", "f", "one\n")
+        self.sh("git merge -q --ff-only main", "a")
+        pathlib.Path(self.shop, "a/f").write_text("two\n")
+        self.set_tests("test ! -f a || test ! -f stop")
+        self.commit("Reword f", "f", "three\n")
+        pathlib.Path(self.shop, "main/f").write_text("one\n")
+        self.commit("Put f back and stop", "stop")
+        self.assertEqual(self.broken_by(), {"a": ["Put f back and stop", "Reword f"]})
+
+    def test_does_not_blame_main_for_work_that_was_flaky_before(self):
+        self.use_marker_agents("a")
+        self.fail_runs(2)  # main passes, then a fails and passes
+        self.assertEqual(self.kinds(self.sonar()), [("Flaky", ["a"])])
+        self.commit("Edit the notes", "notes")
+        runs = len(pathlib.Path(self.root, "count").read_text().split())
+        # Next main passes and a fails twice. That's a new command, so carry the old results over.
+        self.fail_runs(2, runs + 2, runs + 3)
+        command = self.sh("git config sonar.test").strip()
+        for file in pathlib.Path(self.shop, "main/.git/sonar").glob("*.json"):
+            file.write_text(json.dumps({**json.loads(file.read_text()), "test_command": command}))
+        report = self.sonar(code=1)
+        self.assertEqual([(p["kind"], p["broken_by"]) for p in report["problems"]], [("Fails", "")])
+
+    def test_keeps_the_verdict_when_it_cannot_look_back(self):
+        self.merge_pricing()
+        # A git that can't list main's history, as in a clone that is missing part of it.
+        fake = pathlib.Path(self.root, "bin/git")
+        fake.parent.mkdir(exist_ok=True)
+        fake.write_text(f'#!/bin/sh\ncase "$*" in *--first-parent*) echo "history is missing" >&2; exit 1;; esac\nexec {shutil.which("git")} "$@"\n')
+        fake.chmod(0o755)
+        self.env["PATH"] = f"{fake.parent}:{self.env['PATH']}"
+        report = self.sonar(code=1)
+        self.assertEqual(self.kinds(report), [("Fails", ["checkout"])])
+        self.assertIn("couldn't tell whether main broke it", report["problems"][0]["reason"])
+
     def test_tells_apart_agents_whose_folders_share_a_name(self):
         self.sh("git worktree add -q --detach ../x/shop; git worktree add -q --detach ../y/shop")
         self.fix_the_clash()
