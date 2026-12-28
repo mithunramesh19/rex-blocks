@@ -1,0 +1,23 @@
+// Works out who else one agent breaks with. Nothing here touches Git, Rex or the disk, so
+// against_many_tests.blood can try every possible case.
+namespace sonar
+
+/// Everyone in `others` whose work breaks with `one`'s when only those two are combined.
+///
+/// `breaks` answers "does main plus this group's work break?". The others must work together
+/// without `one`. Someone who only breaks with it as part of a larger group isn't named.
+pub fn who_else(one: str, others: Vec<str>, breaks: Vec<str> -> bool fails E) -> Vec<str> fails E {
+    let found: Vec<str> = []
+    let rest = others.clone()
+    while !rest.is_empty() {
+        let everyone: Vec<str> = ["$one"]
+        for name in rest { everyone.push(name.clone()) }
+        if !breaks(everyone)? { break }
+        let clash = [name.clone() for name in smallest_clash(everyone, breaks)? if name != one]
+        if clash.is_empty() { break }
+        if clash.len() == 1 { found.push(clash[0].clone()) }
+        // Setting one of them aside ends this clash, so any other shows up next time around.
+        rest = [name.clone() for name in rest if name != clash[0]]
+    }
+    move found
+}

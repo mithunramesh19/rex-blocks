@@ -8,7 +8,7 @@ agent’s code relies on.
 
 Sonar runs your tests against the combined work **while the agents are still editing**. In
 [Rex](https://www.superlogical.com/rex), you can see which agents clash, read the failing test,
-and press Enter to jump to the selected agent’s pane.
+press Enter to see both changes side by side, and `o` to jump to the selected agent’s pane.
 
 ![Sonar draws a red line between the two agents whose changes fail together. The third stays clear. After the fix, all three pass.](sonar/demo/sonar.gif)
 

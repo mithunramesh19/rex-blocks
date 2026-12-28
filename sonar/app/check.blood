@@ -16,7 +16,7 @@ pub fn send(report: Report) needs { std.sys.Stdio } fails { std.sys.IoError } {
 
 /// A report for when Sonar couldn't check anyone.
 pub fn cannot_check(message: str, evidence: Vec<str>) -> Report {
-    let report = Report { verdict: .CouldNotCheck, summary: "", problems: [Problem { kind: .CouldNotCheck, reason: message.clone(), evidence: evidence.clone() }] }
+    let report = Report { verdict: .CouldNotCheck, summary: "", scan: Scan { step: .Finished }, problems: [Problem { kind: .CouldNotCheck, reason: message.clone(), evidence: evidence.clone() }] }
     conclude(mut report)
     // Sonar may not know yet who's asking, but the advice is the same for everyone.
     report.next = LEAVE_IT.clone()
@@ -85,10 +85,24 @@ priv fn try_group(repo: Repo, agents: Vec<Agent>, group: Vec<str>, last: Option<
 }
 
 /// What to show while tests run: the last answer if it found a problem, or else what's been found
-/// so far. An old "all clear" isn't shown, because someone could take it for the new answer.
+/// so far. An old "all clear" isn't shown, because someone could take it for the new answer. The
+/// steps are always this scan's.
 priv fn meanwhile(report: Report, last: Option<Report>) -> Option<Report> {
-    if last is .Some(l) && (l.verdict == .Testing || l.verdict == .Clear) { return .Some(report.clone()) }
-    last.clone()
+    let .Some(shown) = last.clone() else { return .None }
+    if shown.verdict == .Testing || shown.verdict == .Clear { shown = report.clone() }
+    shown.scan = report.scan.clone()
+    .Some(shown)
+}
+
+/// Notes who was in a test run and how it went, once. See `Scan.tried`.
+priv fn note_try(mut report: Report, group: Vec<str>, breaks: bool) {
+    let line = try_line(report, group, breaks)
+    if !report.scan.tried.contains(line) { report.scan.tried.push(line) }
+}
+
+priv fn try_line(report: Report, group: Vec<str>, breaks: bool) -> str {
+    let who = std.text.join([if group.contains(a.name) { "x" } else { "." } for a in report.agents], "")
+    "${if breaks { "breaks" } else { "works" }} $who"
 }
 
 /// Checks main, then each agent alone, then everyone who passed alone together. While that last
@@ -104,9 +118,12 @@ priv fn find_problems(repo: Repo, mut report: Report, last: Option<Report>)
         return
     }
     let ready: Vec<str> = []
+    report.scan.step = .Alone
+    report.scan.of = [a.name.clone() for a in report.agents if a.alone != .NoChanges].len()
     for i in 0..report.agents.len() {
         let name = report.agents[i].name.clone()
         if report.agents[i].alone == .NoChanges { continue }
+        defer { report.scan.done += 1 }
         if report.agents[i].alone == .CouldNotCheck {
             report.problems.push(Problem { kind: .CouldNotCheck, agents: [name], reason: "Sonar can't read this folder. ${report.agents[i].trouble}" })
             continue
@@ -115,6 +132,7 @@ priv fn find_problems(repo: Repo, mut report: Report, last: Option<Report>)
         if alone.flaky { note_flaky(mut report, ["$name"], alone) }
         let (state, kind, reason): (Alone, Kind, str) = if alone.answer == .Works {
             report.agents[i].alone = .Passes
+            report.scan.passed += 1
             ready.push(name)
             continue
         } else if alone.answer == .Unknown { (.CouldNotCheck, .CouldNotCheck, alone.reason.clone()) }
@@ -124,6 +142,8 @@ priv fn find_problems(repo: Repo, mut report: Report, last: Option<Report>)
         report.problems.push(Problem { kind, agents: [name], reason, conflict_files: alone.conflict_files.clone(), evidence: alone.evidence.clone() })
     }
     while ready.len() > 1 {
+        report.scan.step = .Together
+        report.scan.tried = []
         let together = try_group(repo, report.agents, ready, meanwhile(report, last), true)?
         if together.flaky { note_flaky(mut report, ready, together) }
         if together.answer == .Works { break }
@@ -132,12 +152,14 @@ priv fn find_problems(repo: Repo, mut report: Report, last: Option<Report>)
                 reason: "${together.reason} Each one finishes alone." })
             return
         }
+        report.scan.step = .Narrowing
+        note_try(mut report, ready, true)
         // One step without an answer would make the search blame someone it shouldn't.
         let stuck = false
         let clash = smallest_clash(ready) { group =>
             if stuck { false } else {
                 let answer = try_group(repo, report.agents, group, meanwhile(report, last), false)?.answer
-                if answer == .Unknown { stuck = true }
+                if answer == .Unknown { stuck = true } else { note_try(mut report, group, answer == .Breaks) }
                 answer == .Breaks
             }
         }?
@@ -154,10 +176,100 @@ priv fn find_problems(repo: Repo, mut report: Report, last: Option<Report>)
         }
         let reason = if proof.conflict_files.is_empty() { "Each passes alone, but they ${how_they_break(clash.len())}, twice in a row." }
             else { "Git can't combine them because of ${names(proof.conflict_files)}." }
-        report.problems.push(Problem { kind: .Clash, agents: clash.clone(), reason, conflict_files: proof.conflict_files.clone(), evidence: proof.evidence.clone() })
+        let changes = changes_in(repo, report.agents, clash, proof) catch { Trouble { .. } => [] }  // only a hint, so never a reason to give up
+        report.problems.push(Problem { kind: .Clash, agents: clash.clone(), reason, changes, conflict_files: proof.conflict_files.clone(), evidence: proof.evidence.clone(), tried: report.scan.tried.clone() })
         ready = [a.clone() for a in ready if !clash.contains(a)]
     }
     report.fit = ready
+    report.scan.step = .Following
+    report.scan.tried = []
+    name_everyone(repo, mut report, last)?
+}
+
+/// A clash names two agents, but one of them may break with others too. This looks for them, by
+/// adding each of the two to everyone who works together (`fit`).
+priv fn name_everyone(repo: Repo, mut report: Report, last: Option<Report>)
+    needs { std.sys.Process, std.sys.Fs, std.sys.Stdio } fails { Trouble, std.sys.IoError } {
+    for i in 0..report.problems.len() {
+        let pair = report.problems[i].agents.clone()
+        if report.problems[i].kind != .Clash || pair.len() != 2 { continue }
+        let fit = report.fit.clone()
+        let center = ""
+        let partners: Vec<str> = []
+        // No answer isn't a reason to blame anyone, so the search ends there.
+        let stuck = false
+        for one in pair {
+            if stuck { break }
+            let found = who_else(one, fit) { group =>
+                if stuck { false } else {
+                    let answer = try_group(repo, report.agents, group, meanwhile(report, last), false)?.answer
+                    if answer == .Unknown { stuck = true }
+                    answer == .Breaks
+                }
+            }?
+            if stuck {
+                report.problems.push(Problem { kind: .CouldNotCheck, agents: [one.clone()]
+                    reason: "The tests were cut short while Sonar looked for others that $one breaks with, so there may be more." })
+            }
+            if found.len() > partners.len() { center = one.clone(); partners = found }
+        }
+        if partners.is_empty() { continue }
+        let other = if pair[0] == center { pair[1].clone() } else { pair[0].clone() }
+        partners.push(other.clone())
+
+        let by_git: Vec<str> = []
+        let by_tests: Vec<str> = []
+        let files: Vec<str> = []
+        let evidence: Vec<str> = []
+        let changes: Vec<Change> = []
+        let tried = report.problems[i].tried.clone()
+        // In the report's order, not the order they were found in.
+        for agent in report.agents {
+            if !partners.contains(agent.name) { continue }
+            let two: Vec<str> = [center.clone(), agent.name.clone()]
+            let proof = try_group(repo, report.agents, two, meanwhile(report, last), true)?
+            if proof.flaky { note_flaky(mut report, two, proof) }
+            if proof.answer != .Breaks { continue }
+            if proof.conflict_files.is_empty() { by_tests.push(agent.name.clone()) } else { by_git.push(agent.name.clone()) }
+            if evidence.is_empty() { evidence = proof.evidence.clone() }
+            let line = try_line(report, two, true)
+            if !tried.contains(line) { tried.push(line) }
+            // Everyone's part is about the center, and the center's part is about the first of them.
+            for c in changes_in(repo, report.agents, two, proof) catch { Trouble { .. } => [] } {
+                if c.agent != center || ![d.agent.clone() for d in changes].contains(center) { changes.push(c.clone()) }
+            }
+            for file in proof.conflict_files { if !files.contains(file) { files.push(file.clone()) } }
+        }
+        // The first two are already proven, so more than one means that somebody was added.
+        if by_git.len() + by_tests.len() < 2 { continue }
+        let reasons: Vec<str> = []
+        if !by_git.is_empty() { reasons.push("Git can't combine $center with ${names(by_git)} because of ${names(files)}.") }
+        if !by_tests.is_empty() { reasons.push("Each passes alone. The tests fail when $center is combined with ${if by_tests.len() > 1 { "each of " } else { "" }}${names(by_tests)}, twice in a row.") }
+        report.problems[i].reason = std.text.join(reasons, " ")
+        report.problems[i].conflict_files = files
+        report.problems[i].evidence = evidence
+        report.problems[i].changes = changes
+        report.problems[i].tried = tried
+        report.problems[i].center = center.clone()
+        report.problems[i].agents = [center]
+        for a in report.agents { if by_git.contains(a.name) || by_tests.contains(a.name) { report.problems[i].agents.push(a.name.clone()) } }
+        // The other one was set aside with the center, and may fit with the rest after all.
+        let rest = [a.name.clone() for a in report.agents if fit.contains(a.name) || a.name == other]
+        let whole = try_group(repo, report.agents, rest, meanwhile(report, last), true)?
+        if whole.flaky { note_flaky(mut report, rest, whole) }
+        if whole.answer == .Works { report.fit = rest }
+    }
+}
+
+/// The part of each agent's work that a clash is about. See `Problem.changes`.
+priv fn changes_in(repo: Repo, agents: Vec<Agent>, clash: Vec<str>, proof: Outcome) -> Vec<Change> needs { std.sys.Process } fails { Trouble } {
+    let work = [(a.name.clone(), work_in(repo, a.snapshot, proof.conflict_files)?) for a in agents if clash.contains(a.name)]
+    let result: Vec<Change> = []
+    for i in 0..work.len() {
+        let others = std.text.join([work[j].1.clone() for j in 0..work.len() if j != i], "\n")
+        if part_about(work[i].0, work[i].1, others, std.text.join(proof.evidence, "\n"), !proof.conflict_files.is_empty()) is .Some(change) { result.push(change) }
+    }
+    result
 }
 
 priv fn note_flaky(mut report: Report, group: Vec<str>, seen: Outcome) {
@@ -177,6 +289,7 @@ pub fn check(repo: Repo, move agents: Vec<Agent>, last: Option<Report>) -> Repor
     if last is .Some(l) && l.verdict == .Clear {
         report.summary = "Something changed, so Sonar is checking again. Before the change: ${l.summary}"
     }
+    report.scan.agents = [a.name.clone() for a in report.agents]
     for agent in report.agents { if agent.folder == repo.here { report.you = agent.name.clone() } }
     try {
         // Git doesn't list this folder, for example because it was moved. "Clear" would be about the others.
@@ -188,6 +301,7 @@ pub fn check(repo: Repo, move agents: Vec<Agent>, last: Option<Report>) -> Repor
         // What was found before the trouble may be the trouble's fault, so drop it.
         Trouble { message, evidence } => {
             report.problems = [Problem { kind: .CouldNotCheck, reason: message, evidence }]
+            report.scan = Scan {}
             for i in 0..report.agents.len() {
                 if report.agents[i].alone != .NoChanges && report.agents[i].alone != .CouldNotCheck { report.agents[i].alone = .Untested }
             }
@@ -199,6 +313,10 @@ pub fn check(repo: Repo, move agents: Vec<Agent>, last: Option<Report>) -> Repor
         for p in report.problems { if p.kind == kind { sorted.push(p.clone()) } }
     }
     report.problems = sorted
+    // The clash and the report have these now, so agents don't have to read them twice.
+    report.scan.step = .Finished
+    report.scan.tried = []
+    report.scan.agents = []
     report.unchecked = unchecked_sentence(repo.uncommitted).trim().clone()
     conclude(mut report)
     // Nobody has looked again yet, so what was noticed before still stands.

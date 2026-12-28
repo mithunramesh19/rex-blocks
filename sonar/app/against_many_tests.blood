@@ -1,0 +1,78 @@
+namespace sonar
+
+/// Six agents besides "one": p1 to p6.
+priv fn others() -> Vec<str> { ["p$i" for i in 1..=6u64] }
+
+test "names exactly the agents that one agent breaks with, whoever they are" {
+    // Bit i of `who` says whether "one" breaks with agent i, so this covers all 64 cases.
+    for who in 0..64u64 {
+        let partners = [others()[i].clone() for i in 0..6u64 if ((who >> i) & 1) == 1]
+        let found = who_else("one", others()) { group =>
+            group.contains("one") && [p.clone() for p in partners if group.contains(p)].len() > 0
+        }
+        assert found.len() == partners.len()
+        for p in partners { assert found.contains(p) }
+    }
+}
+test "an agent that only breaks as part of a trio isn't named" {
+    // "one" breaks with p5, and with p1 and p2 only when both are there.
+    let found = who_else("one", others()) { group =>
+        group.contains("one") && (group.contains("p5") || (group.contains("p1") && group.contains("p2")))
+    }
+    assert found == ["p5"]
+}
+test "costs one test run if there's nobody else" {
+    let runs: u64 = 0
+    assert who_else("one", others()) { group => runs += 1; group.len() > 7 }.is_empty()
+    assert runs == 1
+    // And none without anyone to test it with.
+    assert who_else("one", []) { group => runs += 1; true }.is_empty()
+    assert runs == 1
+}
+
+/// routes breaks with four agents. The fifth has nothing to do with it.
+priv fn one_against_four(you: str) -> Report {
+    let team: Vec<str> = ["routes", "auth", "limits", "receipts", "webhooks", "emails"]
+    let report = Report {
+        verdict: .Testing, summary: "", main: "main", you: you.clone()
+        problems: [Problem { kind: .Clash, center: "routes", agents: team.slice(0, 5), reason: "The reason." }]
+        fit: team.slice(1, 6)
+        agents: [Agent { name: "$name", folder: "/$name", alone: .Passes } for name in team]
+    }
+    conclude(mut report)
+    report
+}
+test "the report says who breaks with whom" {
+    let report = one_against_four("")
+    assert report.summary == "routes breaks with each of auth, limits, receipts and webhooks. auth, limits, receipts and 2 more work together."
+}
+test "each agent is told about its own clash only" {
+    let center = one_against_four("routes")
+    assert exit_code(center) == 1 && center.next.contains("Read what auth, limits, receipts and webhooks changed")
+    // It fits with the rest, but its clash still comes first.
+    let partner = one_against_four("limits")
+    assert exit_code(partner) == 1 && partner.not_tested_with.is_empty() && partner.next.contains("Read what routes changed")
+    let outsider = one_against_four("emails")
+    assert exit_code(outsider) == 2 && outsider.not_tested_with == ["routes"]
+}
+test "an agent that breaks with two centers is told about both" {
+    let report = one_against_four("limits")
+    report.problems.push(Problem { kind: .Clash, center: "emails", agents: ["emails", "limits", "tax"], reason: "" })
+    conclude(mut report)
+    assert report.next.contains("Read what routes and emails changed")
+}
+test "an agent in a proven clash isn't called unchecked, even if the search for more was cut short" {
+    let clash = Problem { kind: .Clash, agents: ["a", "b"], reason: "" }
+    let report = Report { verdict: .Testing, summary: "", you: "a", problems: [clash, Problem { kind: .CouldNotCheck, agents: ["a"], reason: "" }] }
+    conclude(mut report)
+    assert report.summary == "a and b break together." && exit_code(report) == 1
+    assert worth_retrying(report)
+}
+test "the screen shows one agent against four, not five that break as a group" {
+    let report = one_against_four("")
+    let screen = batatui.Terminal {}.frame(batatui.rect(0, 0, 120, 34))
+    draw(report, "routes", 0, 0, mut screen.buffer)
+    let text = screen.buffer.plain()
+    for words in ["≠ routes against auth, limits,", " routes against 4 ", "≠ webhooks", "✓ emails"] { assert text.contains(words) }
+    assert !text.contains("as a group") && !text.contains("✕ routes")
+}
