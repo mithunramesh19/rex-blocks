@@ -205,6 +205,27 @@ test "Sonar's tab calls a person only when one is needed" {
     partly.fit = ["b"]
     assert tab_state(partly) == "idle"
 }
+test "Sonar's tab counts the test runs of a scan" {
+    let report = sample()
+    report.problems = []
+    report.verdict = .Clear
+    report.testing = ["checkout"]
+    report.scan = Scan { step: .Alone, done: 4, of: 8 }
+    assert tab_status(report).starts_with("state=working:progress=50:app=sonar:msg=")
+    report.scan.step = .Together
+    assert tab_status(report).starts_with("state=working:progress=90:")
+    // How many runs it takes to find a clash depends on what they say.
+    report.scan.step = .Narrowing
+    assert tab_status(report).starts_with("state=working:app=sonar:")
+    report.scan.step = .Finished
+    report.testing = []
+    assert tab_status(report).starts_with("state=idle:app=sonar:")
+    // A clash still needs someone while Sonar checks again.
+    let again = sample()
+    again.testing = ["pricing"]
+    again.scan = Scan { step: .Alone, done: 0, of: 2 }
+    assert tab_status(again).starts_with("state=blocked:progress=25:")
+}
 test "sentences fit the number of agents" {
     assert names(["a"]) == "a" && names(["a", "b", "c", "d"]) == "a, b, c and d"
     assert names(["a", "b", "c", "d", "e"]) == "a, b, c and 2 more"
