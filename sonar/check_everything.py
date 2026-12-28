@@ -3110,7 +3110,8 @@ class Plans(InShop):
         self.assertEqual((search["problems"], search["fit"]), ([], ["search"]))
         # The advice is what the agent would get if it ran the tests itself.
         for agent, code in ("pricing", 1), ("search", 2):
-            self.assertTrue(self.plan(agent, None, "check")["next"].startswith(self.sonar(agent, code)["next"]), agent)
+            advice = self.sonar(agent, code)["next"].replace("run sonar --json again", "ask here again").replace("Run sonar --json again", "Ask here again")
+            self.assertEqual(self.plan(agent, None, "check")["next"], advice, agent)
         # An agent that listens hears about the clash, and its command ends.
         self.assertIn("they break together", told.communicate(timeout=5)[0])
         self.fix_the_clash()
@@ -3194,7 +3195,11 @@ class Plans(InShop):
         self.rex.start_sonar()
         code, answer = self.wait_for_sonar("pricing", 60)
         self.assertEqual((code, answer["problems"][0]["agents"]), (1, ["checkout", "pricing"]))
-        self.sonar("search", self.wait_for_sonar("search", 60)[0])  # gives the same code: 2, as checkout and pricing come first
+        self.assertIn("then run wait.py again.", answer["next"])
+        code, answer = self.wait_for_sonar("search", 60)
+        self.assertIn("You don't have to fix anything yet. So you can stop here.", answer["next"])
+        self.assertNotIn("again", answer["next"])
+        self.sonar("search", code)  # gives the same code: 2, as checkout and pricing come first
         # The block still has the old answer at this point.
         self.fix_the_clash()
         self.assertEqual(self.plan("pricing", None, "check")["problems"][0]["kind"], "Clash")

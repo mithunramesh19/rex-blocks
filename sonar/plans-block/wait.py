@@ -44,6 +44,14 @@ def exit_code(said):
     return 1 if broken and "Sonar can't test your work" not in said["next"] else 2
 
 
+def advise(said):
+    """Makes the advice fit an agent that waited: this command is what it runs again, and it may be done."""
+    said.pop("note", None)  # that the answer may be old, which it isn't
+    done = "So you can stop here. If you do clash later, Sonar's screen shows it to the person you work for."
+    said["next"] = said["next"].replace("Ask here again when that's fixed.", done).replace("ask here again", "run wait.py again")
+    return said
+
+
 def no_answer(why):
     return {"next": f"{why} This doesn't show that your work is wrong or right. Run sonar --json instead."}, 2
 
@@ -60,7 +68,8 @@ def wait(seconds):
         said = json.loads(asked.stdout)
         # Git lists the main folder first, and its commit on the second line.
         if is_ready(said, git("worktree", "list", "--porcelain").splitlines()[1].removeprefix("HEAD ")):
-            return said, exit_code(said)
+            code = exit_code(said)
+            return advise(said), code
         if time.monotonic() >= end:
             return no_answer("Sonar has no answer about the files as they are now. Its screen may be closed or still busy.")
         time.sleep(2)
