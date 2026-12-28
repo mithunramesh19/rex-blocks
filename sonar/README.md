@@ -4,7 +4,9 @@ New here? Start with [the overview](../README.md). It shows what Sonar does and 
 This page is for setting it up on your own repo and reading what it shows.
 
 [Set it up](#set-it-up) · [Read the screen](#read-the-screen) · [When main moves on](#when-main-moves-on) ·
-[Lock files](#when-only-a-lock-file-conflicts) · [Merge in the right order](#merge-in-the-right-order) · [Same port](#when-two-agents-want-the-same-port) · [Shared folder](#when-two-agents-share-a-folder) · [Get lost work back](#get-lost-work-back) ·
+[Lock files](#when-only-a-lock-file-conflicts) · [Merge in the right order](#merge-in-the-right-order) ·
+[Same port](#when-two-agents-want-the-same-port) · [New files](#when-two-new-files-cant-live-together) ·
+[Shared folder](#when-two-agents-share-a-folder) · [Get lost work back](#get-lost-work-back) ·
 [Stop clashes before they start](#stop-clashes-before-they-start) · [What it can miss](#what-it-can-miss)
 
 ## Set it up
@@ -56,8 +58,9 @@ see the list, make the window wider.
 | `~` grey | It failed once, then passed on the same files. It counts as passing | Nobody yet |
 | `◇` pale | Worth a look, but nothing is proven wrong. A dotted line joins the agents it's about | You decide |
 
-Choose an agent with ↑ and ↓. Enter opens a clash, with both changes side by side, and Enter again goes
-back. In Rex, `o` jumps to the agent's pane. For an agent that isn't in a clash, Enter does that too.
+Choose an agent with ↑ and ↓, or click it. Enter or a second click opens a clash, with both changes side by
+side, and Enter again goes back. In Rex, `o` jumps to the agent's pane. For an agent that isn't in a clash,
+Enter does that too. To select text with the mouse, hold Shift while you drag.
 
 ![Sonar halfway through a scan of 12 agents. The top line says how far it has got. On the right, each row of dots is a group of agents it tested.](demo/scan-steps.png)
 
@@ -150,6 +153,17 @@ says how to take it back without losing anything.
 
 It counts the panes where an agent tells Rex how it's doing, as Claude Code does. Subagents don't have a pane
 of their own, so Sonar can't see those.
+
+## When two new files can't live together
+
+`pricing` and `checkout` both add a database migration, and both take the next number, 0002. Git keeps both
+files and the tests pass. The trouble starts when someone runs the migrations.
+
+![Before: pricing and checkout both add migration 0002, and Sonar says nothing. After: a dotted line labelled "number 0002" joins them.](demo/new-files.png)
+
+Sonar notices when two new files take the same number in a numbered folder. It also notices names that
+differ only in small and capital letters, such as `Icon.png` and `icon.png`, because on most Macs and on
+Windows that's one file. It checks agents against each other and against main.
 
 ## Get lost work back
 

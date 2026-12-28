@@ -22,14 +22,15 @@ pub struct MixUp { left: str = "", commit: str = "", files: Vec<str> }
 /// remembers this look, because it compares with the last one.
 pub fn add_mix_ups(repo: Repo, mut losses: Losses, folders: Vec<Agent>, shared: Vec<Notice>) -> Vec<Notice> needs { std.sys.Process, std.sys.Fs } fails { Trouble } {
     let notices: Vec<Notice> = []
+    let last_look = losses.crowded.clone()
     for c in mut losses.crowded { c.now = false }
     for n in shared {
         let name = if n.agents.is_empty() { "" } else { n.agents[0].clone() }
         let .Some(i) = folders.find_index({ f => f.name == name }) else { continue }
         let agent = folders[i].clone()
-        let known = losses.crowded.find_index { c => c.folder == agent.folder }
-        let old: Option<Crowded> = if known is .Some(k) { .Some(losses.crowded[k].clone()) } else { .None }
-        let latest = if agent.snapshot.is_empty() || is_mid_merge(agent.folder)? { old } else { .Some(look_for_mix_up(repo, losses, agent, old)?) }
+        let known = last_look.find_index { c => c.folder == agent.folder }
+        let old: Option<Crowded> = if known is .Some(k) { .Some(last_look[k].clone()) } else { .None }
+        let latest = if agent.snapshot.is_empty() || is_mid_merge(agent.folder)? { old } else { Option.Some(look_for_mix_up(repo, losses, agent, old)?) }
         let words = n.clone()
         if latest is .Some(c) {
             let c = c.clone()

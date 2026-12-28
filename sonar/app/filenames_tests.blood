@@ -1,0 +1,26 @@
+namespace sonar
+
+test "the number that orders a file is found only where one decides the order" {
+    for (path, number) in [("db/0002_add_stock.sql", "0002"), ("docs/012-use-git.md", "012"), ("db/V2__add.sql", "2"), ("V12__a", "12")
+        ("20261228101500_x.py", ""), ("20261228_x.py", ""), ("2026-12-28-plan.md", ""), ("img/02_x.png", ""), ("404.html", ""), ("db/0002.sql", "")
+        ("db/V2_add.sql", ""), ("db/V__a.sql", ""), ("a/0002_b/c.sql", ""), ("", "")] {
+        assert number_in(path) == number
+    }
+}
+test "two files collide only in one folder, and not if they belong together" {
+    let collisions: Vec<Vec<str>> = [["db/0002_a.sql", "db/0002_b.sql"], ["db/0002_a.up.sql", "db/0002_a.down.sql", "db/0002_b.sql"]]
+    for files in collisions { assert collide(.SameNumber, files) }
+    let fine: Vec<Vec<str>> = [["db/0002_a.sql", "db/0003_b.sql"], ["db/0002_a.sql", "docs/0002_b.sql"], ["db/0002_a.up.sql", "db/0002_a.down.sql"], ["db/a.sql", "db/b.sql"]]
+    for files in fine { assert !collide(.SameNumber, files) }
+    let one: Vec<str> = ["Icon.png", "img/icon.png", "logo.png"]
+    assert !collide(.SameName, one)
+    let two: Vec<str> = ["Icon.png", "icon.png"]
+    assert collide(.SameName, two)
+}
+test "a number counts only as the next of a sequence" {
+    let main: Vec<str> = ["db/0001_a.sql", "db/0002_a.up.sql", "db/0002_a.down.sql", "db/README.md"]
+    assert is_next("0003", main) && is_next("0002", main)
+    assert !is_next("0001", main) && !is_next("0009", main) && !is_next("404", ["404_page.html"])
+    // Numbers can repeat here, so a third file with 0001 is nothing new.
+    assert !is_next("0002", ["db/0001_a.sql", "db/0001_b.sql"])
+}
