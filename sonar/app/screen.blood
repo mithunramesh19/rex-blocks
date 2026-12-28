@@ -224,7 +224,7 @@ priv fn draw_counts(report: Report, area: batatui.Rect, mut b: batatui.Buffer) {
     for (count, words, color) in [
         (clashes, if clashes == 1 { "clash" } else { "clashes" }, BAD), (unready, "not ready", WAIT)
         (involved(report.problems, .Waits).len(), "waiting", WAIT)
-        (involved(report.problems, .CouldNotCheck).len(), "unchecked", UNSURE), (report.fit.len(), "fit", GOOD)
+        (involved(report.problems, .CouldNotCheck).len(), "unchecked", UNSURE), ([a.clone() for a in report.fit if problem_of(report, a) != .Some(Kind.Waits)].len(), "fit", GOOD)
     ] {
         if count == 0 { continue }
         b.write(area.column_from(x), "$count $words", bold(color))
@@ -239,7 +239,8 @@ priv fn draw_agent(report: Report, name: str, selected: str, area: batatui.Rect,
         let (words, shade) = alone_look(agent.alone)
         if problem_of(report, name) is .Some(kind) && kind == .Waits { words = "! needs others" }
         let step = step_of(report, name)
-        if step > 0 { words = "$step in merge order"; shade = GOOD }
+        if step > 0 && words == "! needs others" { words = "$step, needs others" }
+        else if step > 0 { words = "$step in merge order"; shade = GOOD }
         let row = batatui.Rect { h: batatui.min(1, area.h), ..area }
         b.write(row, "${if name == selected { "›" } else { " " }} ${short_name(name)}", bold(PLAIN))
         b.write(row.column_from(16), " $words", batatui.fg(shade))

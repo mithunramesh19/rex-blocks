@@ -63,7 +63,7 @@ pub struct Problem {
     /// For `Waits`: whose unfinished work makes these agents pass. Empty if they only need each other.
     pub needs: Vec<str> = []
     /// `needs` in steps, where main passes after each one. Empty if Sonar found no such order: then
-    /// `needs` and `agents` have to land together.
+    /// `needs` and `agents` have to land together. If there are two or more `agents`, those always do.
     pub merge_first: Vec<Vec<str>> = []
 }
 
@@ -90,7 +90,7 @@ pub struct Report {
     pub merge_order: Vec<Vec<str>> = []
     /// An order that breaks main on the way, or empty if Sonar didn't come across one.
     pub wrong_order: Vec<str> = []
-    /// Sonar reached its limit on test runs, so `merge_order` isn't complete.
+    /// Sonar had to stop, so `merge_order` isn't complete.
     pub order_stopped: bool = false
     /// Work in the main folder that isn't committed, so wasn't checked. Empty if there's none.
     pub unchecked: str = ""

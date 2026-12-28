@@ -7,43 +7,53 @@ pub struct Order {
     pub steps: Vec<Vec<str>>
     /// The first order tried that doesn't pass, or empty if they all did.
     pub wrong: Vec<str>
-    /// Whether the search ran out of tries. Then `steps` holds only the first part.
+    /// Whether the search had to stop. Then `steps` holds only the first part.
     pub stopped: bool
 }
 
-/// Finds an order for a group that passes when it's all merged. Nothing here touches Git, so
+/// Finds an order in which main passes after every step. Nothing here touches Git, so
 /// clash_tests.blood can try every possible case.
 ///
-/// `passes` answers "does main plus these agents' work pass?". It takes the first agent that can
-/// go next, then looks again at the ones it skipped. If nobody can go next alone, it finds a few
-/// who can go together, so it always gets to the end unless it runs out of tries.
-pub fn find_steps(everyone: Vec<str>, tries: u64, passes: Vec<str> -> bool fails E) -> Order fails E {
-    let order = Order { steps: [], wrong: [], stopped: false }
+/// `ask` says how main plus these agents' work does, merged in the order given. This takes the first
+/// agent that can go next, then looks again at the ones it skipped. If nobody can go next alone, it
+/// finds a few who can go together. It stops as soon as `ask` has no answer.
+pub fn find_steps(everyone: Vec<str>, ask: Vec<str> -> Answer fails E) -> Order fails E {
+    let order = Order { steps: [], wrong: [], stopped: true }
     let merged: Vec<str> = []
     let waiting = everyone.clone()
-    let left = tries
-    while waiting.len() > 1 {
+    let not_first: Vec<str> = []
+    let stuck = false
+    while !waiting.is_empty() {
         let next: Vec<str> = []
         for name in waiting {
-            if left == 0 { order.stopped = true; return order }
-            left -= 1
             let group = added(merged, ["$name"])
-            if passes(group)? { next = ["$name"]; break }
-            if order.wrong.is_empty() { order.wrong = group }
+            match ask(group)? {
+                .Unknown => { return order }
+                .Works => { next = ["$name"]; break }
+                .Breaks => {}
+            }
+            // Someone who can't even go first says nothing about the order the others are in.
+            if merged.is_empty() { not_first.push(name.clone()) }
+            else if order.wrong.is_empty() && !not_first.contains(name) { order.wrong = group.clone() }
         }
         if next.is_empty() {
+            // Merging in a new order can bring a Git conflict, so don't count on the rest passing.
+            if ask(added(merged, waiting))? != .Works { return order }
             next = smallest_clash(waiting) { some =>
-                if some.is_empty() || left == 0 { false } else { left -= 1; passes(added(merged, some))? }
+                if stuck || some.is_empty() { false } else {
+                    let answer = ask(added(merged, some))?
+                    if answer == .Unknown { stuck = true }
+                    answer == .Works
+                }
             }?
             // Without this, a group that's only large because time ran out would look necessary.
-            if left == 0 { order.stopped = true; return order }
+            if stuck { return order }
         }
         merged = added(merged, next)
         waiting = [n.clone() for n in waiting if !next.contains(n)]
         order.steps.push(next)
     }
-    // The last one completes the group, which is known to pass.
-    if !waiting.is_empty() { order.steps.push(waiting) }
+    order.stopped = false
     order
 }
 
@@ -54,65 +64,122 @@ priv fn added(a: Vec<str>, b: Vec<str>) -> Vec<str> {
     result
 }
 
-/// The most test runs to spend on an order for this many agents. Most orders need one each.
-priv fn enough_tries(count: u64) -> u64 { 10 + count * 3 }
+/// About how many test runs to spend on one search. Most need far fewer.
+pub fn enough_runs(count: u64) -> u64 { 20 + count * 5 }
+
+/// Tests a group, in the order given, if `left` allows another run. Without an answer there's no point
+/// in going on, because the next run may hang too. So that uses up what's left.
+priv fn try_within(repo: Repo, report: Report, last: Option<Report>, group: Vec<str>, sure: bool, mut left: u64) -> Answer
+    needs { std.sys.Process, std.sys.Fs, std.sys.Stdio } fails { Trouble, std.sys.IoError } {
+    // A sure "it breaks" takes up to three runs.
+    let cost: u64 = if sure { 3 } else { 1 }
+    if left < cost { left = 0; return .Unknown }
+    left -= cost
+    let answer = try_group(repo, report.agents, group, meanwhile(report, last), sure)?.answer
+    if answer == .Unknown { left = 0 }
+    answer
+}
+
+/// The fewest agents from `pool` that make `before` + them + `after` pass, or nothing if Sonar had to stop.
+/// Leaving any one of them out breaks it, and that's proven: one unlucky run can't add a name.
+priv fn fewest(repo: Repo, report: Report, last: Option<Report>, before: Vec<str>, pool: Vec<str>, after: Vec<str>, mut left: u64) -> Option<Vec<str>>
+    needs { std.sys.Process, std.sys.Fs, std.sys.Stdio } fails { Trouble, std.sys.IoError } {
+    loop {
+        let stuck = false
+        let found = smallest_clash(pool) { some =>
+            if stuck || (some.is_empty() && after.is_empty()) { false } else {
+                let answer = try_within(repo, report, last, added(added(before, some), after), false, mut left)?
+                if answer == .Unknown { stuck = true }
+                answer == .Works
+            }
+        }?
+        if stuck { return .None }
+        let proven = true
+        for i in 0..found.len() {
+            let rest = without(found, i)
+            // One agent failing alone is proven already.
+            if rest.is_empty() && after.len() < 2 { continue }
+            let answer = try_within(repo, report, last, added(added(before, rest), after), true, mut left)?
+            if answer == .Unknown { return .None }
+            // The first failure was bad luck. The pass is remembered, so the next search uses it.
+            if answer == .Works { proven = false; break }
+        }
+        if proven { return .Some(found) }
+    }
+}
 
 /// Goes through the agents that fail alone, and finds the ones that pass once others' unfinished
 /// work is added. Those are waiting and not broken. They join `fit`.
 pub fn find_waiting(repo: Repo, mut report: Report, last: Option<Report>)
     needs { std.sys.Process, std.sys.Fs, std.sys.Stdio } fails { Trouble, std.sys.IoError } {
     let together = report.fit.clone()
+    let left = enough_runs(report.agents.len())
     // Someone's need can itself be waiting, so go round again as long as that finds anyone.
-    let found_one = !together.is_empty()
-    while found_one { found_one = false; for i in 0..report.problems.len() {
-        let p = report.problems[i].clone()
-        if p.kind != .Fails { continue }
-        let tried = try_group(repo, report.agents, added(together, p.agents), meanwhile(report, last), false)?
-        if tried.answer == .Works {
-            report.problems[i] = waiting_for(repo, report, last, p.agents, together, p.evidence)?
+    let looking = true
+    while looking {
+        looking = false
+        for i in 0..report.problems.len() {
+            let p = report.problems[i].clone()
+            if p.kind != .Fails || together.is_empty() { continue }
+            if try_within(repo, report, last, added(together, p.agents), false, mut left)? != .Works { continue }
+            report.problems[i] = waiting_for(repo, report, last, p.agents, together, p.evidence, mut left)?
             together = added(together, p.agents)
-            found_one = true
-        } else if tried.answer == .Breaks && tried.conflict_files.is_empty() {
-            report.problems[i].reason = "Fails without anyone else's work, twice in a row. It also fails with ${names(together)} added."
+            looking = true
         }
-    } }
-    // Two agents can each need the other's half.
-    // shortcut: one agent that's really broken hides such a pair, because everyone who fails is
-    // added at once. Try smaller groups if that turns out to be common.
-    let failing = involved(report.problems, .Fails)
-    if failing.len() > 1 && try_group(repo, report.agents, added(together, failing), meanwhile(report, last), false)?.answer == .Works {
-        let halves = smallest_clash(failing) { some =>
-            !some.is_empty() && try_group(repo, report.agents, added(together, some), meanwhile(report, last), false)?.answer == .Works
-        }?
-        let evidence: Vec<str> = []
-        for p in report.problems { if evidence.is_empty() && p.kind == .Fails && halves.contains(p.agents[0]) { evidence = p.evidence.clone() } }
-        let found = waiting_for(repo, report, last, halves, together, evidence)?
-        report.problems = [p.clone() for p in report.problems if p.kind != .Fails || !halves.contains(p.agents[0])]
-        report.problems.push(found)
-        report.fit = added(together, halves)
-        // Someone else may have been waiting for this pair.
-        return find_waiting(repo, mut report, last)?
+        if looking { continue }
+        // Two agents can each need the other's half.
+        // shortcut: one agent that's really broken hides such a pair, because everyone who fails is
+        // added at once. Try smaller groups if that turns out to be common.
+        let failing = involved(report.problems, .Fails)
+        if failing.len() > 1 && try_within(repo, report, last, added(together, failing), false, mut left)? == .Works
+            && fewest(repo, report, last, together, failing, [], mut left)? is .Some(halves) {
+            let evidence: Vec<str> = []
+            for p in report.problems { if evidence.is_empty() && p.kind == .Fails && halves.contains(p.agents[0]) { evidence = p.evidence.clone() } }
+            let found = waiting_for(repo, report, last, halves, together, evidence, mut left)?
+            report.problems = [p.clone() for p in report.problems if p.kind != .Fails || !halves.contains(p.agents[0])]
+            report.problems.push(found)
+            together = added(together, halves)
+            looking = true
+            continue
+        }
+        // Before saying that someone's work is broken with everyone else's too, be sure.
+        for i in 0..report.problems.len() {
+            let p = report.problems[i].clone()
+            if p.kind != .Fails || together.is_empty() { continue }
+            let answer = try_within(repo, report, last, added(together, p.agents), true, mut left)?
+            if answer == .Works { looking = true; break }
+            // A sure answer is remembered, so this only asks Git which files conflict.
+            let fact = "Fails without anyone else's work, twice in a row."
+            let tried = if answer == .Breaks { try_group(repo, report.agents, added(together, p.agents), .None, true)? } else { Outcome { answer } }
+            report.problems[i].reason = if answer == .Unknown { "$fact Sonar stopped before it could tell whether it only needs someone else's work." }
+                else if !tried.conflict_files.is_empty() { "$fact It may only need someone else's work, but Git can't combine it with ${names(together)} because of ${names(tried.conflict_files)}." }
+                else { "$fact It also fails with ${names(together)} added." }
+        }
     }
     report.fit = [a.name.clone() for a in report.agents if together.contains(a.name)]
 }
 
 /// Describes agents who fail alone and pass with `together`: whose work they need, and how to merge it.
-priv fn waiting_for(repo: Repo, report: Report, last: Option<Report>, who: Vec<str>, together: Vec<str>, evidence: Vec<str>) -> Problem
+priv fn waiting_for(repo: Repo, report: Report, last: Option<Report>, who: Vec<str>, together: Vec<str>, evidence: Vec<str>, mut left: u64) -> Problem
     needs { std.sys.Process, std.sys.Fs, std.sys.Stdio } fails { Trouble, std.sys.IoError } {
-    // The search that shrinks a clash also leaves out everyone these agents pass without.
-    let needs = smallest_clash(together) { some =>
-        try_group(repo, report.agents, added(some, who), meanwhile(report, last), false)?.answer == .Works
-    }?
+    let .Some(needs) = fewest(repo, report, last, [], together, who, mut left)? else {
+        return Problem { kind: .Waits, agents: who.clone(), needs: together.clone(), evidence: evidence.clone()
+            reason: "Fails alone, but passes with ${names(together)}. Sonar stopped before it could tell whose work is needed." }
+    }
     let first: Vec<Vec<str>> = []
     // The needed work passes with these agents, but it can still break main while they're missing.
-    if !needs.is_empty() && try_group(repo, report.agents, needs, meanwhile(report, last), false)?.answer == .Works {
-        let order = find_steps(needs, enough_tries(needs.len())) { some =>
-            try_group(repo, report.agents, some, meanwhile(report, last), false)?.answer == .Works
-        }?
-        if !order.stopped { first = order.steps.clone() }
-    }
+    let order = find_steps(needs) { some => try_within(repo, report, last, some, false, mut left)? }?
+    if !order.stopped { first = order.steps.clone() }
+    // `needs` was tested in another order, and the last merge has to pass too.
+    if !first.is_empty() && try_within(repo, report, last, added(in_one_list(first), who), false, mut left)? != .Works { first = [] }
     Problem { kind: .Waits, agents: who.clone(), reason: waiting_sentence(who, needs, first, repo.branch)
         needs, merge_first: first, evidence: evidence.clone() }
+}
+
+priv fn in_one_list(steps: Vec<Vec<str>>) -> Vec<str> {
+    let result: Vec<str> = []
+    for step in steps { result = added(result, step) }
+    result
 }
 
 /// Finds an order in which everyone who fits can merge. "They work together" only covers the end
@@ -120,15 +187,14 @@ priv fn waiting_for(repo: Repo, report: Report, last: Option<Report>, who: Vec<s
 pub fn find_order(repo: Repo, mut report: Report, last: Option<Report>)
     needs { std.sys.Process, std.sys.Fs, std.sys.Stdio } fails { Trouble, std.sys.IoError } {
     if !repo.order || report.fit.len() < 2 { return }
-    let order = find_steps(report.fit, enough_tries(report.fit.len())) { some =>
-        try_group(repo, report.agents, some, meanwhile(report, last), false)?.answer == .Works
-    }?
+    let left = enough_runs(report.fit.len())
+    let order = find_steps(report.fit) { some => try_within(repo, report, last, some, false, mut left)? }?
     report.merge_order = order.steps.clone()
-    // An agent that fails alone is reported already. Anything else needs proof: one failed run could be bad luck.
-    if order.wrong.len() > 1 && try_group(repo, report.agents, order.wrong, meanwhile(report, last), true)?.answer == .Breaks {
+    report.order_stopped = order.stopped
+    // One failed run could be bad luck.
+    if !order.wrong.is_empty() && try_group(repo, report.agents, order.wrong, meanwhile(report, last), true)?.answer == .Breaks {
         report.wrong_order = order.wrong.clone()
     }
-    report.order_stopped = order.stopped
 }
 
 /// Steps as a sentence: "a, then c, then b", or "a, then b and c in one go". The JSON has them all.
@@ -146,6 +212,7 @@ pub fn waiting_sentence(who: Vec<str>, needs: Vec<str>, first: Vec<Vec<str>>, ma
     if needs.is_empty() { return "$fact Merge them in one go." }
     // Everyone together is the one thing that's known to pass here.
     if first.is_empty() { return "$fact Merge all of them in one go: Sonar didn't see $main pass with only ${names(needs)}." }
+    if who.len() > 1 { return "$fact Merge ${steps_sentence(first)} first, then ${names(who)} in one go." }
     "$fact Merge ${steps_sentence(first)} first."
 }
 
@@ -153,7 +220,7 @@ pub fn waiting_sentence(who: Vec<str>, needs: Vec<str>, first: Vec<Vec<str>>, ma
 pub fn order_sentence(r: Report) -> str {
     if r.merge_order.is_empty() { return if r.order_stopped { "Sonar stopped before it found a merge order." } else { "" } }
     let said = "Safe order to merge: ${steps_sentence(r.merge_order)}."
-    if r.order_stopped { said.push(" Sonar stopped looking before it could place the rest.") }
+    if r.order_stopped { said.push(" Sonar stopped before it could place the rest.") }
     let last = r.wrong_order.len()
     if last > 1 { said.push(" Merging ${r.wrong_order[last - 1]} right after ${names(without(r.wrong_order, last - 1))} breaks ${r.main}.") }
     said

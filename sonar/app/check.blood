@@ -28,14 +28,15 @@ priv fn from_result(r: Tested) -> Outcome {
     Outcome { answer: if r.passed { .Works } else { .Breaks }, evidence: r.evidence.clone(), flaky: r.flaky }
 }
 
-/// Combines and tests the named agents' work.
+/// Combines and tests the named agents' work, in the order given.
 ///
 /// Use `sure` before blaming anyone. It believes a failure only if it happens twice and main
 /// still passes afterwards. If main fails too, the cause is this computer and not the agents.
 /// If `last` is there, sends it before a slow test run, with a note of who's being tested.
 pub fn try_group(repo: Repo, agents: Vec<Agent>, group: Vec<str>, last: Option<Report>, sure: bool) -> Outcome
     needs { std.sys.Process, std.sys.Fs, std.sys.Stdio } fails { Trouble, std.sys.IoError } {
-    let snapshots = [a.snapshot.clone() for a in agents if group.contains(a.name)]
+    let snapshots: Vec<str> = []
+    for name in group { for a in agents { if a.name == name { snapshots.push(a.snapshot.clone()) } } }
     let tree = match combine(repo, snapshots)? {
         .Conflict(files) => { return Outcome { answer: .Breaks, conflict_files: files } }
         .Tree(t) => t
@@ -189,6 +190,9 @@ pub fn check(repo: Repo, move agents: Vec<Agent>, last: Option<Report>) -> Repor
         // What was found before the trouble may be the trouble's fault, so drop it.
         Trouble { message, evidence } => {
             report.problems = [Problem { kind: .CouldNotCheck, reason: message, evidence }]
+            report.fit = []
+            report.merge_order = []
+            report.order_stopped = false
             for i in 0..report.agents.len() {
                 if report.agents[i].alone != .NoChanges && report.agents[i].alone != .CouldNotCheck { report.agents[i].alone = .Untested }
             }

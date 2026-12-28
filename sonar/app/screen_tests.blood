@@ -211,16 +211,21 @@ test "an agent that's waiting is told who for, and not to build it itself" {
     assert exit_code(report) == 2 && report.next.contains("combined with api") && report.next.contains("don't write a stand-in")
     assert exit_code(asked_by("", report.problems)) == 1
     report.agents = [someone("web", .Fails), someone("api", .Passes)]
-    assert shown(report, "web", 120, 34).contains("needs others")
+    report.fit = ["api", "web"]
+    assert shown(report, "web", 120, 34).contains("needs others") && shown(report, "web", 120, 34).contains("1 waiting  1 fit")
+    // Its place in the order doesn't make it look finished.
+    report.merge_order = [["api"], ["web"]]
+    assert shown(report, "web", 120, 34).contains("2, needs others")
 }
 test "sentences about order stay true for groups, long orders and unfinished searches" {
     assert waiting_sentence(["a", "b"], [], [], "main") == "Each fails alone, but they pass together. Merge them in one go."
     assert waiting_sentence(["w"], ["a", "b"], [], "main") == "Fails alone, but passes with a and b. Merge all of them in one go: Sonar didn't see main pass with only a and b."
     assert waiting_sentence(["w"], ["a", "b", "c"], [["c"], ["a", "b"]], "main") == "Fails alone, but passes with a, b and c. Merge c, then a and b in one go first."
+    assert waiting_sentence(["a", "b"], ["c"], [["c"]], "main") == "Each fails alone, but they pass together with c. Merge c first, then a and b in one go."
     assert steps_sentence([["$i"] for i in 1..=50u64]) == "1, then 2, then 3, then 4, then 5, then 45 more"
     let report = ordered()
     report.order_stopped = true
-    assert order_sentence(report).contains("Sonar stopped looking before it could place the rest.")
+    assert order_sentence(report).contains("Sonar stopped before it could place the rest.")
     report.merge_order = []
     assert order_sentence(report) == "Sonar stopped before it found a merge order."
 }

@@ -209,9 +209,9 @@ class Shop(InShop):
         self.assertEqual((report["verdict"], self.kinds(report)), ("NotReady", [("Fails", ["pricing"])]))
         self.assertEqual({a["name"]: a["alone"] for a in report["agents"]}, {"pricing": "Fails", "checkout": "Passes", "search": "Passes"})
 
-    def use_marker_agents(self, *names):
+    def use_marker_agents(self, *names, others=("pricing", "checkout", "search")):
         """Replaces the shop's agents with ones that each add one file, named after the agent."""
-        for agent in ("pricing", "checkout", "search"):
+        for agent in others:
             self.sh(f"git worktree remove --force ../{agent}")
         for agent in names:
             self.sh(f"git worktree add -q -b {agent} ../{agent}")
@@ -287,6 +287,96 @@ class Shop(InShop):
         self.fail_runs(6)  # main, each agent and everyone come first. Then a with b, for the first time.
         report = self.sonar()
         self.assertEqual((report["merge_order"], report["wrong_order"]), ([["a"], ["c"], ["b"]], []))
+
+    def count_runs(self, test):
+        """Lets a test command use $n, the number of this test run. Returns the file that lists the runs."""
+        runs = pathlib.Path(self.root, "runs")
+        self.set_tests(f"echo run >> {runs}; n=$(wc -l < {runs}); {test}")
+        return runs
+
+    def test_bad_luck_never_decides_who_is_waiting_or_for_whom(self):
+        """w needs only a. One test run after another fails for no reason, and the answer stays right."""
+        self.use_marker_agents("a", "b", "c", "w")
+        for run in range(8, 16):
+            with self.subTest(run=run):
+                runs = self.count_runs(f"(test ! -f w || test -f a) && test $n != {run}")
+                runs.unlink(missing_ok=True)
+                report = self.sonar("w", code=2, extra=["--fresh"])
+                self.assertEqual(self.waits(report), [(["w"], ["a"], [["a"]])])
+
+    def test_no_answer_never_counts_as_a_failure_or_a_pass(self):
+        self.use_marker_agents("a", "w")
+        self.set_tests("if test -f w && test -f a; then exit 137; fi; test ! -f w")
+        report = self.sonar("w", code=1)
+        self.assertEqual(self.kinds(report), [("Fails", ["w"])])
+        self.assertIn("Sonar stopped before it could tell", report["problems"][0]["reason"])
+        # Now a run is killed while Sonar looks for whose work w needs.
+        self.use_marker_agents("b", "c", others=())
+        self.set_tests("if test -f w && test -f a && test ! -f c; then exit 137; fi; test ! -f w || test -f a")
+        report = self.sonar("w", code=2)
+        self.assertEqual(self.waits(report), [(["w"], ["a", "b", "c"], [])])
+        self.assertIn("Sonar stopped before it could tell whose work is needed.", report["problems"][0]["reason"])
+        # And while it looks for an order.
+        self.sh("git config sonar.order true")
+        self.set_tests("if test -f b && test ! -f w && test ! -f c; then test ! -f a || exit 137; fi")
+        report = self.sonar()
+        self.assertEqual((report["merge_order"], report["order_stopped"]), ([["a"]], True))
+        self.assertIn("Sonar stopped before it could place the rest.", report["summary"])
+
+    def test_a_pair_that_needs_someone_else_still_lands_together(self):
+        self.use_marker_agents("a", "b", "c")
+        self.set_tests("if test -f a || test -f b; then test -f a && test -f b && test -f c; fi")
+        [waits] = self.sonar(code=1)["problems"]
+        self.assertEqual((waits["agents"], waits["needs"]), (["a", "b"], ["c"]))
+        self.assertIn("Merge c first, then a and b in one go.", waits["reason"])
+
+    def test_says_when_a_git_conflict_hides_whether_an_agent_is_waiting(self):
+        self.use_marker_agents("a", "w")
+        for agent in ("a", "w"):
+            pathlib.Path(self.shop, agent, "same").write_text(agent)
+        self.set_tests("test ! -f w || test -f a")
+        [fails] = self.sonar(code=1)["problems"]
+        self.assertIn("Git can't combine it with a because of same.", fails["reason"])
+
+    def test_gives_no_order_when_the_computer_changed(self):
+        self.use_marker_agents("b", "c", "d")
+        self.sh("git config sonar.order true")
+        self.count_runs("(test ! -f b || test ! -f c || test -f d) && test $n -lt 7")
+        report = self.sonar(code=2)
+        self.assertEqual((self.kinds(report), report["merge_order"], report["fit"]), ([("CouldNotCheck", [])], [], []))
+
+    def test_every_step_is_merged_in_the_order_it_gives(self):
+        """c starts from a's branch, so Git can merge a, b, c but not a, c, b."""
+        lines = lambda text: "".join(letter + "\n" for letter in text)
+        for agent in ("pricing", "checkout", "search"):
+            self.sh(f"git worktree remove --force ../{agent}")
+        pathlib.Path(self.shop, "main/f").write_text(lines("abcdef"))
+        self.sh("git add f && git commit -qm f")
+        for agent, start, text in (("a", "main", "acdef"), ("b", "main", "acdefY"), ("c", "a", "aYdef")):
+            self.sh(f"git worktree add -q -b {agent} ../{agent} {start}")
+            pathlib.Path(self.shop, agent, "f").write_text(lines(text))
+            pathlib.Path(self.shop, agent, agent).write_text("")
+            self.sh(f"git add . && git commit -qm {agent}", agent)
+        self.set_tests("if test -f a && test -f b; then test -f c; fi")
+        self.sh("git config sonar.order true")
+        report = self.sonar()
+        for step in report["merge_order"]:
+            self.sh("git merge -q --no-edit " + " ".join(step))
+        self.assertTrue(report["order_stopped"])
+
+    def test_the_search_for_who_is_waiting_has_a_limit(self):
+        names = [f"a{i:02}" for i in range(12)]
+        self.use_marker_agents(*names)
+        # Each agent needs the next one, which is the slowest case.
+        runs = self.count_runs(" && ".join(f"(test ! -f {a} || test -f {b})" for a, b in zip(names, names[1:])))
+        report = self.sonar(code=1)
+        # Main once, one that passes, and 11 that fail: each twice, with main checked again.
+        self.assertLessEqual(len(runs.read_text().split()), 2 + 11 * 3 + 20 + 12 * 5)
+        self.assertIn("Sonar stopped before", " ".join(p["reason"] for p in report["problems"]))
+
+    def test_refuses_an_order_setting_it_cannot_read(self):
+        self.sh("git config sonar.order ture")
+        self.assertIn("sonar.order has to be true or false.", self.sonar(code=2)["summary"])
 
     def test_gives_no_order_for_agents_in_a_clash(self):
         self.sh("git config sonar.order true")
@@ -735,6 +825,17 @@ class Shop(InShop):
             self.sh("git branch -m trunk")
             self.assertEqual(report()["main"], "trunk")
         self.assertEqual(len(count.read_text().split()), 5)
+
+    def test_watch_looks_again_when_the_order_setting_changes(self):
+        self.fix_the_clash()
+        self.set_tests("true")
+        with self.watch() as report:
+            while report()["verdict"] != "Clear":
+                pass
+            self.sh("git config sonar.order true")
+            while not (latest := report())["merge_order"] or latest["verdict"] != "Clear":
+                pass
+        self.assertEqual(latest["merge_order"], [["checkout"], ["pricing"], ["search"]])
 
     def test_watch_reports_a_fix(self):
         with self.watch("pricing") as report:
