@@ -104,7 +104,7 @@ check, Sonar checks again and doesn't give an answer about the old files.
    finally one, until only the agents that matter remain. The group it names breaks, and leaving any
    one of them out makes the others pass.
    Then it sets that group aside and checks the rest, until everyone left works together. It remembers
-   which pairs clashed. If those still explain everything next time, it skips steps 3 and 4: everyone
+   which pairs clashed. Next time it first tries whether those still explain the whole break: everyone
    else works together, and each pair breaks that only when both are in. Otherwise it searches again.
    That includes clashes that need three or more agents.
 5. **Look for who's waiting.** It tests each agent that failed alone again, with everyone who works together.

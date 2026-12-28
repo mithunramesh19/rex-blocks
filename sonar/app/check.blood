@@ -220,12 +220,15 @@ priv fn find_problems(repo: Repo, mut report: Report, last: Option<Report>)
 }
 
 /// Most edits don't end a clash, and searching for it again is dozens of test runs with 50 agents. So
-/// this tries whether the pairs that clashed last time still explain everything: without them everyone
-/// works together, and each pair breaks the others' work only when both are in. If anything else is
+/// this tries whether the pairs that clashed last time still explain everything: everyone together
+/// breaks, without the pairs it works, and each pair breaks that only when both are in. If anything else is
 /// going on, such as a third agent whose work fixes a pair, it gives back nothing and the search decides.
 priv fn still_clashing(repo: Repo, mut report: Report, ready: Vec<str>, known: Vec<Vec<str>>, last: Option<Report>) -> Vec<Vec<str>>
     needs { std.sys.Process, std.sys.Fs, std.sys.Stdio } fails { Trouble, std.sys.IoError } {
+    if known.is_empty() { return [] }
     report.scan.step = .Together
+    // If everyone's work fits together there's no clash, even if two of them can't do without a third.
+    if try_group(repo, report.agents, ready, meanwhile(report, last), false)?.answer != .Breaks { return [] }
     let clashes: Vec<Vec<str>> = []
     let rest = ready.clone()
     for pair in known {

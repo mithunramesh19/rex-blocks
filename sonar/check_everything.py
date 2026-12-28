@@ -722,8 +722,8 @@ class Shop(InShop):
         self.assertGreater(runs(), 30)
         pathlib.Path(self.shop, "e", "e").write_text("more")  # someone else's work
         self.assertCountEqual(self.kinds(self.sonar(code=1)), both)
-        # e alone, the six others together, and then those six with a, f, both, c, j and both.
-        self.assertEqual(runs(), 8)
+        # e alone, everyone, the six in no pair, and then those six with a, f, both, c, j and both.
+        self.assertEqual(runs(), 9)
 
     def test_a_known_pair_that_someone_else_fixed_is_no_clash(self):
         """a and f still break when only those two are combined, but not with what b adds."""
@@ -740,6 +740,19 @@ class Shop(InShop):
                 report = self.sonar(code=1 if left else 0)
                 self.assertEqual(self.kinds(report), left)
                 self.assertEqual(self.kinds(self.sonar(code=1 if left else 0)), left)
+
+    def test_known_pairs_that_fix_each_other_are_no_clash(self):
+        """Whoever fixes a pair can be in a known pair too."""
+        for pairs, cures in ((("ab", "cd"), {"ab": "c", "cd": "a"}), (("ab", "ac"), {"ab": "c", "ac": "c"})):
+            with self.subTest(pairs=pairs):
+                self.clash_in_pairs(*pairs)
+                for agent in "ac":
+                    pathlib.Path(self.shop, agent, f"cure-{agent}").unlink(missing_ok=True)
+                self.sonar(code=1)
+                for agent in set(cures.values()):
+                    pathlib.Path(self.shop, agent, f"cure-{agent}").write_text("")
+                self.set_tests(" && ".join(f"! {{ test -e {p[0]} && test -e {p[1]} && ! test -e cure-{cure}; }}" for p, cure in cures.items()))
+                self.assertEqual((self.sonar()["verdict"], self.sonar()["verdict"]), ("Clear", "Clear"))
 
     def test_remembers_each_pair_once(self):
         self.clash_in_pairs("ab", "ac", "ad")
@@ -767,7 +780,7 @@ class Shop(InShop):
         pathlib.Path(self.shop, "e", "e").write_text("more")
         runs()
         self.assertCountEqual(self.kinds(self.sonar(code=1)), [("Clash", ["a", "f"]), ("Clash", ["c", "j"])])
-        self.assertEqual(runs(), 8)
+        self.assertEqual(runs(), 9)
 
     def test_a_damaged_list_of_known_pairs_only_costs_time(self):
         self.clash_in_pairs("af")
