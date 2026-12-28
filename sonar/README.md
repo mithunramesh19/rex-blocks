@@ -139,6 +139,12 @@ If several folders are gone, choose one with ↑ and ↓ to see its command.
 
 ![Before: search's folder was deleted and Sonar only says all clear. After: it says which unfinished work went with it, with the command that brings the folder back.](demo/deleted-folder.png)
 
+Commits get lost too. If someone runs `git reset --hard HEAD~1` in an agent's folder, and no branch has
+that commit any more, Sonar gives its title and a command that puts it back on the branch. If the branch
+has gone another way since, it gives only the commit's ID.
+
+![Before: search's commit was dropped and Sonar only says all clear. After: it names the commit, with the command that brings it back.](demo/dropped-commit.png)
+
 - It can't tell who removed them, and also speaks up when an agent undoes its own edits.
 - If someone has changed those files since, the command does nothing and prints nothing. If the folder had
   already moved on when Sonar noticed, you get the saved commit's ID and no command.

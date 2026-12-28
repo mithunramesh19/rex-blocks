@@ -1191,10 +1191,64 @@ class Shop(InShop):
         with self.answers() as until:
             until(lambda r: True)
             self.sh("git reset -q --hard HEAD~1", "search")
-            [notice] = until(lambda r: r["noticed"])["noticed"]
-            self.assertEqual(notice["files"], ["search.py"])
-            self.sh(notice["command"])
+            edits, commit = until(lambda r: r["noticed"])["noticed"]
+            self.assertEqual(edits["files"], ["search.py"])
+            self.assertIn("1 commit", commit["reason"])
+            # The commit first, because the edits were made on top of it.
+            self.sh(commit["command"])
+            [edits] = until(lambda r: len(r["noticed"]) == 1)["noticed"]
+            self.sh(edits["command"])
         self.assertTrue(pathlib.Path(self.shop, "search/search.py").read_text().endswith("# more\n"))
+
+    def test_gets_a_dropped_commit_back(self):
+        self.sh("git commit -qam 'Ignore capitals'; echo x > notes.txt; git add .; git commit -qm 'Add notes'", "search")
+        tip = self.sh("git rev-parse HEAD", "search").strip()
+        with self.answers() as until:
+            until(lambda r: True)
+            for drop, count, files in (("HEAD~1", "1 commit", ["notes.txt"]), ("HEAD~2", "2 commits", ["notes.txt", "search.py", "test_shop.py"])):
+                with self.subTest(drop=drop):
+                    self.sh(f"git reset -q --hard {drop}", "search")
+                    [notice] = until(lambda r: r["noticed"])["noticed"]
+                    self.assertEqual((notice["kind"], notice["agents"], sorted(notice["files"])), ("LostWork", ["search"], files))
+                    self.assertIn(count, notice["reason"])
+                    self.assertIn("Add notes", notice["reason"])
+                    self.sh(notice["command"])
+                    self.assertEqual(self.sh("git rev-parse HEAD; git branch --show-current", "search").split(), [tip, "search"])
+                    until(lambda r: not r["noticed"])
+
+    def test_a_dropped_commit_whose_work_is_kept_is_fine(self):
+        self.sh("git commit -qam 'Ignore capitals'", "search")
+        with self.answers() as until:
+            until(lambda r: True)
+            for i, (title, change) in enumerate({
+                "undone, to commit it differently": "git reset -q --soft HEAD~1; echo '# more' >> search.py",
+                "and committed": "git commit -qam 'Ignore capitals, again'",
+                "squashed": "echo x > a.txt; git add .; git commit -qm a; git reset -q --soft HEAD~2; echo y >> a.txt; git add .; git commit -qm both",
+                "amended": "git commit -q --amend -m better",
+                "squashed into main": "git -C ../main merge -q --squash search; git -C ../main commit -qm search; git reset -q --hard HEAD~1",
+                "still on a branch": "echo x > b.txt; git add .; git commit -qm b; git branch keep; git reset -q --hard HEAD~1",
+                "main's commits, merged and backed out": "git commit -q --allow-empty -m x; git -C ../main commit -q --allow-empty -m y; git merge -q main -m m; git reset -q --hard HEAD~1",
+            }.items()):
+                with self.subTest(title):
+                    self.sh(change, "search")
+                    time.sleep(2.5)  # long enough for a look
+                    # Something new to report, because Sonar prints nothing while the answer stays the same.
+                    self.sh(f"echo 1 > new{i}.txt", "pricing")
+                    self.assertEqual(until(lambda r: f"new{i}.txt" in str(r))["noticed"], [])
+
+    def test_offers_no_command_that_would_fork_a_branch(self):
+        self.sh("git commit -qam 'Ignore capitals'; git -C ../main commit -q --allow-empty -m News; git merge -q main -m 'Merge main'", "search")
+        commit, tip = self.sh("git rev-parse HEAD~1 HEAD", "search").split()
+        with self.answers() as until:
+            until(lambda r: True)
+            self.sh("git reset -q --hard HEAD~2; git commit -q --allow-empty -m 'Something else'", "search")
+            [notice] = until(lambda r: r["noticed"])["noticed"]
+            self.assertIn("1 commit is gone", notice["reason"])  # merging main again is easy, so the merge doesn't count
+            self.assertEqual(notice["command"], "")
+            self.assertIn(tip[:12], notice["next"])
+            # Once it's back in some other way, the notice goes.
+            self.sh(f"git cherry-pick {commit}", "search")
+            until(lambda r: not r["noticed"])
 
     def test_work_that_was_committed_and_left_behind_is_not_lost(self):
         self.edit("main", "prices.py", '"mug": 9', '"mug": 10')

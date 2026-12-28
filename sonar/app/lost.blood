@@ -33,7 +33,10 @@ priv struct Edited {
 }
 
 /// What Sonar remembers between looks.
-pub struct Losses { seen: Vec<Unfinished> = [], deleted: Vec<Unfinished> = [] }
+pub struct Losses { seen: Vec<Unfinished> = [], deleted: Vec<Unfinished> = [], dropped: Vec<Dropped> = [] }
+
+/// Commits that a reset took away. `tip` is the newest one.
+pub struct Dropped { folder: str, tip: str }
 
 /// Everything that has gone missing. `now` is from before the folders were read.
 pub fn notice_losses(repo: Repo, mut losses: Losses, folders: Vec<Agent>, now: u64) -> Vec<Notice> needs { std.sys.Process, std.sys.Fs } fails { Trouble } {
@@ -46,6 +49,15 @@ pub fn notice_losses(repo: Repo, mut losses: Losses, folders: Vec<Agent>, now: u
         if found is .Some(n) { notices.push(n.clone()); still.push(old.clone()) }
     }
     losses.deleted = still
+    let missing: Vec<Dropped> = []
+    for d in losses.dropped {
+        for f in folders {
+            if f.folder != d.folder || f.snapshot.is_empty() { continue }
+            let found = describe_dropped(repo, d, f) catch { Trouble { .. } => .None }
+            if found is .Some(n) { notices.push(n.clone()); missing.push(d.clone()) }
+        }
+    }
+    losses.dropped = missing
     notices
 }
 
@@ -69,7 +81,7 @@ priv fn notice_edits(repo: Repo, mut losses: Losses, folders: Vec<Agent>, now: u
                 // Deleted and made again since the last look, so what's here now is someone else's.
                 bury(repo, mut losses, last, folders)
                 latest = look(repo, .None, agent)?
-            }
+            } else if old is .Some(last) { find_dropped(repo, mut losses, last, latest)? }
             if at == losses.seen.len() { losses.seen.push(move latest) } else { losses.seen[at] = move latest }
         } else if at < losses.seen.len() && losses.seen[at].snapshot == agent.snapshot {
             // Unchanged for two looks, so nobody is in the middle of deleting it.
@@ -97,10 +109,12 @@ priv fn look(repo: Repo, old: Option<Unfinished>, agent: Agent) -> Unfinished ne
         for e in last.files {
             if still.contains(e.file) || committed.contains(e.file) { continue }
             let lost = e.clone()
-            if lost.gone_at.is_empty() {
+            // Only the edits are missing. That can also become true later, when a dropped commit is back.
+            let only_edits = !changed_files(repo, "MTD", "${e.snapshot}^", agent.snapshot)?.contains(e.file)
+            if lost.gone_at.is_empty() || only_edits {
                 lost.gone_at = agent.snapshot.clone()
                 let older = git_status(repo.folder, "", ["merge-base", "--is-ancestor", "$before", "${e.snapshot}^"])?.ok
-                lost.went_back = older || !changed_files(repo, "MTD", "${e.snapshot}^", agent.snapshot)?.contains(e.file)
+                lost.went_back = older || only_edits
             }
             gone.push(lost.clone())
             // Still remembered, so that the notice stays.
@@ -135,6 +149,72 @@ priv fn committed_since(repo: Repo, agent: Agent, log: Vec<str>) -> Vec<str> nee
         }
     }
     files
+}
+
+/// Finds commits that someone took off this folder's branch with `git reset`.
+priv fn find_dropped(repo: Repo, mut losses: Losses, old: Unfinished, now: Unfinished) needs { std.sys.Process } fails { Trouble } {
+    let log = folder_log(now.folder)?
+    // Each line says where the folder went. The line below it, which is older, says where it was before.
+    for i in 0..batatui.sub(log.len(), batatui.max(old.moves, 1)) {
+        if !log[i].contains("} reset: ") { continue }
+        let tip = log[i + 1].split(" ")[0]
+        let target = log[i].split(" ")[0]
+        // After a softer reset the work is still in the folder, or it has been committed another way.
+        let kept = changed_files(repo, "AMTD", target, now.snapshot)?
+        let gone = [f.clone() for f in dropped_files(repo, tip)? if !kept.contains(f)]
+        // If those files were still being edited on the last look, there's a notice about them already.
+        let noticed: Vec<str> = []
+        for n in now.notices { for f in n.notice.files { noticed.push(f.clone()) } }
+        if [f.clone() for f in gone if !noticed.contains(printable(f))].is_empty() { continue }
+        if ![d.tip.clone() for d in losses.dropped if d.tip == tip && d.folder == now.folder].is_empty() { continue }
+        losses.dropped.push(Dropped { folder: now.folder.clone(), tip: tip.clone() })
+    }
+}
+
+/// What `git log` says about the commits up to `tip` that no branch, tag or folder has any more.
+/// Merges don't count, because what they brought in is somewhere else.
+priv fn only_in(repo: Repo, tip: str, format: Vec<str>) -> str needs { std.sys.Process } fails { Trouble } {
+    let args: Vec<str> = ["log", "-z", "--no-merges"]
+    for f in format { args.push(f.clone()) }
+    for a in ["$tip", "--not", "--all"] { args.push(a.clone()) }
+    let log = git_status(repo.folder, "", args)?
+    if !log.ok { fail Trouble { message: "Git couldn't list the dropped commits." } }
+    log.output.clone()
+}
+
+/// The files that those commits changed.
+priv fn dropped_files(repo: Repo, tip: str) -> Vec<str> needs { std.sys.Process } fails { Trouble } {
+    let files: Vec<str> = []
+    for f in only_in(repo, tip, ["--format=", "--name-only", "--no-renames"])?.split("\0") {
+        if !f.is_empty() && !files.contains(f) { files.push(f.clone()) }
+    }
+    files
+}
+
+/// A notice about dropped commits, or nothing if a branch has them again or their work is back.
+priv fn describe_dropped(repo: Repo, old: Dropped, agent: Agent) -> Option<Notice> needs { std.sys.Process } fails { Trouble } {
+    let titles = [t.clone() for t in only_in(repo, old.tip, ["--format=%s"])?.split("\0") if !t.is_empty()]
+    if titles.is_empty() || adds_nothing(repo, repo.main, old.tip)? || adds_nothing(repo, agent.snapshot, old.tip)? { return .None }
+    let folder = shell_quoted(agent.folder)
+    let tip = old.tip[0..12]
+    // Git refuses this if the branch has other new commits, or if it would replace unfinished edits.
+    let command = "git -C $folder merge --ff-only $tip"
+    if printable(command) != command || !git_status(repo.folder, "", ["merge-base", "--is-ancestor", "${agent.snapshot}^", "${old.tip}"])?.ok { command = "" }
+    let in_main = agent.folder == repo.folder
+    let count = titles.len()
+    .Some(Notice {
+        kind: .LostWork, agents: if in_main { [] } else { [agent.name.clone()] }
+        reason: "${if count == 1 { "1 commit is" } else { "$count commits are" }} gone from ${if in_main { "the main folder" } else { agent.name }}, and no branch has ${if count == 1 { "it" } else { "them" }}: ${names([printable(t) for t in titles])}. Sonar can't tell who ran git reset, or whether they meant to."
+        files: [printable(f) for f in dropped_files(repo, old.tip)?]
+        next: if command.is_empty() { "Git still has ${if count == 1 { "it" } else { "them" }}, up to commit $tip." } else { "If nobody meant that, this notice's command brings ${if count == 1 { "it" } else { "them" }} back." }
+        command
+    })
+}
+
+/// Whether merging `theirs` into `ours` would change nothing, so the work is already there.
+priv fn adds_nothing(repo: Repo, ours: str, theirs: str) -> bool needs { std.sys.Process } fails { Trouble } {
+    let merge = git_status(repo.folder, "", ["merge-tree", "--write-tree", "--no-messages", "$ours", "$theirs"])?
+    merge.ok && merge.output.trim() == git(repo.folder, "", ["rev-parse", "$ours^{tree}"])?
 }
 
 /// Finds folders that were deleted since the last look.
@@ -206,8 +286,7 @@ priv fn was_committed(repo: Repo, old: Unfinished, folders: Vec<Agent>) -> bool 
 /// A notice about a deleted folder, or nothing if its work is in main now or somebody brought it back.
 priv fn describe_deleted(repo: Repo, old: Unfinished, folders: Vec<Agent>) -> Option<Notice> needs { std.sys.Process, std.sys.Fs } fails { Trouble } {
     let changed = unfinished_files(repo, old, "AMTD")?
-    let merge = git_status(repo.folder, "", ["merge-tree", "--write-tree", "--no-messages", "${repo.main}", "${old.whole}"])?
-    if merge.ok && merge.output.trim() == git(repo.folder, "", ["rev-parse", "${repo.main}^{tree}"])? { return .None }
+    if adds_nothing(repo, repo.main, old.whole)? { return .None }
     let files = [printable(f) for f in changed]
     for f in folders {
         // Compared with main, so that work someone else started here doesn't count.
