@@ -86,6 +86,8 @@ It names one change if it was running, or was run, after each merge. Otherwise i
 
 ## When only a lock file conflicts
 
+![Two agents each added a package to Vitess, and Git can't merge package-lock.json. table-sizes is merged first. The other agent runs the command Sonar gave it, and everything is clear.](demo/lock-file.gif)
+
 Two agents each add a package. Their code gets along, but both changed `package-lock.json`, and Git can't merge
 that. Nobody should fix it by hand, because npm writes that file.
 
