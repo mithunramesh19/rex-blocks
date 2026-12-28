@@ -72,6 +72,9 @@ as all clear, and never blames an agent for it.
 | `?` purple | No answer: the tests hung, were killed or couldn't start, or Git couldn't read a folder | You |
 | `~` grey | Failed, then passed on the same files. Counted as passing | Nobody yet |
 
+A pale `◇` under **Noticed** isn't a failure. It's something that may matter, though nothing proved that
+any code is wrong. A dotted line joins the agents it's about.
+
 Before it blames an agent, Sonar runs the failing tests again, then runs main's. If main has stopped
 passing too, the cause is your computer (Docker isn't running, say), so you get one message instead of
 one for each agent.
@@ -98,6 +101,7 @@ it.** In the main folder, the exit code is about everyone: 0 only if nothing is 
 | `verdict` | For everyone: `Clear`, `Clash`, `NotReady`, `MainBroken` or `CouldNotCheck` |
 | `summary` | Everything in a sentence or two |
 | `problems` | Each has a `kind`, the `agents` it's about, a `reason`, and `evidence` (the end of the test output) or `conflict_files`. The kinds are `Clash`, `Conflicts` (with main), `Fails` (alone), `CouldNotCheck` and `Flaky`. No `agents` means it's about main or the computer. If main is flaky, `agents` has main's name |
+| `noticed` | What else Sonar saw. Each has a `kind`, the `agents` it's about, a `reason`, and what to do in `next`. Nothing here is proven wrong, so it never changes the verdict or the exit code |
 | `fit` | The agents whose work passes when it's all combined |
 | `agents` | Each agent's `folder`, `changed_files`, and how its work does `alone` |
 
