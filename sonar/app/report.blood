@@ -73,12 +73,12 @@ pub struct Problem {
 
 /// The steps of a scan, in order. Narrowing only happens if everyone's work breaks together.
 @derive(std.Json, Eq, Copy)
-pub enum Step { Main, Alone, Together, Narrowing, Finished }
+pub enum Stage { Main, Alone, Together, Narrowing, Finished }
 
 /// How far the scan has got. The rest of the report can still be the last scan's answer.
 @derive(std.Json, Eq)
 pub struct Scan {
-    pub step: Step = .Main
+    pub step: Stage = .Main
     /// How many agents have been tested alone, out of how many that changed something.
     pub done: u64 = 0
     pub of: u64 = 0
