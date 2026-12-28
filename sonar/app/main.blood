@@ -57,12 +57,10 @@ priv struct Screen {
     told: str = ""
 }
 
-/// Tells Rex whether a person is needed, so that Sonar's tab shows it even when nobody is
+/// Tells Rex how far the scan is and whether a person is needed, so that Sonar's tab shows it even when nobody is
 /// looking at it. This is Rex's Program Status Protocol. Other terminals ignore it.
 priv fn Screen.tell_rex(mut s: Screen) {
-    let state = tab_state(s.report)
-    let message = std.enc.base64_str(std.bytes.of_str(printable(s.report.summary)), .Standard)
-    let status = "status state=$state:app=sonar:msg=$message\n"
+    let status = "status ${tab_status(s.report)}\n"
     if status == s.told { return }
     s.helper.write_all(std.bytes.of_str(status)) ?? ()
     s.told = status

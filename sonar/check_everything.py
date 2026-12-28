@@ -1,12 +1,22 @@
 """Runs the built ./sonar against real Git repositories, a fake Rex, and a real one if it's installed.
 
     blood build sonar.main -o ./sonar && python3 check_everything.py
+
+PART=1/3 runs the first third, so that several computers can share the work.
 """
 import concurrent.futures, contextlib, json, os, pathlib, pty, re, shutil, signal, socket, subprocess, sys, tempfile, threading, time, unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SONAR = HERE + "/sonar"
 ASK = "--autostart=false"  # Sonar passes this so that asking about panes never starts a Rex server.
+
+
+def load_tests(loader, suites, pattern):
+    """unittest calls this to ask which tests to run. Every third one, say, spreads the slow ones out."""
+    part, of = map(int, os.environ.get("PART", "1/1").split("/"))
+    if not 1 <= part <= of:
+        raise ValueError(f"There's no part {part} of {of}")
+    return unittest.TestSuite([test for suite in suites for test in suite][part - 1::of])
 
 
 class RealRex:
@@ -1890,6 +1900,10 @@ sys.exit(code)
             said = lambda: json.loads(rex.rex("block", "call", "-b", first, "program_status"))["records"]
             self.wait_until(lambda: said() and said()[0]["state"] == "blocked", "Sonar never told Rex about the clash")
             self.assertEqual((said()[0]["app"], said()[0]["msg"]), ("sonar", "checkout and pricing break together. search passes."))
+            self.set_tests("sleep 0.5; python3 -m unittest")  # another command, so it scans again
+            self.wait_until(lambda: said()[0].get("progress"), "Sonar never told Rex how far it is")
+            self.assertEqual(said()[0]["state"], "blocked")
+            self.wait_until(lambda: said()[0].get("progress") is None, "the scan never ended")
         rex.press_enter()
         self.wait_until(lambda: "THE TESTS SAY" in rex.screen(), "Enter didn't open the clash")
         self.assertEqual(rex.focused(), first)

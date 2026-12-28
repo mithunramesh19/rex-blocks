@@ -64,7 +64,7 @@ pub fn notice_losses(repo: Repo, mut losses: Losses, folders: Vec<Agent>, now: u
     }
     losses.deleted = still
     find_moved_back(repo, mut losses)?
-    for n in notice_dropped(repo, mut losses, folders) { notices.push(n.clone()) }
+    notices.append_move(notice_dropped(repo, mut losses, folders))
     notices
 }
 
