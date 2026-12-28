@@ -93,6 +93,7 @@ test "a long name keeps both ends, which tell it apart" {
 test "no pane size makes drawing fail" {
     for wide in 1..130u64 { for high in [1u64, 2, 3, 5, 10, 40] {
         assert shown(sample(), "pricing", wide, high).lines().len() == high
+        assert shown(hunt(), "a1", wide, high).lines().len() == high
     } }
     assert shown(Report { verdict: .Testing, summary: "" }, "", 120, 34).contains("TESTING")
 }
@@ -183,4 +184,154 @@ test "three agents that only break as a trio are drawn as one group, not as pair
         // A narrow pane has no sonar, but both name all three.
         for screen in [wide, shown(report, "a1", 60, 20)] { assert screen.contains("✕ $who") }
     }
+}
+
+/// Four agents while Sonar looks for the two that clash.
+priv fn hunt() -> Report {
+    let report = Report { verdict: .Testing, summary: "", main: "main", testing: ["a1", "a2"] }
+    report.agents = [Agent { name: "a${i + 1}", folder: "/a$i", alone: .Passes } for i in 0..4]
+    report.scan = Scan { step: .Narrowing, done: 4, of: 4, passed: 4, agents: ["a1", "a2", "a3", "a4"], tried: ["breaks xxxx", "works ..xx"] }
+    report
+}
+test "a scan shows its steps, and the suspects running out" {
+    let screen = shown(hunt(), "a1", 120, 34)
+    for words in ["✓ main ── ✓ alone 4 of 4 ── ✕ together ── ◌ narrowing, 4 left", "WHO BREAKS IT", "● ● ● ●  ✕ breaks", "· · ● ●  ✓ works", "● ● · ·  ◌ testing"] {
+        assert screen.contains(words)
+    }
+}
+test "the steps say how each part of a scan ended" {
+    let report = hunt()
+    report.testing = []
+    report.scan.step = .Finished
+    report.scan.passed = 3
+    report.problems = [
+        Problem { kind: .Clash, agents: ["a1", "a2"], reason: "", tried: ["breaks xxxx", "works ..xx", "breaks xx.."] }
+        Problem { kind: .Fails, agents: ["a3"], reason: "" }
+    ]
+    report.fit = ["a4"]
+    conclude(mut report)
+    let screen = shown(report, "a1", 120, 34)
+    assert screen.contains("✓ main ── ! alone 3 of 4 ── ✕ together 1 of 3 ── ✓ 1 clash named")
+    assert screen.contains("● ● · ·  ✕ breaks")
+    // It's proof for the clash, so it's shown with the clash.
+    assert !shown(report, "a3", 120, 34).contains("✕ breaks")
+    report.problems = []
+    report.scan.passed = 4
+    report.fit = ["a1", "a2", "a3", "a4"]
+    conclude(mut report)
+    assert shown(report, "a1", 120, 34).contains("✓ main ── ✓ alone 4 of 4 ── ✓ together 4 of 4")
+    report.problems = [Problem { kind: .Fails, reason: "" }]
+    conclude(mut report)
+    let broken = shown(report, "a1", 120, 34)
+    assert broken.contains("✕ main") && !broken.contains("alone 4 of 4")
+}
+test "having no answer isn't shown as a failure" {
+    let report = hunt()
+    report.testing = []
+    report.scan.step = .Finished
+    report.problems = [Problem { kind: .CouldNotCheck, agents: ["a1", "a2", "a3", "a4"], reason: "The tests ran out of time." }]
+    conclude(mut report)
+    assert shown(report, "a1", 120, 34).contains("✓ alone 4 of 4 ── ? together 0 of 4")
+    let trouble = shown(cannot_check("No test command.", []), "", 120, 34)
+    assert !trouble.contains("◌") && !trouble.contains("✓ main")
+}
+test "a search uses its own agents, not the ones in the last answer" {
+    let report = hunt()
+    report.agents = report.agents.slice(1, 4)
+    assert shown(report, "a2", 120, 34).contains("● ● · ·  ◌ testing")
+}
+test "the group that breaks is always shown, even after many that work" {
+    let report = hunt()
+    report.scan.tried = ["breaks xxxx"]
+    for i in 0..12 { report.scan.tried.push("works ...$i") }
+    assert shown(report, "a1", 120, 40).contains("● ● ● ●  ✕ breaks")
+}
+test "in a small pane, an open clash matters more than a new search" {
+    let report = hunt()
+    report.problems = [Problem { kind: .Clash, agents: ["a1", "a2"], reason: "They break together.", tried: ["breaks xx.."] }]
+    for i in 0..7 { report.scan.tried.push("works ...$i") }
+    report.agents[0].pane = "p1"
+    report.agents[0].status = "blocked"
+    assert shown(report, "a1", 80, 24).contains("needs you")
+}
+test "a narrow pane keeps the newest steps whole" {
+    assert shown(hunt(), "a1", 50, 24).contains("✕ together ── ◌ narrowing, 4 left")
+}
+test "with 50 agents, the suspects are counted, because their dots don't fit" {
+    let report = crowd()
+    report.problems[0].tried = ["breaks ${batatui.repeat("x", 50)}", "works ${batatui.repeat("x", 25)}${batatui.repeat(".", 25)}"]
+    let screen = shown(report, "agent-48", 120, 40)
+    assert screen.contains("50 agents  ✕ breaks") && screen.contains("25 agents  ✓ works")
+    report.problems[0].tried.push("works x${batatui.repeat(".", 49)}")
+    assert shown(report, "agent-48", 120, 40).contains("1 agent  ✓ works")
+}
+test "in a small pane, the agents in a clash matter more than how Sonar found them" {
+    let report = hunt()
+    report.testing = []
+    report.scan.step = .Finished
+    report.problems = [Problem { kind: .Clash, agents: ["a1", "a2"], reason: "They break together.", evidence: [batatui.repeat("x", 80) for _ in 0..4], tried: ["breaks xxxx", "works ..xx", "breaks xx.."] }]
+    report.agents[0].pane = "p1"
+    report.agents[0].status = "blocked"
+    conclude(mut report)
+    assert shown(report, "a1", 80, 24).contains("needs you")
+}
+
+/// Two agents in a clash, with what each one changed.
+priv fn fight() -> Report {
+    let report = hunt()
+    report.testing = []
+    report.scan.step = .Finished
+    report.problems = [Problem { kind: .Clash, agents: ["a1", "a2"], reason: "They break together.", evidence: ["cannot import name 'total'"], tried: ["breaks xx.."], changes: [
+        Change { agent: "a1", file: "checkout.py", lines: ["+from prices import total"] }
+        Change { agent: "a2", file: "prices.py", lines: ["-def total(items):", "+def total_price(items):"] }
+    ] }]
+    report.fit = ["a3", "a4"]
+    conclude(mut report)
+    report
+}
+priv fn close_up(report: Report, selected: str, wide: u64, high: u64) -> str {
+    let .Some(p) = clash_of(report, selected) else { return "nothing to look at" }
+    let b = batatui.Buffer.new(batatui.rect(0, 0, wide, high))
+    draw_closer(report, p, selected, mut b)
+    b.plain()
+}
+test "looking closer shows both changes side by side, and what the tests said" {
+    let screen = close_up(fight(), "a1", 120, 34)
+    for words in ["✕ a1, a2", "› a1", "checkout.py", "+from prices import total", "prices.py", "-def total(items):", "THE TESTS SAY", "cannot import name 'total'", "● ● · ·  ✕ breaks", "Enter back"] {
+        assert screen.contains(words)
+    }
+    let side_by_side = [l.clone() for l in screen.lines() if l.contains("checkout.py") && l.contains("prices.py")]
+    assert side_by_side.len() == 1
+}
+test "in a narrow pane the changes are below each other, with the chosen agent first" {
+    let screen = close_up(fight(), "a2", 60, 30)
+    let first = [l.clone() for l in screen.lines() if l.contains(".py")][0]
+    assert first.contains("prices.py") && screen.contains("checkout.py")
+    for wide in 1..100u64 { for high in [1u64, 3, 8, 24] { assert close_up(fight(), "a1", wide, high).lines().len() == high } }
+}
+test "only an agent in a clash can be looked at more closely" {
+    assert close_up(fight(), "a3", 120, 34) == "nothing to look at"
+    assert shown(fight(), "a1", 120, 34).contains("Enter look closer")
+    assert shown(fight(), "a3", 120, 34).contains("Enter open its pane")
+}
+test "in a small pane, the test output is still there" {
+    let report = fight()
+    for i in 0..2 { report.problems[0].changes[i].lines = ["+line $n" for n in 0..14] }
+    report.problems[0].evidence = ["output $n" for n in 0..6]
+    assert close_up(report, "a1", 80, 24).contains("output 5")
+}
+test "at every ordinary size, the end of the output is there, and at 30 rows the pair that breaks too" {
+    let report = fight()
+    for i in 0..2 { report.problems[0].changes[i].lines = ["+line $n" for n in 0..14] }
+    report.problems[0].evidence = ["output $n" for n in 0..12]
+    report.problems[0].tried = ["breaks xxxx", "works ..xx", "breaks xxx.", "breaks xx..", "works .x..", "works x..."]
+    for (wide, high) in [(80u64, 24u64), (100, 24), (120, 30), (120, 40)] { assert close_up(report, "a1", wide, high).contains("output 11") }
+    for high in [30u64, 40] { assert close_up(report, "a1", 120, high).contains("● ● · ·  ✕ breaks") }
+}
+test "an agent without lines to show still has its place" {
+    let report = fight()
+    report.agents[0].changed_files = ["logo.png"]
+    report.problems[0].changes = []
+    let screen = close_up(report, "a1", 120, 34)
+    assert screen.contains("› a1") && screen.contains("Changed logo.png.") && screen.contains("THE TESTS SAY")
 }

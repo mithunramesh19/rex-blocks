@@ -1,0 +1,145 @@
+// Picks the few lines of each agent's work that a problem is about, out of maybe thousands.
+namespace sonar
+
+/// How many lines of a change to keep, and how many of them come before the line that matters most.
+priv const KEEP: u64 = 14
+priv const BEFORE: u64 = 4
+
+/// The names in some text: letters, digits and _, at least 3 long.
+priv fn words_in(text: str) -> Set<str> {
+    let result: Set<str> = Set.new()
+    let word = ""
+    for c in "$text ".chars() {
+        if (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c == 95 || c > 127 {
+            std.text.push_char(mut word, std.text.Char(c))
+        } else {
+            if word.len() > 2 { result.insert(word) }
+            word = ""
+        }
+    }
+    result
+}
+
+/// The names in the lines that a diff adds or takes away: "+" or "-".
+priv fn words_with(diff: str, sign: str) -> Set<str> {
+    words_in(std.text.join([l[1..l.len()].clone() for l in diff.lines() if l.starts_with(sign) && !l.starts_with("$sign$sign$sign ")], "\n"))
+}
+
+/// The names that one side took away and the other added. In a clash, that's often a function that
+/// one agent renamed and another started to use.
+priv fn crossed(mine: str, theirs: str) -> Set<str> {
+    let result: Set<str> = Set.new()
+    for (from, to) in [("$mine", "$theirs"), ("$theirs", "$mine")] {
+        let kept = words_with(from, "+")
+        let used = words_with(to, "+")
+        for word in words_with(from, "-").items_view() { if used.contains(word) && !kept.contains(word) { result.insert(word.clone()) } }
+    }
+    result
+}
+
+/// The lines of the old file that a hunk covers, such as "a.go" 12 to 19.
+priv struct Span { file: str, from: u64, to: u64 }
+
+/// Every hunk's place in the old files. A diff is read the same way as in `part_about`.
+priv fn spans(diff: str) -> Vec<Span> {
+    let result: Vec<Span> = []
+    let file = ""
+    let left: (u64, u64) = (0, 0)
+    for line in diff.lines() {
+        if left.0 > 0 || left.1 > 0 { left = take(line, left); continue }
+        file = file_in(line, file)
+        if line.starts_with("@@ ") { left = sizes(line); result.push(Span { file: file.clone(), from: changed_from(line), to: changed_from(line) + left.0 }) }
+    }
+    result
+}
+
+/// Finds the changed line that says the most about a clash, and gives back the lines around it.
+/// `output` is what the tests said, and `others` is what the other agents changed. A long name counts
+/// for more, because CheckTaintValidation says more than err does. A crossed name counts ten times.
+/// Tests count for half, because they show that something broke, and the cause is mostly elsewhere.
+/// If Git refused to combine the work, a hunk in the same place as another agent's comes first.
+///
+/// `diff` is what `git diff` prints. Only its hunks are used, so a line of someone's code that looks
+/// like one of Git's headings can't confuse it.
+pub fn part_about(agent: str, diff: str, others: str, output: str, git_refused: bool) -> Option<Change> {
+    let wanted = words_in(if git_refused { others } else { output })
+    let cross = crossed(diff, others)
+    let theirs = if git_refused { spans(others) } else { [] }
+    let best: Option<Change> = .None
+    let best_score: u64 = 0
+    let file = ""
+    let hunk: Vec<str> = []
+    let hunk_best: u64 = 0
+    let hunk_score: u64 = 0
+    let same_place = false
+    let left: (u64, u64) = (0, 0)
+    // The last line closes the last hunk.
+    for line in "$diff\ndiff --git end".lines() {
+        if left.0 > 0 || left.1 > 0 {
+            left = take(line, left)
+            if line.starts_with("\\") { continue }
+            // A minified file can be one line of 5 MB.
+            let start = line[0..std.text.floor_char_boundary(line, 300)].clone()
+            let short = printable(start.replace("\t", "    "))
+            let score: u64 = 0
+            if line.starts_with("+") || line.starts_with("-") {
+                score = if same_place { 1000000 } else { 1 }
+                for word in words_in(short).items_view() {
+                    if cross.contains(word) { score += word.len() * 10 } else if wanted.contains(word) { score += word.len() }
+                }
+                if file.contains("test") || file.contains("Test") { score = (score + 1) / 2 }
+            }
+            if score > hunk_score { hunk_score = score; hunk_best = hunk.len() }
+            hunk.push(short)
+            continue
+        }
+        // The hunk is over.
+        if hunk_score > best_score {
+            let from = batatui.sub(hunk_best, BEFORE)
+            best = .Some(Change { agent: agent.clone(), file: file.clone(), lines: hunk.slice(from, batatui.min(from + KEEP, hunk.len())) })
+            best_score = hunk_score
+        }
+        file = file_in(line, file)
+        hunk = []
+        hunk_score = 0
+        if line.starts_with("@@ ") {
+            left = sizes(line)
+            let from = changed_from(line)
+            same_place = false
+            for s in theirs { if s.file == file && from <= s.to && s.from <= from + left.0 { same_place = true } }
+        }
+    }
+    best
+}
+
+/// How many old and new lines are left in a hunk after this one. "\\ No newline" isn't a line.
+priv fn take(line: str, left: (u64, u64)) -> (u64, u64) {
+    if line.starts_with("\\") { return left }
+    (if line.starts_with("+") { left.0 } else { batatui.sub(left.0, 1) }, if line.starts_with("-") { left.1 } else { batatui.sub(left.1, 1) })
+}
+
+/// The file that a heading names, or the one from before. A name with a quote or a tab in it is
+/// quoted in the later headings, so the first one is a start. A deleted file's new name is /dev/null,
+/// so its old one stays.
+priv fn file_in(line: str, before: str) -> str {
+    if line.starts_with("diff --git ") { return printable(line[11..line.len()]) }
+    if line.starts_with("--- a/") || line.starts_with("+++ b/") { return printable(line[6..line.len()]) }
+    before.clone()
+}
+
+/// The first old line of a hunk: the 12 in "@@ -12,7 +12,9 @@".
+priv fn changed_from(heading: str) -> u64 {
+    let part = heading.split(" ")[1].split(",")[0].clone()
+    std.num.parse_u64(part[1..part.len()]) ?? 0
+}
+
+/// How many old and new lines a hunk has, from a heading such as "@@ -12,7 +12,9 @@".
+priv fn sizes(heading: str) -> (u64, u64) {
+    let parts = heading.split(" ")
+    if parts.len() < 3 { (0, 0) } else { (size(parts[1]), size(parts[2])) }
+}
+/// The 7 in "-12,7". Git leaves it out when it's 1.
+priv fn size(part: str) -> u64 {
+    let numbers = part.split(",")
+    if numbers.len() < 2 { 1 } else { std.num.parse_u64(numbers[1]) ?? 0 }
+}
