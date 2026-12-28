@@ -386,7 +386,7 @@ pub fn check(repo: Repo, origin: Origin, move agents: Vec<Agent>, last: Option<R
         verdict: .Testing, summary: "Testing everyone's work together."
         // Only a check can find removed tests, so this one looks for them again.
         noticed: if last is .Some(l) { [n.clone() for n in l.noticed if n.kind != .RemovedTest] } else { [] }
-        main: repo.branch.clone(), test_command: repo.test_command.clone(), agents: move agents
+        main: repo.branch.clone(), main_commit: repo.main.clone(), test_command: repo.test_command.clone(), agents: move agents
         unchecked: "${unchecked_sentence(repo.uncommitted)} ${none_match(repo, origin)}".trim().clone()
     }
     if last is .Some(l) && l.verdict == .Clear {
