@@ -16,11 +16,11 @@ It runs in a [Rex](https://www.superlogical.com/rex) pane and is drawn with
 ## Try it
 
 You need Git 2.38 or later, Clang 18 or later (16 and 17 can't build it), Python 3 for the demo, and
-Blood 0.0.19:
+Blood 0.0.25:
 
 ```sh
-curl -fsSLO https://raw.githubusercontent.com/anomalyco/blood/v0.0.19/tools/install/install.sh
-sh install.sh --version 0.0.19
+curl -fsSLO https://raw.githubusercontent.com/anomalyco/blood/v0.0.25/tools/install/install.sh
+sh install.sh --version 0.0.25
 export PATH="$HOME/.blood/bin:$PATH"
 ```
 
@@ -183,7 +183,7 @@ again. You can delete that folder at any time.
 ## Check it yourself
 
 ```sh
-blood test sonar --release    # includes every way four agents' work can break together
+blood test sonar    # includes every way four agents' work can break together
 blood build sonar.main -o ./sonar
 python3 check_everything.py   # real Git repositories, a fake Rex, and the real one if you have it
 ```

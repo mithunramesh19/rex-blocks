@@ -45,7 +45,7 @@ they're already there. Then use them at these points:
 that folder:
 
 ```sh
-blood check && blood test sonar --release
+blood check && blood test sonar
 blood build sonar.main -o ./sonar && python3 check_everything.py
 ```
 
