@@ -49,8 +49,8 @@ only run on Linux with an Intel or AMD processor. Nobody has tried it on a Mac y
 
 ```sh
 # Blood, the language Sonar is written in
-curl -fsSLO https://raw.githubusercontent.com/anomalyco/blood/v0.0.19/tools/install/install.sh
-sh install.sh --version 0.0.19
+curl -fsSLO https://raw.githubusercontent.com/anomalyco/blood/v0.0.25/tools/install/install.sh
+sh install.sh --version 0.0.25
 export PATH="$HOME/.blood/bin:$PATH"
 
 # Sonar
