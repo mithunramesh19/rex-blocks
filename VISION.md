@@ -28,6 +28,7 @@ Sonar can already show these conflicts:
 - Two agents' work conflicts only in a lock file.
 - Two new files take the same migration number, or are one file on a Mac.
 - An agent took out a test that its work no longer passes.
+- An agent on another computer pushed work that clashes, if you ask Sonar to check pushed branches.
 - Agents use one database, so one's changes to it reach the others.
 - An agent's work fails only because it needs another agent's unfinished work, or the work only fits in one order.
 
@@ -35,7 +36,6 @@ These are still to add. A number is a closed pull request that already tries it.
 it has to be joined with main by hand. The list isn't final.
 
 - Agents share one folder and wipe each other's edits #47 #48
-- An agent on another computer pushed work that clashes #46
 - A forced push removed someone's commits #49
 - Work in separate repos doesn't fit together, such as a backend and its frontend
 

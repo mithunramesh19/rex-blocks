@@ -1,0 +1,107 @@
+// Reads the branches that agents on other computers pushed to origin, if Sonar was asked to. Work that
+// isn't pushed can't be seen from here.
+namespace sonar
+
+/// A branch on origin and the commit it's at.
+@derive(Eq)
+pub struct Branch { name: str, commit: str }
+
+/// What origin last said.
+pub struct Origin {
+    branches: Vec<Branch> = []
+    /// Why origin couldn't be read, or empty.
+    trouble: str = ""
+    /// When to ask again.
+    pub ask_at: u64 = 0
+}
+
+/// Seconds between two questions to origin while Sonar keeps watching. After a failure it waits longer,
+/// because a network that never answers holds up every look.
+priv const PAUSE: u64 = 15
+priv const PAUSE_AFTER_TROUBLE: u64 = 60
+
+/// Runs a Git command that may have to reach origin.
+priv fn ask_git(repo: Repo, seconds: u64, args: Vec<str>) -> str needs { std.sys.Process } fails { Trouble } {
+    // Nobody is there to type a password, so these make Git fail instead of waiting for one.
+    let done = git_with(["GIT_TERMINAL_PROMPT=0", "GIT_ASKPASS=false", "SSH_ASKPASS=false", "SSH_ASKPASS_REQUIRE=force"], seconds, repo.folder, args)?
+    if done.code == 124 { fail Trouble { message: "It didn't answer within $seconds seconds." } }
+    // ssh gives the reason first, then three lines that are always the same.
+    if !done.ok { fail Trouble { message: std.text.join(last_lines(done.errors, 4), " ") } }
+    done.output.clone()
+}
+
+/// Which of the branches in `sonar.branches` are on origin. Downloads the commits that aren't here yet.
+///
+/// It moves no branch and leaves origin/... as it was. Moving that would tell
+/// `git push --force-with-lease` that someone here has seen work that nobody has looked at.
+priv fn read_origin(repo: Repo) -> Vec<Branch> needs { std.sys.Process } fails { Trouble } {
+    let question: Vec<str> = ["ls-remote", "origin"]
+    for pattern in repo.branches { question.push("refs/heads/$pattern") }
+    let found: Vec<Branch> = []
+    let missing: Vec<str> = []
+    for line in ask_git(repo, 15, question)?.lines() {
+        let parts = line.split("	refs/heads/")
+        if parts.len() != 2 { continue }
+        if !has_commit(repo, parts[0]) { missing.push(parts[0].clone()) }
+        found.push(Branch { name: parts[1].clone(), commit: parts[0].clone() })
+    }
+    if missing.is_empty() { return found }
+    let download: Vec<str> = ["fetch", "--quiet", "--no-tags", "--no-write-fetch-head", "--no-recurse-submodules", "--no-auto-maintenance", "origin"]
+    download.append_move(missing)
+    ask_git(repo, 60, download)?
+    found
+}
+
+/// Asks origin again, unless it's too soon or `sonar.branches` isn't set. If origin can't be read, what
+/// it said before still counts.
+pub fn ask_origin(repo: Repo, mut origin: Origin) needs { std.sys.Process, std.sys.Clock } {
+    if repo.branches.is_empty() { origin = Origin {}; return }
+    if std.sys.Clock.now() < origin.ask_at { return }
+    origin.trouble = ""
+    origin.branches = read_origin(repo) catch { Trouble { message, .. } => { origin.trouble = message; origin.branches.clone() } }
+    let pause = if origin.trouble.is_empty() { PAUSE } else { PAUSE_AFTER_TROUBLE }
+    origin.ask_at = std.sys.Clock.now() + pause * 1000000000
+}
+
+/// Whether this branch is on this computer too, and was already where origin has it. Then the copy here
+/// is the newer one, even if its commits were rewritten since.
+priv fn is_older_copy(repo: Repo, branch: Branch) -> bool needs { std.sys.Process } fails { Trouble } {
+    let log = git_status(repo.folder, "", ["rev-list", "--walk-reflogs", "refs/heads/${branch.name}", "--"])?
+    log.ok && log.output.lines().contains(branch.commit)
+}
+
+/// The agent behind a pushed branch, or nothing if main and the agents here have all of its work.
+priv fn agent_behind(repo: Repo, agents: Vec<Agent>, branch: Branch) -> Option<Agent> needs { std.sys.Process } fails { Trouble } {
+    let show: Vec<str> = ["log", "-1", "--format=%cd", "--date=iso-local", "--no-show-signature", branch.commit.clone(), "--not", repo.main.clone()]
+    for a in agents { if !a.snapshot.is_empty() { show.push(a.snapshot.clone()) } }
+    let committed = git(repo.folder, "", show)?
+    if committed.is_empty() { return .None }
+    if agents.any({ a => a.name == printable(branch.name) }) && is_older_copy(repo, branch)? { return .None }
+    let changed = git(repo.folder, "", ["diff", "--name-only", "${repo.main}...${branch.commit}"])?
+    .Some(Agent {
+        name: "origin/${printable(branch.name)}", folder: "", snapshot: branch.commit.clone(), committed
+        alone: if changed.is_empty() { .NoChanges } else { .Untested }
+        changed_files: [printable(l) for l in changed.lines()]
+    })
+}
+
+/// Adds an agent for each pushed branch with work that isn't here. If origin couldn't be read, it adds
+/// one that says so, because the answer is then missing someone.
+pub fn add_pushed(repo: Repo, origin: Origin, mut agents: Vec<Agent>) needs { std.sys.Process } {
+    let pushed: Vec<Agent> = []
+    for branch in origin.branches {
+        let found = agent_behind(repo, agents, branch) catch { Trouble { message, .. } =>
+            Option.Some(Agent { name: "origin/${printable(branch.name)}", folder: "", alone: .CouldNotCheck, trouble: message })
+        }
+        if found is .Some(agent) { pushed.push(agent.clone()) }
+    }
+    agents.append_move(pushed)
+    // No branch can have this name, because of the space.
+    if !origin.trouble.is_empty() { agents.push(Agent { name: "origin's branches", folder: "", alone: .CouldNotCheck, trouble: "Sonar couldn't read them. ${origin.trouble}" }) }
+}
+
+/// Says so if no branch matches. The other agent may not have pushed yet, or there's a typing mistake.
+pub fn none_match(repo: Repo, origin: Origin) -> str {
+    if repo.branches.is_empty() || !origin.branches.is_empty() || !origin.trouble.is_empty() { return "" }
+    "No branch on origin matches ${printable(std.text.join(repo.branches, " or "))}."
+}

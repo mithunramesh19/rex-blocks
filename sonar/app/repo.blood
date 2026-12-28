@@ -17,6 +17,8 @@ pub struct Repo {
     pub seconds: u64
     /// Whether to look for an order to merge in. It costs about one test run for each agent.
     pub order: bool
+    /// Which branches on origin to check too, such as "claude/*". Empty means that Sonar never asks origin.
+    pub branches: Vec<str>
     /// The folder Sonar was started in.
     pub here: str
     /// Whether `here` is an agent's worktree and not the main one. Comparing folders isn't enough:
@@ -61,15 +63,19 @@ pub fn no_answer(code: u8, seconds: u64) -> str {
 /// Runs git. `index` replaces the list of staged files Git would normally use.
 /// The fixed dates give the same work the same commit ID every time.
 pub fn git_status(folder: str, index: str, args: Vec<str>) -> Finished needs { std.sys.Process } fails { Trouble } {
+    git_with(if index.is_empty() { [] } else { ["GIT_INDEX_FILE=$index"] }, 600, folder, args)?
+}
+/// Like `git_status`, with more environment settings and a time limit.
+pub fn git_with(settings: Vec<str>, seconds: u64, folder: str, args: Vec<str>) -> Finished needs { std.sys.Process } fails { Trouble } {
     let all: Vec<str> = ["-u", "GIT_DIR", "-u", "GIT_WORK_TREE", "-u", "GIT_INDEX_FILE",
         "GIT_AUTHOR_DATE=@0 +0000", "GIT_COMMITTER_DATE=@0 +0000", "GIT_OPTIONAL_LOCKS=0"]
-    if !index.is_empty() { all.push("GIT_INDEX_FILE=$index") }
+    all.append_cloned(settings)
     // safecrlf would refuse to save files whose line endings Git is set to change.
     for a in ["git", "-c", "user.name=sonar", "-c", "user.email=sonar@localhost", "-c", "core.quotePath=false", "-c", "core.safecrlf=false"] {
         all.push(a.clone())
     }
     all.append_cloned(args)
-    run("env", move all, folder, false)?
+    run_for(seconds, "env", move all, folder, false)?
 }
 pub fn git(folder: str, index: str, args: Vec<str>) -> str needs { std.sys.Process } fails { Trouble } {
     let done = git_status(folder, index, args)?
@@ -106,6 +112,7 @@ pub fn open_repo(folder: str, scratch: str) -> Repo needs { std.sys.Process } fa
     Repo {
         seconds, uncommitted
         order: order.output.trim() == "true"
+        branches: [l.clone() for l in git_status(folder, "", ["config", "--get-all", "sonar.branches"])?.output.lines() if !l.is_empty()]
         git_folder: git_folder.clone()
         in_worktree: git(folder, "", ["rev-parse", "--path-format=absolute", "--git-dir"])? != git_folder
         branch: git(main_folder, "", ["rev-parse", "--abbrev-ref", "HEAD"])?

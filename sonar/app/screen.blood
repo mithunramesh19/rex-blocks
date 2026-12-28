@@ -59,6 +59,8 @@ priv fn alone_look(a: Alone) -> (str, batatui.Color) {
 
 /// Rex's word for an agent waiting on a person is "blocked".
 priv fn status_words(agent: Agent) -> str {
+    // "2026-12-26 17:14:00 +0000" as "12-26 17:14": how old another computer's work is.
+    if agent.committed.len() > 16 { return agent.committed[5..16].clone() }
     if agent.pane.is_empty() { return "no pane" }
     match agent.status { "" => "open", "blocked" => "needs you", other => other.clone() }
 }

@@ -143,7 +143,7 @@ priv fn find_problems(repo: Repo, mut report: Report, last: Option<Report>)
         if report.agents[i].alone == .NoChanges { continue }
         defer { report.scan.done += 1 }
         if report.agents[i].alone == .CouldNotCheck {
-            report.problems.push(Problem { kind: .CouldNotCheck, agents: [name], reason: "Sonar can't read this folder. ${report.agents[i].trouble}" })
+            report.problems.push(Problem { kind: .CouldNotCheck, agents: [name], reason: "${if report.agents[i].folder.is_empty() { "" } else { "Sonar can't read this folder. " }}${report.agents[i].trouble}" })
             continue
         }
         let alone = try_group(repo, report.agents, ["$name"], meanwhile(report, last), true)?
@@ -307,7 +307,7 @@ priv fn note_flaky(mut report: Report, group: Vec<str>, seen: Outcome) {
 
 /// Checks everything and draws the conclusion. If Sonar gets stuck, the report says so and
 /// blames nobody.
-pub fn check(repo: Repo, move agents: Vec<Agent>, last: Option<Report>) -> Report
+pub fn check(repo: Repo, origin: Origin, move agents: Vec<Agent>, last: Option<Report>) -> Report
     needs { std.sys.Process, std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
     let report = Report {
         verdict: .Testing, summary: "Testing everyone's work together."
@@ -345,7 +345,7 @@ pub fn check(repo: Repo, move agents: Vec<Agent>, last: Option<Report>) -> Repor
     report.scan.step = .Finished
     report.scan.tried = []
     report.scan.agents = []
-    report.unchecked = unchecked_sentence(repo.uncommitted).trim().clone()
+    report.unchecked = "${unchecked_sentence(repo.uncommitted)} ${none_match(repo, origin)}".trim().clone()
     conclude(mut report)
     // Now that there's a conclusion, the advice can include what was noticed.
     let noticed = report.noticed.clone()
@@ -386,6 +386,7 @@ pub fn watch(folder: str, scratch: str) needs { std.sys.Process, std.sys.Fs, std
     let memory = Memory {}
     let databases = SeenDatabases {}
     let filenames: Vec<Notice> = []
+    let origin = Origin {}
     while true {
         let started = std.sys.Clock.now()
         let next = try {
@@ -394,13 +395,15 @@ pub fn watch(folder: str, scratch: str) needs { std.sys.Process, std.sys.Fs, std
             let agents = find_agents(repo)?
             let shared = add_panes(repo, mut agents)
             let folders = agents.clone()
+            ask_origin(repo, mut origin)
+            add_pushed(repo, origin, mut agents)
             // main's own edits aren't tested, but agents working in its folder can still lose them. An
             // empty snapshot means that Git couldn't save it, and that mustn't stop the check.
             folders.push(Agent { name: "", folder: repo.folder.clone(), snapshot: take_snapshot(repo, repo.folder, "--update") catch { Trouble { .. } => "" } })
             // If Git can't answer now, what was noticed earlier still stands.
             shared = add_mix_ups(repo, mut losses, folders, shared) catch { Trouble { .. } => shared.clone() }
             lost = notice_losses(repo, mut losses, folders, now) catch { Trouble { .. } => lost.clone() }
-            let work = "${repo.main} ${repo.branch} ${repo.here} ${repo.uncommitted} ${repo.test_command} ${repo.seconds} ${repo.order} ${std.text.join(["${a.name} ${a.folder} ${a.snapshot} ${a.trouble}" for a in agents], " ")}"
+            let work = "${repo.main} ${repo.branch} ${repo.here} ${repo.uncommitted} ${repo.test_command} ${repo.seconds} ${repo.order} ${none_match(repo, origin)} ${std.text.join(["${a.name} ${a.folder} ${a.snapshot} ${a.trouble}" for a in agents], " ")}"
             // Names can only change with the work, unlike ports.
             if work != checked { filenames = notice_filenames(repo, agents) catch { Trouble { .. } => filenames.clone() } }
             let noticed = lost.clone()
@@ -414,8 +417,10 @@ pub fn watch(folder: str, scratch: str) needs { std.sys.Process, std.sys.Fs, std
             if work != checked || (worth_retrying(answer) && std.sys.Clock.now() >= retry_at) {
                 if work != checked { wait = 30 }
                 // Tests only run for files that haven't been tested, so a renamed folder is quick.
-                answer = check(repo, move agents, .Some(answer.clone()))?
+                answer = check(repo, origin, move agents, .Some(answer.clone()))?
                 checked = work
+                // Someone may have pushed during the check, so ask before giving the answer.
+                origin.ask_at = 0
                 unsaid = true
                 retry_at = std.sys.Clock.now() + wait * 1000000000
                 wait = longer(wait)
