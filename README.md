@@ -57,8 +57,8 @@ couldn't check. It never calls that all clear, and never blames an agent for it.
 
 ## Try it
 
-You need Git 2.38, Clang 18 and Python 3, or later versions. Sonar is built from source, and so far it has
-only run on Linux with an Intel or AMD processor. 
+Sonar is built from source. We test it on Linux with an Intel or AMD processor, where you need Git 2.38,
+Clang 18 and Python 3, or later versions. On a Mac [it's still early](#on-a-mac).
 
 ```sh
 # Blood, the language Sonar is written in
@@ -82,6 +82,28 @@ In about ten seconds, `checkout` and `pricing` turn red. Choose one with ↑ and
 why:
 
 ![Both changes side by side: checkout imports total, and pricing has renamed it. Below, the tests' ImportError and the groups Sonar tested.](sonar/demo/look-closer.png)
+
+### On a Mac
+
+Sonar has been built and run on one Mac so far. It showed a clash in a Rex pane there, but we
+haven't finished testing, so expect rough edges:
+
+- Some of our tests fail there, and we don't know why yet. Most of those are about dropped commits, so don't
+  rely on what Sonar says about them.
+- The [plans block](sonar/README.md#stop-clashes-before-they-start) isn't confirmed to work. It needs the Rex
+  1.1 preview, and that Mac had Rex 1.0.1.
+- More than half of the tests that run Sonar from start to finish haven't been tried there yet.
+
+You need macOS 15 or later, Apple silicon and Xcode's Command Line Tools (`xcode-select --install`), which
+include Git, Clang and Python 3.
+
+If the build fails while linking, try it with the Command Line Tools instead of Xcode. That helped when
+Xcode 16.3 was selected and the Mac also had the newer 27.3 SDK:
+
+```sh
+export DEVELOPER_DIR=/Library/Developer/CommandLineTools
+blood build sonar.main -o ./sonar
+```
 
 ## Use it on your repo
 
