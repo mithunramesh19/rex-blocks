@@ -2429,6 +2429,113 @@ sys.exit(code)
     def names_noticed(self, agent="main"):
         return [(n["kind"], sorted(n["agents"]), n["label"]) for n in self.sonar(agent)["noticed"]]
 
+    HELPER = """
+
+def {name}(items, limit):
+    kept = []
+    for item in sorted(items, key=lambda i: (-len(i), i)):
+        if len(kept) < limit and item not in kept:
+            kept.append(item.strip().lower())
+    if len(items) > len(kept):
+        kept.append(str(len(items) - len(kept)) + " more")
+    return ", ".join(kept) or "nothing"
+"""
+
+    def write(self, agent, file, text, how="a"):
+        with open(f"{self.shop}/{agent}/{file}", how) as f:
+            f.write(text)
+
+    def test_notices_the_same_function_written_twice(self):
+        self.fix_the_clash()
+        self.write("pricing", "offers.py", self.HELPER.format(name="longest"))
+        self.write("checkout", "receipts.py", self.HELPER.format(name="top_names").replace("limit", "most"))
+        report = self.sonar("checkout")
+        [copy] = report["noticed"]
+        self.assertEqual((copy["kind"], sorted(copy["agents"]), copy["label"], sorted(copy["files"])), ("SameFunction", ["checkout", "pricing"], "same function", ["offers.py", "receipts.py"]))
+        self.assertIn("longest() in offers.py", copy["reason"])
+        self.assertIn("top_names() in receipts.py", copy["reason"])
+        self.assertEqual((report["verdict"], copy["next"] in report["next"]), ("Clear", True))
+        # Many copies between two agents are one thing to notice.
+        for agent, file in ("pricing", "more.py"), ("checkout", "extra.py"):
+            self.write(agent, file, "def add_up(prices):\n    return " + " + ".join(f"prices[{i}]" for i in range(20)) + "\n")
+        [copy] = self.sonar()["noticed"]
+        self.assertIn("1 more", copy["reason"])
+        with self.watch() as report:
+            while not report()["noticed"]:
+                pass
+            for agent, file in ("checkout", "extra.py"), ("checkout", "receipts.py"):
+                os.remove(f"{self.shop}/{agent}/{file}")
+            while report()["noticed"]:
+                pass
+
+    def test_notices_a_function_that_git_keeps_twice(self):
+        """Each adds discount() to offers.py in another place. Python quietly takes the last one."""
+        self.fix_the_clash()
+        self.write("main", "offers.py", "".join(f"LINE_{i} = {i}\n" for i in range(9)))
+        self.commit_work("main")
+        for agent, line, how in ("checkout", 1, "x // 2"), ("search", 7, "x - 1"):
+            self.sh("git merge -q --ff-only main", agent)
+            self.edit(agent, "offers.py", f"LINE_{line} = {line}\n", f"LINE_{line} = {line}\ndef discount(x):\n    return {how}\n")
+        [copy] = self.sonar()["noticed"]
+        self.assertEqual((copy["kind"], sorted(copy["agents"]), copy["files"]), ("SameFunction", ["checkout", "search"], ["offers.py"]))
+        self.assertIn("Git keeps both", copy["reason"])
+
+    def test_notices_a_method_that_git_keeps_twice(self):
+        """Two of the agents that built Sonar both added commit() to the class Shop in this file. Five tests broke."""
+        self.fix_the_clash()
+        lines = "".join(f"    LINE_{i} = {i}\n" for i in range(9))
+        self.write("main", "test_orders.py", f"class Shop:\n{lines}\nclass Other:\n    LAST = 1\n")
+        self.commit_work("main")
+        for agent, line, method in ("checkout", 1, "def commit(self, message): pass"), ("search", 7, "def commit(self, agent): pass"):
+            self.sh("git merge -q --ff-only main", agent)
+            self.edit(agent, "test_orders.py", f"    LINE_{line} = {line}\n", f"    LINE_{line} = {line}\n    {method}\n")
+        self.assertEqual([(n["kind"], n["files"]) for n in self.sonar()["noticed"]], [("SameFunction", ["test_orders.py"])])
+        # What an agent repeats by itself is its own business.
+        self.sh("git checkout -q test_orders.py", "search")
+        self.edit("checkout", "test_orders.py", "    LINE_7 = 7\n", "    LINE_7 = 7\n    def commit(self): pass\n")
+        self.assertEqual(self.sonar()["noticed"], [])
+        # In another class it's another method.
+        self.edit("checkout", "test_orders.py", "    LINE_7 = 7\n    def commit(self): pass\n", "    LINE_7 = 7\n")
+        self.edit("search", "test_orders.py", "    LAST = 1\n", "    LAST = 1\n    def commit(self, agent): pass\n")
+        self.assertEqual(self.sonar()["noticed"], [])
+
+    def test_the_same_work_in_two_branches_is_not_written_twice(self):
+        self.fix_the_clash()
+        for agent in ("pricing", "checkout"):
+            self.write(agent, "offers.py", self.HELPER.format(name="longest"))
+        self.assertEqual(self.sonar()["noticed"], [])
+        # checkout takes in pricing's work and gives the helper another name. After a merge there's one.
+        self.commit_work("pricing")
+        self.sh("rm offers.py && git add . && git commit -qm work --allow-empty && git merge -q --no-edit pricing", "checkout")
+        self.edit("checkout", "offers.py", "def longest(", "def top_names(")
+        self.assertEqual(self.sonar()["noticed"], [])
+        # Now it keeps pricing's helper, and writes one like it. That's in its own work, so it knows.
+        self.write("checkout", "offers.py", self.HELPER.format(name="longest"))
+        self.assertEqual(self.sonar()["noticed"], [])
+        # The same when the agent whose name comes later does it.
+        self.sh("git add . && git commit -qm work", "checkout")
+        self.sh("git checkout -q . && git merge -q --no-edit checkout", "pricing")
+        self.sh("git reset -q --hard HEAD~1", "checkout")
+        self.assertEqual(self.sonar()["noticed"], [])
+
+    def test_many_copies_of_one_function_are_one_thing_to_notice(self):
+        self.fix_the_clash()
+        for agent in ("pricing", "checkout", "search"):
+            self.write(agent, f"{agent}.py", self.HELPER.format(name="longest"))
+        # An agent that wrote it twice counts once.
+        self.write("search", "again.py", self.HELPER.format(name="longest"))
+        [copy] = self.sonar()["noticed"]
+        self.assertEqual((sorted(copy["agents"]), len(copy["files"])), (["checkout", "pricing", "search"], 3))
+
+    def test_what_main_already_repeats_is_not_a_copy(self):
+        """Every plugin of a framework has a setup() that looks the same."""
+        self.fix_the_clash()
+        self.write("main", "one.py", self.HELPER.format(name="setup"))
+        self.commit_work("main")
+        for agent, file in ("pricing", "two.py"), ("checkout", "three.py"):
+            self.write(agent, file, self.HELPER.format(name="setup"))
+        self.assertEqual(self.sonar()["noticed"], [])
+
     def test_notices_a_removed_test_that_the_work_fails(self):
         self.fix_the_clash()
         shop = pathlib.Path(self.shop)

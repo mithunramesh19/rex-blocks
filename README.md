@@ -46,6 +46,7 @@ Some trouble breaks no test. While Sonar is open, it also speaks up when:
 - two agents work in the same folder, if you run them in Rex
 - two agents each add a database migration with the same number
 - an agent removes a test that its own work would fail
+- two agents write the same function, and Git keeps both
 
 Some of these may be on purpose, so Sonar only points them out.
 

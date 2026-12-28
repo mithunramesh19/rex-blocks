@@ -454,6 +454,7 @@ pub fn watch(folder: str, scratch: str) needs { std.sys.Process, std.sys.Fs, std
     let memory = Memory {}
     let databases = SeenDatabases {}
     let filenames: Vec<Notice> = []
+    let copies: Vec<Notice> = []
     while true {
         let started = std.sys.Clock.now()
         let next = try {
@@ -470,10 +471,14 @@ pub fn watch(folder: str, scratch: str) needs { std.sys.Process, std.sys.Fs, std
             lost = notice_losses(repo, mut losses, folders, now) catch { Trouble { .. } => lost.clone() }
             let work = "${repo.main} ${repo.branch} ${repo.here} ${repo.uncommitted} ${repo.test_command} ${repo.seconds} ${repo.order} ${std.text.join(["${a.name} ${a.folder} ${a.snapshot} ${a.trouble}" for a in agents], " ")}"
             // Names can only change with the work, unlike ports.
-            if work != checked { filenames = notice_filenames(repo, agents) catch { Trouble { .. } => filenames.clone() } }
+            if work != checked {
+                filenames = notice_filenames(repo, agents) catch { Trouble { .. } => filenames.clone() }
+                copies = notice_copies(repo, agents) catch { Trouble { .. } => copies.clone() }
+            }
             let noticed = lost.clone()
             noticed.append_move(shared)
             noticed.append_cloned(filenames)
+            noticed.append_cloned(copies)
             noticed.append_move(notice_ports(agents, mut memory))
             noticed.append_move(notice_databases(agents, mut databases))
             noticed.append_move([n.clone() for n in answer.noticed if n.kind == .RemovedTest])
