@@ -351,7 +351,12 @@ pub fn worth_retrying(r: Report) -> bool {
 /// The wait after this one, in seconds. It doubles, up to 10 minutes.
 pub fn longer(wait: u64) -> u64 { batatui.min(wait * 2, 600) }
 
-/// Looks every second, and repeats the check if anything in the report could have changed. Ends
+/// How long to rest after a look that took this long, in nanoseconds. In a big repo a look takes seconds,
+/// so resting twice as long leaves the computer to the agents. It's never over 30 seconds, in case
+/// something was only slow once.
+pub fn rest_after(look: u64) -> u64 { batatui.min(batatui.max(look * 2, 1000000000), 30000000000) }
+
+/// Looks again and again, and repeats the check if anything in the report could have changed. Ends
 /// when it has something to say and nobody is reading.
 ///
 /// A check can take minutes, so it looks again before giving an answer. If work changed meanwhile,
@@ -371,6 +376,7 @@ pub fn watch(folder: str, scratch: str) needs { std.sys.Process, std.sys.Fs, std
     let memory = Memory {}
     let filenames: Vec<Notice> = []
     while true {
+        let started = std.sys.Clock.now()
         let next = try {
             let repo = open_repo(folder, scratch)?
             let now = wall_seconds()
@@ -420,6 +426,6 @@ pub fn watch(folder: str, scratch: str) needs { std.sys.Process, std.sys.Fs, std
             shown = next
             unsaid = false
         }
-        std.time.sleep(std.time.seconds(1))
+        std.time.sleep(std.time.Duration { ns: rest_after(std.sys.Clock.now() - started).to_i64() })
     }
 }
