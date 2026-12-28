@@ -868,6 +868,7 @@ class Shop(InShop):
         (folder / "new file.py").write_text("NEW = 1\n")  # new files count here, because all of the agent's work is gone
         (folder / "prices.py").unlink()
         self.sh("git worktree add -q --detach ../loose; echo x > ../loose/loose.txt")
+        self.sh("for name in moved taken; do git worktree add -qb $name ../$name; echo '# more' >> ../$name/prices.py; done")
         def state(where):
             return {str(f.relative_to(where)): f.read_text() for f in where.rglob("*") if f.is_file() and ".git" not in f.parts and f.name != ".git"}
         for name, delete, branch in (
@@ -875,6 +876,9 @@ class Shop(InShop):
             ("search", "rm -rf ../search", "search"),
             ("search", "git worktree remove --force ../search; git branch -qD search", ""),
             ("loose", "git worktree remove --force ../loose", ""),
+            # The branch has moved on, or is open in another folder. Switching to it would fail.
+            ("moved", "git worktree remove --force ../moved; git branch -qf moved $(git commit-tree -p moved -m Later moved^{tree})", ""),
+            ("taken", "git worktree remove --force ../taken; git worktree add -q ../elsewhere taken", ""),
         ):
             where = pathlib.Path(self.shop, name)
             with self.subTest(delete=delete), self.answers() as until:
@@ -891,6 +895,8 @@ class Shop(InShop):
                     self.assertIn(f"git switch {branch} in it", notice["next"])
                     self.sh(f"git switch -q {branch}", name)
                     self.assertEqual(state(where), before)
+                else:
+                    self.assertNotIn("git switch", notice["next"])
                 until(lambda r: not r["noticed"])
 
     def test_deleting_a_folder_whose_work_is_kept_is_fine(self):

@@ -88,7 +88,7 @@ priv fn notice_edits(repo: Repo, mut losses: Losses, folders: Vec<Agent>, now: u
 priv fn look(repo: Repo, old: Option<Unfinished>, agent: Agent) -> Unfinished needs { std.sys.Process, std.sys.Fs } fails { Trouble } {
     let before = "${agent.snapshot}^"
     let files = [Edited { file: f.clone(), snapshot: agent.snapshot.clone() } for f in changed_files(repo, "MT", before, agent.snapshot)?]
-    let log = git(agent.folder, "", ["log", "--walk-reflogs", "--date=unix", "--format=%H %gd %gs", "HEAD"])?.lines()
+    let log = folder_log(agent.folder)?
     let gone: Vec<Edited> = []
     if old is .Some(last) {
         // Anything still different counts, such as a file the agent went on to delete.
@@ -110,9 +110,17 @@ priv fn look(repo: Repo, old: Option<Unfinished>, agent: Agent) -> Unfinished ne
     // Deleting a big folder takes a while. A look in the middle sees some files gone and no other change.
     let whole = agent.snapshot.clone()
     if old is .Some(last) && changed_files(repo, "d", last.whole, agent.snapshot)?.is_empty() { whole = last.whole.clone() }
-    let born = if log.is_empty() { "" } else { log[log.len() - 1].clone() }
+    let born = first_line(log)
     Unfinished { name: agent.name.clone(), whole, born, folder: agent.folder.clone(), snapshot: agent.snapshot.clone(), moves: log.len(), files: move files, notices: describe(repo, agent, gone) }
 }
+
+/// Every commit this folder has been on, newest first, with when and why it moved there.
+priv fn folder_log(folder: str) -> Vec<str> needs { std.sys.Process } fails { Trouble } {
+    git(folder, "", ["log", "--walk-reflogs", "--date=unix", "--format=%H %gd %gs", "HEAD"])?.lines()
+}
+
+/// The oldest line of a folder's log. It stays the same when the folder is moved.
+priv fn first_line(log: Vec<str>) -> str { if log.is_empty() { "" } else { log[log.len() - 1].clone() } }
 
 /// The files in commits made in this folder, given the new lines of its log.
 priv fn committed_since(repo: Repo, agent: Agent, log: Vec<str>) -> Vec<str> needs { std.sys.Process } fails { Trouble } {
@@ -137,8 +145,8 @@ priv fn find_deleted(repo: Repo, mut losses: Losses, folders: Vec<Agent>) needs 
     for old in before {
         let here = old.clone()
         for f in folders {
-            // It was only moved.
-            if !has_folder(folders, old.folder) && !known.contains(f.folder) && (f.name == old.name || f.snapshot == old.snapshot) { here.folder = f.folder.clone(); break }
+            // It was only moved. If its log starts differently, it's a new folder on the same branch.
+            if !has_folder(folders, old.folder) && !known.contains(f.folder) && (f.name == old.name || f.snapshot == old.snapshot) && first_line(folder_log(f.folder)?) == old.born { here.folder = f.folder.clone(); break }
         }
         // Git can stop listing a folder whose files are all still there. And someone locks a worktree
         // when it's on a disk that isn't always there.
