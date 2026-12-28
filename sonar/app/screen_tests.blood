@@ -374,3 +374,18 @@ test "work lost in the main folder is open whoever is selected, with its command
     let screen = shown(report, "checkout", 120, 34)
     for words in ["◇ The main folder", "Unfinished changes are gone.", "git restore"] { assert screen.contains(words) }
 }
+test "a deleted folder can be chosen, and only the chosen one is open" {
+    let report = sample()
+    let long = batatui.repeat("word ", 100)
+    notice(mut report, [Notice { kind: .LostWork, agents: ["$name"], reason: "$name is gone. $long", command: "restore $name" } for name in ["red", "blue"]])
+    // They come after the problems, as they do on the screen, and take no spot on the sonar.
+    assert choices(report) == ["checkout", "pricing", "red", "blue"] && in_order(report) == ["checkout", "pricing"]
+    for (name, other) in [("red", "blue"), ("blue", "red")] {
+        let screen = shown(report, name, 120, 34)
+        for words in ["◇ $name (folder gone)", "$name is gone.", "restore $name"] { assert screen.contains(words) }
+        assert !screen.contains("restore $other")
+    }
+    let screen = shown(report, "checkout", 120, 34)
+    for words in ["◇ red (folder gone)", "◇ blue (folder gone)", "break together"] { assert screen.contains(words) }
+    assert !screen.contains("restore")
+}

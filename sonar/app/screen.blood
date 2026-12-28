@@ -249,6 +249,16 @@ pub fn in_order(report: Report) -> Vec<str> {
     result
 }
 
+/// Everything ↑ and ↓ go through, in the screen's order: the agents, and deleted folders, which are
+/// no longer in the list of agents but have a notice to open.
+pub fn choices(report: Report) -> Vec<str> {
+    let agents = in_order(report)
+    let result = [a.clone() for a in agents if problem_of(report, a) is .Some(_)]
+    for n in report.noticed { for a in n.agents { if !agents.contains(a) && !result.contains(a) { result.push(a.clone()) } } }
+    for a in agents { if !result.contains(a) { result.push(a.clone()) } }
+    result
+}
+
 /// How many of each, such as "2 clashes  4 not ready  2 unchecked  40 fit".
 priv fn draw_counts(report: Report, area: batatui.Rect, mut b: batatui.Buffer) {
     let clashes: u64 = 0
@@ -426,12 +436,16 @@ priv fn draw_facts(report: Report, selected: str, seconds: u64, area: batatui.Re
     }
     if !report.noticed.is_empty() { left = write_text("Noticed", bold(QUIET), left, mut page) }
     for n in report.noticed {
-        // No agent means the main folder. It isn't in the list, so nobody could select it to open this.
-        left = write_text("◇ ${if n.agents.is_empty() { "The main folder" } else { names(n.agents) }}", bold(NOTED), left, mut page)
+        let start = left.y
+        let deleted = [a.name.clone() for a in report.agents if n.agents.contains(a.name)].is_empty()
+        // No agent means the main folder. Nobody can select that, so its notice is always open.
+        left = write_text("◇ ${if n.agents.is_empty() { "The main folder" } else { names(n.agents) }}${if deleted && !n.agents.is_empty() { " (folder gone)" } else { "" }}", bold(NOTED), left, mut page)
         if !n.agents.is_empty() && !n.agents.contains(selected) { continue }
         for (words, color) in [(n.reason.clone(), PLAIN), (n.next.clone(), QUIET), (n.command.clone(), NOTED)] {
             if !words.is_empty() { left = write_text(words, batatui.fg(color), left.column_from(2), mut page).column_back(2) }
         }
+        // An agent has its own line in the list, but this is the only place a deleted folder has.
+        if deleted && n.agents.contains(selected) { open_from = start; open_to = left.y }
     }
     let others = [a.name.clone() for a in report.agents if problem_of(report, a.name) is .None]
     if (!report.problems.is_empty() || !report.noticed.is_empty()) && !others.is_empty() { left = write_text("Other agents", bold(QUIET), left.rows_from(1), mut page) }

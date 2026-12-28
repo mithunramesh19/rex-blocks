@@ -332,7 +332,7 @@ priv fn remind(mut recent: Vec<Recent>, found: Vec<Shared>, held: Vec<(str, u64)
     [r.shared.notice.clone() for r in recent]
 }
 
-priv fn wall_seconds() -> u64 needs { std.sys.Clock } { (std.sys.Clock.wall().ns / 1000000000).to_u64() }
+pub fn wall_seconds() -> u64 needs { std.sys.Clock } { (std.sys.Clock.wall().ns / 1000000000).to_u64() }
 
 /// How far back to look in the agents' steps. A long check can put minutes between two looks.
 priv fn look_from(memory: Memory, now: u64) -> u64 {

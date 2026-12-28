@@ -1058,6 +1058,124 @@ class Shop(InShop):
         with self.answers() as until:
             self.assertEqual(until(lambda r: True)["verdict"], "Clear")
 
+    def test_gets_a_deleted_folder_back(self):
+        folder = pathlib.Path(self.shop, "search")
+        (folder / "new file.py").write_text("NEW = 1\n")  # new files count here, because all of the agent's work is gone
+        (folder / "prices.py").unlink()
+        self.sh("git worktree add -q --detach ../loose; echo x > ../loose/loose.txt")
+        self.sh("for name in moved taken; do git worktree add -qb $name ../$name; echo '# more' >> ../$name/prices.py; done")
+        def state(where):
+            return {str(f.relative_to(where)): f.read_text() for f in where.rglob("*") if f.is_file() and ".git" not in f.parts and f.name != ".git"}
+        for name, delete, branch in (
+            ("search", "git worktree remove --force ../search", "search"),
+            ("search", "rm -rf ../search", "search"),
+            ("search", "git worktree remove --force ../search; git branch -qD search", ""),
+            ("loose", "git worktree remove --force ../loose", ""),
+            # The branch has moved on, or is open in another folder. Switching to it would fail.
+            ("moved", "git worktree remove --force ../moved; git branch -qf moved $(git commit-tree -p moved -m Later moved^{tree})", ""),
+            ("taken", "git worktree remove --force ../taken; git worktree add -q ../elsewhere taken", ""),
+        ):
+            where = pathlib.Path(self.shop, name)
+            with self.subTest(delete=delete), self.answers() as until:
+                before = state(where)
+                until(lambda r: True)
+                time.sleep(2.5)  # a second look, so that the deleted file isn't taken for a half-deleted folder
+                self.sh(delete)
+                [notice] = until(lambda r: r["noticed"])["noticed"]
+                self.assertEqual((notice["kind"], notice["agents"]), ("LostWork", [name]))
+                self.assertIn("folder is gone", notice["reason"])
+                self.sh(notice["command"])
+                self.assertEqual(state(where), before)
+                if branch:
+                    self.assertIn(f"git switch {branch} in it", notice["next"])
+                    self.sh(f"git switch -q {branch}", name)
+                    self.assertEqual(state(where), before)
+                else:
+                    self.assertNotIn("git switch", notice["next"])
+                until(lambda r: not r["noticed"])
+
+    def test_deleting_a_folder_whose_work_is_kept_is_fine(self):
+        with self.answers() as until:
+            until(lambda r: True)
+            left = lambda *names: until(lambda r: [a["name"] for a in r["agents"]] == list(names))["noticed"]
+            # Committed and deleted at once, so Sonar last saw it unfinished.
+            self.sh("git add .; git commit -qm 'Ignore capitals'; cd ../main; git worktree remove ../search", "search")
+            self.assertEqual(left("checkout", "pricing"), [])
+            # The same, and squashed into main, and its branch deleted.
+            self.sh("git add .; git commit -qm Receipts; cd ../main; git merge -q --squash checkout; git commit -qm Receipts; git worktree remove ../checkout; git branch -qD checkout", "checkout")
+            self.assertEqual(left("pricing"), [])
+            self.sh("git worktree move ../pricing ../moved; echo '# more' >> ../moved/prices.py")
+            self.assertEqual(until(lambda r: r["agents"][0]["folder"].endswith("moved"))["noticed"], [])
+
+    def test_never_offers_a_half_deleted_folder(self):
+        self.set_tests("sleep 1")
+        with self.watch() as report:
+            while report()["verdict"] != "Clear":
+                pass
+            time.sleep(2.5)
+            # A big folder takes a while to delete, so Sonar can look while it's half gone.
+            self.sh("rm search.py", "search")
+            self.assertTrue(report()["testing"])
+            self.sh("rm -rf ../search")
+            [notice] = next(r for r in iter(report, None) if r["noticed"])["noticed"]
+            self.assertEqual(notice["files"], ["search.py", "test_shop.py"])
+            self.sh(notice["command"])
+        self.assertIn("word.lower()", pathlib.Path(self.shop, "search/search.py").read_text())
+
+    def test_an_agent_that_finished_and_left_lost_nothing(self):
+        # It changed the same line once more after Sonar's last look.
+        finish = "sed -i.old s/lower/casefold/ search.py; rm *.old; git add .; {}; cd ../main; git worktree remove ../search"
+        for commit in ("git commit -qm done", "git switch -qc other; git commit -qm done", "git commit -qm done; git -C ../main merge -q search; git switch -q --detach; git branch -qd search"):
+            with self.subTest(commit=commit), self.answers() as until:
+                until(lambda r: True)
+                self.sh(finish.format(commit), "search")
+                self.assertEqual(until(lambda r: len(r["agents"]) == 2)["noticed"], [])
+            self.sh("git branch -qD other search 2>/dev/null; git worktree add -q -b search ../search HEAD~0; echo '# lower' >> ../search/search.py; true")
+
+    def test_a_folder_made_again_does_not_hide_the_loss(self):
+        with self.answers() as until:
+            until(lambda r: True)
+            self.sh("git worktree remove --force ../search")
+            until(lambda r: r["noticed"])
+            self.sh("git worktree add -q -b other ../search")
+            [notice] = until(lambda r: "other" in [a["name"] for a in r["agents"]])["noticed"]
+            # A command would write over whoever works there now.
+            self.assertEqual((notice["agents"], notice["command"]), (["search"], ""))
+            self.assertIn("Git kept a copy", notice["next"])
+
+    def test_the_loss_is_over_once_the_work_is_in_main(self):
+        with self.answers() as until:
+            until(lambda r: True)
+            self.sh("git worktree remove --force ../search")
+            copy = until(lambda r: r["noticed"])["noticed"][0]["command"].split("--source=")[1].split()[0]
+            self.sh(f"git checkout -q {copy} -- search.py test_shop.py; git commit -qm 'Ignore capitals'")
+            until(lambda r: not r["noticed"])
+
+    def test_offers_the_newest_copy_after_a_rename(self):
+        self.set_tests("sleep 1")
+        with self.answers() as until:
+            until(lambda r: True)
+            self.sh("git mv search.py find.py; echo '# newest' >> find.py", "search")
+            until(lambda r: "find.py" in str(r["agents"]))
+            self.sh("git worktree remove --force ../search")
+            self.sh(until(lambda r: r["noticed"])["noticed"][0]["command"])
+        self.assertIn("# newest", pathlib.Path(self.shop, "search/find.py").read_text())
+
+    def test_a_locked_worktree_may_be_on_a_disk_that_is_unplugged(self):
+        with self.answers() as until:
+            until(lambda r: True)
+            self.sh("git worktree lock ../search; mv ../search ../unplugged")
+            self.assertEqual(until(lambda r: len(r["agents"]) == 2)["noticed"], [])
+
+    def test_a_copy_git_threw_away_is_no_longer_offered(self):
+        self.fix_the_clash()
+        with self.answers() as until:
+            until(lambda r: True)
+            self.sh("git worktree remove --force ../search")
+            until(lambda r: r["noticed"])
+            self.sh("git gc -q --prune=now")
+            self.assertEqual(until(lambda r: not r["noticed"])["verdict"], "Clear")
+
     def test_committed_work_stays_saved_when_it_is_rebased(self):
         with self.answers() as until:
             until(lambda r: True)
@@ -1102,6 +1220,34 @@ class Shop(InShop):
             self.assertEqual(notice["agents"], ["pricing"])
             self.sh("git gc -q --prune=now")
             until(lambda r: not r["noticed"])
+
+    def test_a_finished_agents_scratch_file_is_not_lost_work(self):
+        self.sh("echo x > scratch.txt", "search")
+        with self.answers() as until:
+            until(lambda r: True)
+            self.sh("rm scratch.txt; git add .; git commit -qm done; cd ../main; git merge -q search; git worktree remove ../search; git branch -qd search", "search")
+            self.assertEqual(until(lambda r: len(r["agents"]) == 2)["noticed"], [])
+
+    def test_pushed_work_is_not_lost(self):
+        self.sh("git init -q --bare ../hub.git; git remote add origin ../hub.git")
+        with self.answers() as until:
+            until(lambda r: True)
+            self.sh("git commit -qam done; git push -q origin search; cd ../main; git worktree remove ../search; git branch -qD search", "search")
+            self.assertEqual(until(lambda r: len(r["agents"]) == 2)["noticed"], [])
+
+    def test_another_agents_commit_does_not_hide_a_loss(self):
+        with self.answers() as until:
+            until(lambda r: True)
+            self.sh("echo '# mine' >> search.py; git commit -qam mine", "pricing")
+            self.sh("git worktree remove --force ../search")
+            self.assertEqual(until(lambda r: r["noticed"])["noticed"][0]["agents"], ["search"])
+
+    def test_a_folder_replaced_between_two_looks_is_noticed(self):
+        with self.answers() as until:
+            until(lambda r: True)
+            self.sh("git worktree remove --force ../checkout; git worktree add -q ../checkout checkout; echo '# new' >> ../checkout/search.py")
+            [notice] = until(lambda r: r["noticed"])["noticed"]
+        self.assertEqual((notice["files"], notice["command"]), (["checkout.py", "test_checkout.py"], ""))
 
     def check_panes(self, rex):
         self.env = rex.env
