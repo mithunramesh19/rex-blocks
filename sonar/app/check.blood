@@ -7,7 +7,7 @@ namespace sonar
 pub enum Answer { Works, Breaks, Unknown }
 
 /// How main plus some agents' work did.
-pub struct Outcome { pub answer: Answer, reason: str = "", pub conflict_files: Vec<str> = [], evidence: Vec<str> = [], flaky: bool = false }
+pub struct Outcome { pub answer: Answer, reason: str = "", pub conflict_files: Vec<str> = [], evidence: Vec<str> = [], pub flaky: bool = false }
 
 /// Prints a report as one line of JSON. `sonar watch` sends one for every change.
 pub fn send(report: Report) needs { std.sys.Stdio } fails { std.sys.IoError } {
@@ -186,6 +186,7 @@ priv fn find_problems(repo: Repo, mut report: Report, last: Option<Report>)
     report.scan.tried = []
     name_everyone(repo, mut report, last)?
     find_waiting(repo, mut report, last)?
+    blame_main(repo, mut report, last)?
     find_order(repo, mut report, last)?
 }
 
