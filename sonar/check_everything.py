@@ -863,6 +863,51 @@ class Shop(InShop):
         with self.answers() as until:
             self.assertEqual(until(lambda r: True)["verdict"], "Clear")
 
+    def test_committed_work_stays_saved_when_it_is_rebased(self):
+        with self.answers() as until:
+            until(lambda r: True)
+            self.sh("echo x > x.txt; git add x.txt; git commit -qm x")
+            # It changed the same line once more, then committed and rebased before Sonar looked again.
+            self.sh("sed -i.old s/lower/casefold/ search.py; rm *.old; git commit -qam done; git rebase -q main", "search")
+            time.sleep(3)
+            self.sh("echo y > y.txt", "search")
+            report = until(lambda r: "y.txt" in str(r["agents"]))
+        self.assertEqual(report["noticed"], [])
+
+    def test_offers_no_command_that_would_undo_a_merge(self):
+        self.sh("git switch -qc up; echo '# newer' >> search.py; git commit -qam newer; git switch -q main")
+        with self.answers() as until:
+            until(lambda r: True)
+            self.sh("git checkout -q .", "search")
+            command = until(lambda r: r["noticed"])["noticed"][0]["command"]
+            self.sh("git merge -q up", "search")
+            again = until(lambda r: "newer" in self.sh("cat search.py", "search") and r["noticed"])["noticed"][0]["command"]
+            for c in {command, again}:
+                with self.assertRaises(subprocess.CalledProcessError):
+                    self.sh(c)
+        self.assertIn("# newer", pathlib.Path(self.shop, "search/search.py").read_text())
+
+    def test_offers_no_command_when_the_folder_moved_on_at_once(self):
+        self.sh("git switch -qc up; echo '# newer' >> search.py; git commit -qam newer; git switch -q main")
+        with self.answers() as until:
+            until(lambda r: True)
+            self.sh("git stash -q; git switch -q up", "search")
+            [notice] = until(lambda r: r["noticed"])["noticed"]
+        self.assertEqual(notice["command"], "")
+        self.assertIn("Git kept a copy", notice["next"])
+
+    def test_keeps_noticing_after_git_threw_a_copy_away(self):
+        self.fix_the_clash()
+        with self.answers() as until:
+            until(lambda r: True)
+            self.sh("git checkout -q .; git gc -q --prune=now", "search")
+            until(lambda r: "search" in [a["name"] for a in r["agents"] if a["alone"] == "NoChanges"])
+            self.sh("git checkout -q .", "pricing")
+            [notice] = until(lambda r: r["noticed"])["noticed"]
+            self.assertEqual(notice["agents"], ["pricing"])
+            self.sh("git gc -q --prune=now")
+            until(lambda r: not r["noticed"])
+
     def check_panes(self, rex):
         self.env = rex.env
         first = rex.open(self.shop + "/main")
