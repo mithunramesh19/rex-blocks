@@ -74,6 +74,7 @@ as all clear, and never blames an agent for it.
 | On screen | What it means | Who acts |
 | --- | --- | --- |
 | `✕` red | These agents pass alone and break together, or main fails | You, or the agents named |
+| `≠` orange | One agent's work breaks with each of several others' | You, or that agent |
 | `!` yellow | One agent fails by itself, or conflicts with main | That agent |
 | `?` purple | No answer: the tests hung, were killed or couldn't start, or Git couldn't read a folder | You |
 | `~` grey | Failed, then passed on the same files. Counted as passing | Nobody yet |
@@ -100,12 +101,12 @@ it.** In the main folder, the exit code is about everyone: 0 only if nothing is 
 | --- | --- |
 | `you` | Your name in this report, from the folder you're in. Empty in the main folder |
 | `next` | What to do about your work |
-| `not_tested_with` | If your work passes: the agents it hasn't been tested with, because they have a problem of their own. You may still clash with them |
+| `not_tested_with` | If your work passes: the agents it hasn't passed together with, because they have a problem to fix first. You may still clash with them |
 | `verdict` | For everyone: `Clear`, `Clash`, `NotReady`, `MainBroken` or `CouldNotCheck` |
 | `summary` | Everything in a sentence or two |
-| `problems` | Each has a `kind`, the `agents` it's about, a `reason`, and `evidence` (the end of the test output, without Go's and TAP's lines about what passed) or `conflict_files`. A clash also has `changes`: the part of each agent's work that looks most related, which is a good place to start reading but only a guess. And it has `tried`: each group Sonar tested to find it, with an x for each agent whose work was in, in the order of the report's `agents`. The kinds are `Clash`, `Conflicts` (with main), `Fails` (alone), `CouldNotCheck` and `Flaky`. No `agents` means it's about main or the computer. If main is flaky, `agents` has main's name |
-| `fit` | The agents whose work passes when it's all combined |
-| `scan` | How far this check has got: its `step` (`Main`, `Alone`, `Together`, `Narrowing`, `Finished`) and how many agents are `done` and `passed` alone, `of` those that changed something. While it's narrowing, `tried` has the groups tested so far, with an x for each of `scan.agents` whose work was in |
+| `problems` | Each has a `kind`, the `agents` it's about, a `reason`, and `evidence` (the end of the test output, without Go's and TAP's lines about what passed) or `conflict_files`. A clash also has `changes`: the part of each agent's work that looks most related, which is a good place to start reading but only a guess. And it has `tried`: each group Sonar tested to find it, with an x for each agent whose work was in, in the order of the report's `agents`. In a clash where one agent breaks with each of the others, `center` has its name. The kinds are `Clash`, `Conflicts` (with main), `Fails` (alone), `CouldNotCheck` and `Flaky`. No `agents` means it's about main or the computer. If main is flaky, `agents` has main's name |
+| `fit` | The agents whose work passes when it's all combined. It can include agents that only break with a `center` |
+| `scan` | How far this check has got: its `step` (`Main`, `Alone`, `Together`, `Narrowing`, `Following`, `Finished`) and how many agents are `done` and `passed` alone, `of` those that changed something. While it's narrowing, `tried` has the groups tested so far, with an x for each of `scan.agents` whose work was in |
 | `agents` | Each agent's `folder`, `changed_files`, and how its work does `alone` |
 
 If you're in a clash, read the other agent's changed files in its `folder`. Fix the problem in your
@@ -220,14 +221,17 @@ which Docker uses on Apple silicon Macs, but nobody has tried them here.
   An agent whose tests hang costs that wait in every check.
 - **If everyone's work hangs when combined, it doesn't look for who's responsible.** Each step of that
   search could hang too.
-- **An agent is in one clash at a time.** Fix that one and any other it's in appears.
+- **It doesn't list every clash at once.** Fix the ones it names and any other appears. If one agent breaks
+  with several others, one by one, they're all named together. What can still be missing is a clash that
+  needs three or more agents, and one with an agent that's already in another clash.
 - **It only sees this repo's worktrees.** Agents that share a folder count as one, and separate clones
   are missed.
 - **Main is whatever branch the main folder is on.** Changes there are left out until they're
   committed, and `summary` says so. Agents working there need a worktree to be checked.
 - **It has to write to the repo's `.git`.** An agent in a sandbox that forbids this can't run it.
 - **Every test run starts from a clean copy,** so slow installs make slow checks. In our trials, three
-  agents took 5 test runs when all was clear and 8 when two clashed. Eight agents took 10 and 14.
+  agents took 5 test runs when all was clear and 13 when two clashed. Eight agents took 10 and 29, and
+  43 when one of them broke with four others.
 - **Tests that write files where they run get a new copy for every run.** Otherwise the next run uses the
   same folder and Git only writes the files that differ, which is much faster in a big repo. A program
   that your tests start with `setsid` and leave running could still write to it.

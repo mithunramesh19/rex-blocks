@@ -129,7 +129,7 @@ test "0 for an agent means it was tested with everyone who changed something" {
     report.agents = [someone("a", .Passes), someone("b", .Passes), someone("c", .NoChanges), someone("d", .Conflicts)]
     report.fit = ["a", "b"]
     conclude(mut report)
-    assert exit_code(report) == 2 && report.not_tested_with == ["d"] && report.next.contains("tested with d,")
+    assert exit_code(report) == 2 && report.not_tested_with == ["d"] && report.next.contains("may still clash with d,")
     report.agents[3].alone = .NoChanges
     conclude(mut report)
     assert exit_code(report) == 0 && report.next == "Your work fits with everyone's."
@@ -297,7 +297,7 @@ priv fn close_up(report: Report, selected: str, wide: u64, high: u64) -> str {
 }
 test "looking closer shows both changes side by side, and what the tests said" {
     let screen = close_up(fight(), "a1", 120, 34)
-    for words in ["✕ a1, a2", "› a1", "checkout.py", "+from prices import total", "prices.py", "-def total(items):", "THE TESTS SAY", "cannot import name 'total'", "● ● · ·  ✕ breaks", "Enter back"] {
+    for words in ["✕ a1 and a2", "› a1", "checkout.py", "+from prices import total", "prices.py", "-def total(items):", "THE TESTS SAY", "cannot import name 'total'", "● ● · ·  ✕ breaks", "Enter back"] {
         assert screen.contains(words)
     }
     let side_by_side = [l.clone() for l in screen.lines() if l.contains("checkout.py") && l.contains("prices.py")]

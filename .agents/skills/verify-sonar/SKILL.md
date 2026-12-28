@@ -3,7 +3,7 @@ name: verify-sonar
 description: Proves that Sonar works by using it once the way a person and an agent would. Use after changing anything in sonar/, before saying that Sonar works, or when asked to verify Sonar.
 ---
 
-Run this from the repo's top folder. It takes about 15 seconds:
+Run this from the repo's top folder. It takes about 30 seconds:
 
 ```sh
 git submodule update --init
@@ -17,6 +17,7 @@ Sonar in a real Rex pane and checks that:
 2. `sonar --json` tells one of them about it, in that agent's own folder.
 3. Choosing that agent and pressing o opens its pane.
 4. After that agent's fix, the open screen turns to all clear, and so does its `sonar --json`.
+5. When a fourth agent joins and the same agent breaks with two others, both are named.
 
 The shop is in a temporary folder with its own Rex server, so your sessions and other repos aren't
 touched. Both are removed at the end, even after a failure or Ctrl-C, but not after a forced kill. The
