@@ -119,7 +119,9 @@ have to install it, and without it Sonar notices nothing about ports.
 A quick visit leaves no trace there, so Sonar also searches Claude Code's own session files, in
 `~/.claude/projects`, for those port numbers. It reads only the last few minutes, and puts nothing from
 them in its report except the port. It counts `curl`, `wget`, `open` and tools that take a web address,
-but not a visit from inside a script or a test. For other coding agents it sees only connections that
+but not a visit from inside a script or a test. Python doesn't say which port was taken, so then the
+command has to. Subagents that share a session count for the worktree their command starts with
+(`cd /its/worktree && ...`). For other coding agents it sees only connections that
 are open when it looks, and two servers on one port. The same goes for Claude Code where it doesn't save
 those files, as in the cloud session we tried. Sonar doesn't say so when they're missing.
 
