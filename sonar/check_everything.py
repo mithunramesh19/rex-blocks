@@ -2,7 +2,7 @@
 
     blood build sonar.main -o ./sonar && python3 check_everything.py
 """
-import concurrent.futures, contextlib, json, os, pathlib, pty, shutil, signal, socket, subprocess, tempfile, threading, time, unittest
+import concurrent.futures, contextlib, json, os, pathlib, pty, shutil, signal, socket, subprocess, sys, tempfile, threading, time, unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SONAR = HERE + "/sonar"
@@ -1012,6 +1012,34 @@ class Shop(InShop):
         self.assertIn("Before the change: checkout, pricing and search work together.", seen[0]["summary"])
         self.assertEqual(seen[-1]["verdict"], "NotReady")
         self.assertIn("search fails", seen[-1]["summary"])
+
+    def test_watch_rests_twice_as_long_as_it_looks(self):
+        self.fix_the_clash()
+        self.set_tests("true")
+        # A slow Git makes each look take seconds, as in a big repo. It notes when each call starts and ends.
+        os.mkdir(self.root + "/slow")
+        git, log = pathlib.Path(self.root, "slow", "git"), pathlib.Path(self.root, "calls")
+        git.write_text(f"""#!{sys.executable}
+import subprocess, sys, time
+start = time.time()
+if "write-tree" in sys.argv: time.sleep(0.5)
+code = subprocess.run([{shutil.which("git")!r}, *sys.argv[1:]]).returncode
+open({str(log)!r}, "a").write(f"{{start}} {{time.time()}}\\n")
+sys.exit(code)
+""")
+        git.chmod(0o755)
+        self.env["PATH"] = f"{self.root}/slow:{self.env['PATH']}"
+        with self.watch() as report:
+            while report()["verdict"] != "Clear":
+                pass
+            time.sleep(8)
+            log.write_text("")
+            time.sleep(20)
+        self.wait_until(lambda: not self.running(self.root + "/slow/git"), "The slow Git is still running")
+        calls = sorted(tuple(map(float, line.split())) for line in log.read_text().splitlines())
+        busy = sum(end - start for start, end in calls) / (calls[-1][1] - calls[0][0])
+        self.assertGreater(len(calls), 20)
+        self.assertLess(busy, 0.33)
 
     def test_watch_notices_a_moved_folder_without_testing_again(self):
         count = pathlib.Path(self.root, "count")

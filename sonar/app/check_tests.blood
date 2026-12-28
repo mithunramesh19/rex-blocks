@@ -1,0 +1,8 @@
+namespace sonar
+
+test "sonar rests twice as long as a look took, from 1 to 30 seconds" {
+    let second: u64 = 1000000000
+    assert rest_after(0) == second
+    assert rest_after(3 * second) == 6 * second
+    assert rest_after(600 * second) == 30 * second
+}
