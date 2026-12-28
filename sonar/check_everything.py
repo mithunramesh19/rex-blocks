@@ -2021,6 +2021,8 @@ sys.exit(code)
             "started a branch after committing": "for f in search.py test_shop.py; do git commit -qm $f $f; done; git switch -q -c next; echo '# n' >> search.py",
             "two careful commits": "echo 1 > a.txt; echo 1 > b.txt; git add search.py; git commit -qm A; git add a.txt b.txt; git commit -qm B",
             "left main's old commit and came back": "git checkout -q --detach; echo '# d' >> search.py; git switch -q next",
+            "looked at another branch and came back, twice": "git commit -qam d; for i in 1 2; do git switch -q src; sleep 2; git switch -q next; sleep 2; done",
+            "stashed and popped, twice": "echo '# e' >> search.py; for i in 1 2; do git stash -q; sleep 2; git stash pop -q; sleep 2; done",
             "rebased": "git commit -qam d; git rebase -q --force-rebase main; echo '# r' >> search.py",
         }
         with self.answers() as until:
@@ -2068,6 +2070,22 @@ sys.exit(code)
             until(lambda r: not r["noticed"])
             self.rex.open(self.shop + "/search", "working")
             until(lambda r: "(Better)" in str(r["noticed"]))
+
+    def test_watch_says_when_agents_keep_undoing_each_other(self):
+        self.two_agents_in(self.shop + "/search")
+        with self.answers() as until:
+            until(lambda r: self.shared_folders(r["noticed"]))
+            def price(old, new, i):
+                self.edit("search", "prices.py", f'"tea": {old}', f'"tea": {new}')
+                # Work elsewhere in the same file doesn't hide it.
+                self.sh(f"echo '# {i}' >> prices.py; echo 1 > new{i}.txt", "search")
+                return until(lambda r: f"new{i}.txt" in str(r["agents"]))["noticed"]
+            for i, (old, new) in enumerate([(4, 5), (5, 6), (6, 5)]):  # tried, and taken back once
+                self.assertNotIn("undone", str(price(old, new, i)))
+            [notice] = price(5, 6, 3)
+            self.assertIn("An edit in prices.py keeps being undone and made again", notice["reason"])
+            self.assertIn('"tea": 5', notice["reason"])
+            self.assertEqual((notice["agents"], notice["files"]), (["search"], ["prices.py"]))
 
     def test_one_agent_alone_may_switch_and_commit(self):
         self.stays_silent("search", {

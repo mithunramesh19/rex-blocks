@@ -11,6 +11,8 @@ pub struct Crowded {
     /// How long Git's log of the folder was on the last look.
     steps: u64
     mix_up: Option<MixUp> = .None
+    /// The latest edits there, to see whether someone keeps undoing them.
+    swaps: Vec<Swap> = []
     /// Whether agents shared it on the last look. Rex can miss a pane for a moment.
     now: bool = true
 }
@@ -20,7 +22,7 @@ pub struct MixUp { left: str = "", commit: str = "", files: Vec<str> }
 
 /// Adds what went wrong to the notices about folders that agents share. It has to run before Sonar
 /// remembers this look, because it compares with the last one.
-pub fn add_mix_ups(repo: Repo, mut losses: Losses, folders: Vec<Agent>, shared: Vec<Notice>) -> Vec<Notice> needs { std.sys.Process, std.sys.Fs } fails { Trouble } {
+pub fn add_mix_ups(repo: Repo, mut losses: Losses, folders: Vec<Agent>, shared: Vec<Notice>, now: u64) -> Vec<Notice> needs { std.sys.Process, std.sys.Fs } fails { Trouble } {
     let notices: Vec<Notice> = []
     let last_look = losses.crowded.clone()
     for c in mut losses.crowded { c.now = false }
@@ -30,12 +32,13 @@ pub fn add_mix_ups(repo: Repo, mut losses: Losses, folders: Vec<Agent>, shared: 
         let agent = folders[i].clone()
         let known = last_look.find_index { c => c.folder == agent.folder }
         let old: Option<Crowded> = if known is .Some(k) { .Some(last_look[k].clone()) } else { .None }
-        let latest = if agent.snapshot.is_empty() || is_mid_merge(agent.folder)? { old } else { Option.Some(look_for_mix_up(repo, losses, agent, old)?) }
+        let latest = if agent.snapshot.is_empty() || is_mid_merge(agent.folder)? { old } else { Option.Some(look_for_mix_up(repo, losses, agent, old, now)?) }
         let words = n.clone()
         if latest is .Some(c) {
             let c = c.clone()
             c.now = true
             if c.mix_up is .Some(m) { words = describe_mix_up(repo, agent, m, n)? }
+            words = describe_swaps(words, c.swaps)
             losses.crowded.retain { o => o.folder != agent.folder }
             losses.crowded.push(c)
         }
@@ -44,11 +47,12 @@ pub fn add_mix_ups(repo: Repo, mut losses: Losses, folders: Vec<Agent>, shared: 
     notices
 }
 
-priv fn look_for_mix_up(repo: Repo, losses: Losses, agent: Agent, old: Option<Crowded>) -> Crowded needs { std.sys.Process } fails { Trouble } {
+priv fn look_for_mix_up(repo: Repo, losses: Losses, agent: Agent, old: Option<Crowded>, now: u64) -> Crowded needs { std.sys.Process } fails { Trouble } {
     let log = log_of(repo, agent)?
     let result = Crowded { folder: agent.folder.clone(), steps: log.len() }
     let .Some(c) = old else { return result }
     result.mix_up = c.mix_up.clone()
+    result.swaps = c.swaps.clone()
     let .Some(i) = losses.seen.find_index({ s => s.folder == agent.folder }) else { return result }
     // Steps from while there was only one agent don't count.
     let fresh = if c.now { batatui.sub(log.len(), c.steps) } else { 0 }
@@ -56,6 +60,9 @@ priv fn look_for_mix_up(repo: Repo, losses: Losses, agent: Agent, old: Option<Cr
     let unfinished = changed_files(repo, "AMTD", head, agent.snapshot)?
     let last = losses.seen[i].snapshot.clone()
     let before = changed_files(repo, "AMTD", "$last^", last)?
+    // A switch, a stash or a reset changes files too, but nobody edited them.
+    let edited = c.now && log.slice(0, fresh).all({ l => is_commit(l) })
+    result.swaps = add_swaps(c.swaps, if edited { swaps_between(repo, last, agent.snapshot, now)? } else { [] }, now)
 
     let mix_up = c.mix_up.clone() ?? MixUp { files: [] }
     if mix_up.left.is_empty() && was_switched(repo, log, fresh, last, before)? is .Some(m) {

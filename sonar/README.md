@@ -154,6 +154,11 @@ the other one's next commit lands in the wrong place.
 And after `git add -A`, a commit can take in the other agent's half-done files. Then Sonar names the commit and
 says how to take it back without losing anything.
 
+Sometimes two agents undo each other's edit over and over, because each takes the other's for a mistake. Sonar
+shows both versions, so you can settle it.
+
+![Before: tea goes from 5 to 6 and back in search's folder, and Sonar only says that 2 agents work there. After: it shows the two versions that keep taking turns.](demo/undoing-each-other.png)
+
 It counts the panes where an agent tells Rex how it's doing, as Claude Code does. Subagents don't have a pane
 of their own, so Sonar can't see those.
 

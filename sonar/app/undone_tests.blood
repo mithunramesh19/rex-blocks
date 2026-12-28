@@ -1,0 +1,38 @@
+namespace sonar
+
+/// The diff that Git gives when one line of prices.py changes, without context.
+priv fn one_edit(old: str, new: str) -> str {
+    "diff --git a/prices.py b/prices.py\nindex 1..2 100644\n--- a/prices.py\n+++ b/prices.py\n@@ -3 +3 @@ PRICES\n-$old\n+$new\n"
+}
+
+test "an edit that is undone and made again counts its turns" {
+    let swaps: Vec<Swap> = []
+    for (at, old, new) in [(1u64, "tea 5", "tea 6"), (2, "tea 6", "tea 5"), (3, "tea 5", "tea 6")] {
+        swaps = add_swaps(swaps, swaps_in(one_edit(old, new), at), at)
+    }
+    assert swaps.len() == 1 && swaps[0].file == "prices.py" && swaps[0].turns == 2
+}
+
+test "work towards a value isn't an argument, and old edits are forgotten" {
+    let swaps = add_swaps(swaps_in(one_edit("tea 5", "tea 6"), 1), swaps_in(one_edit("tea 6", "tea 7"), 2), 2)
+    assert swaps.len() == 2 && swaps[1].turns == 0
+    swaps = add_swaps(swaps, swaps_in(one_edit("tea 7", "tea 6"), 2000), 2000)
+    assert swaps.len() == 1 && swaps[0].turns == 0
+}
+
+test "a merge that edits many places isn't an argument" {
+    let places = std.text.join(["@@ -$i +$i @@\n-old $i\n+new $i\n" for i in 0..60], "")
+    let step = swaps_in("diff --git a/a.py b/a.py\n--- a/a.py\n+++ b/a.py\n$places", 1)
+    assert step.len() == 60 && add_swaps([], step, 1).is_empty()
+}
+
+test "code that looks like a diff's heading is still code" {
+    let step = swaps_in(one_edit("-- a/other.py", "++ b/other.py"), 1)
+    assert step.len() == 1 && step[0].file == "prices.py" && step[0].old == "-- a/other.py\n"
+}
+
+test "a long line is cut between letters" {
+    assert quoted_line("  price = 5\n  more") == "\"price = 5\"" && quoted_line(" \n") == "nothing"
+    let long = quoted_line("ééééééééééééééééééééééééééééééé")
+    assert long.ends_with("é…\"")
+}
