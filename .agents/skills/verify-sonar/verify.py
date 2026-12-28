@@ -73,12 +73,12 @@ def verify(scratch, evidence):
         wait_for(lambda: "✕ checkout and pricing" in rex("capture", "-b", screen), "the screen names checkout and pricing as the clash", "1-clash")
         ask_as_pricing(1, [("Clash", ["checkout", "pricing"])], "2-pricing-is-told")
 
-        # The person chooses pricing, and Enter takes them to its pane.
+        # The person chooses pricing, and o takes them to its pane.
         rex("send-key", "-b", screen, "down")
         wait_for(lambda: "› pricing" in rex("capture", "-b", screen), "the down arrow chooses pricing", "3-pricing-chosen")
-        rex("send-key", "-b", screen, "enter")
+        rex("send", "-b", screen, "o")
         wait_for(lambda: json.loads(rex("session", "inspect", "verify", "--json"))["windows"][0]["focused_block_id"] == agent,
-                 "Enter opens the pane pricing works in", "4-pane-opened")
+                 "o opens the pane pricing works in", "4-pane-opened")
         (evidence / "4-pane-opened.json").write_text(rex("session", "inspect", "verify", "--json"))
 
         # pricing brings the old name back beside the new one. The open screen has to notice by itself.
@@ -86,6 +86,15 @@ def verify(scratch, evidence):
             file.write("\n\ndef total(items):\n    return total_cents(items) // 100\n")
         wait_for(lambda: "ALL CLEAR" in rex("capture", "-b", screen), "the screen turns to all clear after the fix", "5-all-clear")
         ask_as_pricing(0, [], "6-pricing-is-cleared")
+
+        # A fourth agent uses the old name too, and pricing takes it away again. Both have to be named.
+        run("git", "worktree", "add", "-q", "-b", "gifts", "../gifts", folder=shop / "main", env=env)
+        (shop / "gifts/test_gifts.py").write_text((shop / "checkout/test_checkout.py").read_text().replace("from checkout", "from gifts"))
+        shutil.copy(shop / "checkout/checkout.py", shop / "gifts/gifts.py")
+        prices = shop / "pricing/prices.py"
+        prices.write_text(prices.read_text().split("\n\ndef total(")[0])
+        wait_for(lambda: "≠ pricing against checkout and gifts" in rex("capture", "-b", screen), "the screen names both agents that pricing breaks with", "7-one-against-two")
+        ask_as_pricing(1, [("Clash", ["pricing", "checkout", "gifts"])], "8-pricing-is-told-of-both")
     finally:
         rex("server", "stop")
 
