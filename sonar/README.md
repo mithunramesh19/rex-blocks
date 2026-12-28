@@ -146,6 +146,15 @@ with the work inside. If several are gone, choose one with ↑ and ↓ to see it
 
 ![Before: search's folder was deleted and Sonar only says all clear. After: it says which unfinished work went with it, with the command that brings the folder back.](demo/deleted-folder.png)
 
+Commits get lost too. After `git reset --hard HEAD~1`, the last commit may be on no branch at all. Sonar gives
+you its title and a command that puts it back.
+
+![Before: search's commit was dropped and Sonar only says all clear. After: it names the commit, with the command that brings it back.](demo/dropped-commit.png)
+
+It also speaks up when main moves back and merged work goes missing from it.
+
+![Before: main lost merged work and Sonar only says all clear. After: it says which commit main is missing, with the command that puts it back.](demo/main-moved-back.png)
+
 Sonar never runs these commands itself. The first kind does nothing if someone has changed those files
 since, so it can't overwrite newer work. If the folder had already moved on when Sonar noticed, you get
 the ID of the saved commit in place of a command.
