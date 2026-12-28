@@ -341,6 +341,7 @@ only clash with others who have a problem to fix first, wait.py says that you ca
 | [history.blood](app/history.blood) | Finds the change to main that broke an agent's work (step 6) |
 | [repo.blood](app/repo.blood) | Saves, merges and tests work with Git (steps 1 to 3) |
 | [check.blood](app/check.blood) | Runs the six steps in order, and repeats them when files change |
+| [look.blood](app/look.blood) | Reads everyone's work again while Sonar watches, and gathers the notices that need no tests |
 | [ports.blood](app/ports.blood) | Notices agents that want the same port |
 | [filenames.blood](app/filenames.blood) | Notices new files that Git keeps, but that can't live together |
 | [removed.blood](app/removed.blood) | Notices tests that an agent took out and that its work, or work waiting for it, fails |

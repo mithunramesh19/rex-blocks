@@ -488,58 +488,22 @@ pub fn watch(folder: str, scratch: str) needs { std.sys.Process, std.sys.Fs, std
     // When to try again if Sonar couldn't check, and how many seconds to wait the time after.
     let retry_at: u64 = 0
     let wait: u64 = 30
-    // What each folder had unfinished on the last look, and what has gone missing from it since.
-    let losses = Losses {}
-    let lost: Vec<Notice> = []
-    let memory = Memory {}
-    let databases = SeenDatabases {}
-    let filenames: Vec<Notice> = []
-    let origin = Origin {}
-    let erased: Vec<Notice> = []
-    let copies: Vec<Notice> = []
+    let seen = Seen {}
     while true {
         let started = std.sys.Clock.now()
         let next = try {
-            let repo = open_repo(folder, scratch)?
-            let now = wall_seconds()
-            let agents = find_agents(repo)?
-            let shared = add_panes(repo, mut agents)
-            let folders = agents.clone()
-            ask_origin(repo, mut origin)
-            add_pushed(repo, mut origin, mut agents)
-            // main's own edits aren't tested, but agents working in its folder can still lose them. An
-            // empty snapshot means that Git couldn't save it, and that mustn't stop the check.
-            folders.push(Agent { name: "", folder: repo.folder.clone(), snapshot: take_snapshot(repo, repo.folder, "--update") catch { Trouble { .. } => "" } })
-            // If Git can't answer now, what was noticed earlier still stands.
-            shared = add_mix_ups(repo, mut losses, folders, shared, now) catch { Trouble { .. } => shared.clone() }
-            lost = notice_losses(repo, mut losses, folders, now) catch { Trouble { .. } => lost.clone() }
-            erased = notice_forced_pushes(repo, mut origin, losses, agents) catch { Trouble { .. } => erased.clone() }
-            // Last, because everything above looks at this repo's own folder and main.
-            shared.append_move(join_repos(mut repo, mut agents)?)
-            let work = "${repo.main} ${repo.branch} ${repo.here} ${repo.uncommitted} ${repo.test_command} ${repo.seconds} ${repo.order} ${none_match(repo, origin)} ${std.text.join(["${a.name} ${a.folder} ${a.snapshot} ${a.trouble}" for a in agents], " ")}"
-            // Names can only change with the work, unlike ports.
-            if work != checked {
-                filenames = notice_filenames(repo, agents) catch { Trouble { .. } => filenames.clone() }
-                copies = notice_copies(repo, agents) catch { Trouble { .. } => copies.clone() }
-            }
-            let noticed = lost.clone()
-            noticed.append_cloned(erased)
-            noticed.append_move(shared)
-            noticed.append_cloned(filenames)
-            noticed.append_cloned(copies)
-            noticed.append_move(notice_ports(agents, mut memory))
-            noticed.append_move(notice_databases(agents, mut databases))
+            let Look { repo, agents, work, noticed } = look_again(folder, scratch, checked, mut seen)?
             noticed.append_move([n.clone() for n in answer.noticed if n.kind == .RemovedTest])
             // Before a check, which shows the last answer's notices while it runs.
             notice(mut answer, noticed)
             if work != checked || (worth_retrying(answer) && std.sys.Clock.now() >= retry_at) {
                 if work != checked { wait = 30 }
                 // Tests only run for files that haven't been tested, so a renamed folder is quick.
-                answer = check(repo, origin, move agents, .Some(answer.clone()))?
+                answer = check(repo, seen.origin, move agents, .Some(answer.clone()))?
                 checked = work
                 // Someone may have pushed during the check, so ask before giving the answer. Not after
                 // trouble, because each new kind of trouble would start another check.
-                origin.ask_again()
+                seen.origin.ask_again()
                 unsaid = true
                 retry_at = std.sys.Clock.now() + wait * 1000000000
                 wait = longer(wait)
