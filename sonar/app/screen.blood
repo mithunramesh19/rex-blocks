@@ -426,8 +426,9 @@ priv fn draw_facts(report: Report, selected: str, seconds: u64, area: batatui.Re
     }
     if !report.noticed.is_empty() { left = write_text("Noticed", bold(QUIET), left, mut page) }
     for n in report.noticed {
-        left = write_text("◇ ${names(n.agents)}", bold(NOTED), left, mut page)
-        if !n.agents.contains(selected) { continue }
+        // No agent means the main folder. It isn't in the list, so nobody could select it to open this.
+        left = write_text("◇ ${if n.agents.is_empty() { "The main folder" } else { names(n.agents) }}", bold(NOTED), left, mut page)
+        if !n.agents.is_empty() && !n.agents.contains(selected) { continue }
         for (words, color) in [(n.reason.clone(), PLAIN), (n.next.clone(), QUIET), (n.command.clone(), NOTED)] {
             if !words.is_empty() { left = write_text(words, batatui.fg(color), left.column_from(2), mut page).column_back(2) }
         }

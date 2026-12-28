@@ -121,6 +121,22 @@ It can't see a server in a Docker container, or one that was started from outsid
 The open screen looks once a second, but not during a test run. With slow tests, a notice can come late,
 or stay after the server has stopped.
 
+## Get lost work back
+
+If someone runs `git checkout .`, `git stash` or `git reset --hard` in an agent's folder, its unfinished
+edits vanish, and nothing fails. While Sonar's screen is open it notices. Under **Noticed** it says whose
+edits are gone, from which files, and gives a command that brings them back. It doesn't run the command.
+
+![Before: search's edits were wiped and Sonar only says all clear. After: it says which files lost edits, with the command that brings them back.](demo/lost-edits.png)
+
+- It can't tell who removed them, and also speaks up when an agent undoes its own edits.
+- If someone has changed those files since, the command does nothing and prints nothing. If the folder had
+  already moved on when Sonar noticed, you get the saved commit's ID and no command.
+- It works on whole files. If a file goes back to an earlier edit, such as the staged one, Sonar says nothing.
+- It looks about once a second, but not during a check. It misses an edit that came and went in between.
+- It ignores new and renamed files that aren't committed, because agents delete their own all the time.
+- Git keeps the saved copy for about two weeks, unless someone runs `git gc --prune=now`.
+
 ## For agents
 
 Run `sonar --json` in your worktree before you say you're done. In your worktree, the exit code is only
@@ -136,7 +152,7 @@ it.** In the main folder, the exit code is about everyone: 0 only if nothing is 
 | `verdict` | For everyone: `Clear`, `Clash`, `NotReady`, `MainBroken` or `CouldNotCheck` |
 | `summary` | Everything in a sentence or two |
 | `problems` | Each has a `kind`, the `agents` it's about, a `reason`, and `evidence` (the end of the test output, without Go's and TAP's lines about what passed) or `conflict_files`. A clash also has `changes`: the part of each agent's work that looks most related, which is a good place to start reading but only a guess. And it has `tried`: each group Sonar tested to find it, with an x for each agent whose work was in, in the order of the report's `agents`. In a clash where one agent breaks with each of the others, `center` has its name. The kinds are `Clash`, `Conflicts` (with main), `Fails` (alone), `CouldNotCheck` and `Flaky`. No `agents` means it's about main or the computer. If main is flaky, `agents` has main's name |
-| `noticed` | What else Sonar saw. Each has a `kind`, the `agents` it's about, a `reason`, and what to do in `next`. Nothing here is proven wrong, so it never changes the verdict or the exit code |
+| `noticed` | What else Sonar saw. Each has a `kind`, the `agents` it's about, a `reason`, and what to do in `next`. For `LostWork`, `files` are the ones that lost edits and `command` brings them back, but ask the person before you run it. `sonar --json` checks once, so only `sonar watch` can notice a loss. Nothing here is proven wrong, so it never changes the verdict or the exit code |
 | `fit` | The agents whose work passes when it's all combined. It can include agents that only break with a `center` |
 | `scan` | How far this check has got: its `step` (`Main`, `Alone`, `Together`, `Narrowing`, `Following`, `Finished`) and how many agents are `done` and `passed` alone, `of` those that changed something. While it's narrowing, `tried` has the groups tested so far, with an x for each of `scan.agents` whose work was in |
 | `agents` | Each agent's `folder`, `changed_files`, and how its work does `alone` |
@@ -215,6 +231,7 @@ again. You can delete that folder at any time.
 | [check.blood](app/check.blood) | Runs the four steps in order, and repeats them when files change |
 | [ports.blood](app/ports.blood) | Notices agents that want the same port |
 | [panes.blood](app/panes.blood) | Asks Rex which pane each agent is in, and whether it needs you |
+| [lost.blood](app/lost.blood) | Notices when unfinished work disappears |
 | [report.blood](app/report.blood) | The facts, as JSON |
 | [changes.blood](app/changes.blood) | Picks the lines of each agent's work that a clash is about |
 | [screen.blood](app/screen.blood) | Draws the facts |

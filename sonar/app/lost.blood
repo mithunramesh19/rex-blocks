@@ -1,0 +1,154 @@
+// Notices when unfinished work disappears, such as when another agent in the same folder runs
+// `git checkout .`. Every look already saves each folder as a commit, so the work can be got back.
+// Sonar only says how. It never changes an agent's files itself.
+namespace sonar
+
+/// What one folder had unfinished, as of the last look.
+pub struct Unfinished {
+    folder: str
+    snapshot: str
+    /// How often the folder had moved to another commit. Tells which of its commits are new.
+    moves: u64
+    files: Vec<Edited>
+    notices: Vec<Kept>
+}
+/// A notice, and the commit with the copy it's about.
+priv struct Kept { copy: str, notice: Notice }
+/// A file with uncommitted edits, and the last snapshot that had them.
+priv struct Edited {
+    file: str
+    snapshot: str
+    /// The first snapshot without them, or empty while they're still there.
+    gone_at: str = ""
+    /// Whether the file only went back to how it was. If other work is there now, copying the old
+    /// file over it would undo that.
+    went_back: bool = false
+}
+
+/// Compares each folder with the last look, and gives back a notice for each loss. A notice
+/// goes away when the files are edited again, or committed.
+///
+/// Only edits to files Git already knows count. Agents make, rename and delete files of their own
+/// all the time, and a notice about each one would teach people to ignore this.
+pub fn notice_losses(repo: Repo, mut seen: Vec<Unfinished>, folders: Vec<Agent>) -> Vec<Notice> needs { std.sys.Process, std.sys.Fs } fails { Trouble } {
+    let notices: Vec<Notice> = []
+    for agent in folders {
+        // Sonar couldn't read this folder just now, so what was there last time still stands.
+        if agent.snapshot.is_empty() { continue }
+        let at = seen.len()
+        for i in 0..seen.len() { if seen[i].folder == agent.folder { at = i; break } }
+        if (at == seen.len() || seen[at].snapshot != agent.snapshot) && !is_mid_merge(agent.folder)? {
+            let old: Option<Unfinished> = if at < seen.len() { .Some(seen[at].clone()) } else { .None }
+            // If someone made Git throw the last copy away, start again from what's there now.
+            let latest = look(repo, old, agent) catch { Trouble { .. } => look(repo, .None, agent)? }
+            if at == seen.len() { seen.push(move latest) } else { seen[at] = move latest }
+        }
+        if at < seen.len() {
+            for n in seen[at].notices { if git_status(repo.folder, "", ["cat-file", "-e", "${n.copy}"])?.ok { notices.push(n.notice.clone()) } }
+        }
+    }
+    notices
+}
+
+/// What one folder has unfinished now, and what it had on the last look that has gone.
+priv fn look(repo: Repo, old: Option<Unfinished>, agent: Agent) -> Unfinished needs { std.sys.Process, std.sys.Fs } fails { Trouble } {
+    let before = "${agent.snapshot}^"
+    let files = [Edited { file: f.clone(), snapshot: agent.snapshot.clone() } for f in changed_files(repo, "MT", before, agent.snapshot)?]
+    let log = git(agent.folder, "", ["log", "--walk-reflogs", "--format=%H %gs", "HEAD"])?.lines()
+    let gone: Vec<Edited> = []
+    if old is .Some(last) {
+        // Anything still different counts, such as a file the agent went on to delete.
+        let still = changed_files(repo, "MTD", before, agent.snapshot)?
+        let committed = committed_since(repo, agent, log.slice(0, batatui.sub(log.len(), last.moves)))?
+        for e in last.files {
+            if still.contains(e.file) || committed.contains(e.file) { continue }
+            let lost = e.clone()
+            if lost.gone_at.is_empty() {
+                lost.gone_at = agent.snapshot.clone()
+                let older = git_status(repo.folder, "", ["merge-base", "--is-ancestor", "$before", "${e.snapshot}^"])?.ok
+                lost.went_back = older || !changed_files(repo, "MTD", "${e.snapshot}^", agent.snapshot)?.contains(e.file)
+            }
+            gone.push(lost.clone())
+            // Still remembered, so that the notice stays.
+            files.push(lost)
+        }
+    }
+    Unfinished { folder: agent.folder.clone(), snapshot: agent.snapshot.clone(), moves: log.len(), files: move files, notices: describe(repo, agent, gone) }
+}
+
+/// The files in commits made in this folder, given the new lines of its log.
+priv fn committed_since(repo: Repo, agent: Agent, log: Vec<str>) -> Vec<str> needs { std.sys.Process } fails { Trouble } {
+    let files: Vec<str> = []
+    // A rebase replaces commits without losing them. After a reset, only a commit that's still on a
+    // branch has saved anything.
+    let was_reset = ![l.clone() for l in log if l.contains(" reset: ")].is_empty()
+    for l in log {
+        let hash = l.split(" ")[0]
+        if after(l, "$hash ").starts_with("commit") && (!was_reset || is_kept(repo, agent, hash)?) {
+            for f in changed_files(repo, "MTD", "$hash^", hash)? { files.push(f.clone()) }
+        }
+    }
+    files
+}
+
+/// Files that differ between two commits. `kinds` has Git's letters: M edited, T type changed, D deleted.
+priv fn changed_files(repo: Repo, kinds: str, from: str, to: str) -> Vec<str> needs { std.sys.Process } fails { Trouble } {
+    // -z because Git would put quotes and backslashes around some names. A name can also start with
+    // a space, so this can't use `git`, which trims.
+    let list = git_status(repo.folder, "", ["diff", "-z", "--name-only", "--no-renames", "--ignore-submodules", "--diff-filter=$kinds", "$from", "$to"])?
+    if !list.ok { fail Trouble { message: "Git couldn't compare two commits." } }
+    [f.clone() for f in list.output.split("\0") if !f.is_empty()]
+}
+
+/// Whether a commit is still on a branch, or under the folder's current commit. One that was dropped
+/// saved nothing.
+priv fn is_kept(repo: Repo, agent: Agent, commit: str) -> bool needs { std.sys.Process } fails { Trouble } {
+    if git_status(repo.folder, "", ["merge-base", "--is-ancestor", "$commit", "${agent.snapshot}"])?.ok { return true }
+    !git(repo.folder, "", ["for-each-ref", "--count=1", "--contains", "$commit", "refs/heads"])?.is_empty()
+}
+
+/// Whether Git is waiting for someone to finish a merge or a rebase. Its half-merged files are
+/// nobody's edits, and giving up on the merge puts them all back.
+priv fn is_mid_merge(folder: str) -> bool needs { std.sys.Process, std.sys.Fs } fails { Trouble } {
+    let args: Vec<str> = ["rev-parse", "--path-format=absolute"]
+    // Not REBASE_HEAD, which Git can leave behind after a rebase.
+    for state in ["MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "rebase-merge", "rebase-apply"] {
+        args.push("--git-path")
+        args.push("$state")
+    }
+    for path in git(folder, "", args)?.lines() { if std.sys.Fs.exists(path) ?? false { return true } }
+    false
+}
+
+/// One notice for all the files that went missing between the same two looks.
+priv fn describe(repo: Repo, agent: Agent, gone: Vec<Edited>) -> Vec<Kept> {
+    let notices: Vec<Kept> = []
+    let done: Vec<str> = []
+    // Its edits aren't tested, so the main folder isn't an agent. Agents working there can still lose them.
+    let in_main = agent.folder == repo.folder
+    for g in gone {
+        if done.contains("${g.snapshot} ${g.gone_at}") { continue }
+        done.push("${g.snapshot} ${g.gone_at}")
+        let same = [e.clone() for e in gone if e.snapshot == g.snapshot && e.gone_at == g.gone_at]
+        let files = [e.file.clone() for e in same]
+        let copy = g.snapshot[0..12]
+        // Literal, because Git would also take a[1].py as a pattern that matches a1.py.
+        let git = "git --literal-pathspecs -C ${shell_quoted(agent.folder)}"
+        let quoted = std.text.join([shell_quoted(f) for f in files], " ")
+        // The first half stops the command if the files have changed since the loss, committed or not.
+        let command = "$git diff --quiet ${g.gone_at[0..12]} -- $quoted && $git restore --source=$copy -- $quoted"
+        // A name the terminal can't show would make this a command for some other file.
+        if printable(command) != command || ![e.file.clone() for e in same if !e.went_back].is_empty() { command = "" }
+        notices.push(Kept { copy: g.snapshot.clone(), notice: Notice {
+            kind: .LostWork, agents: if in_main { [] } else { [agent.name.clone()] }
+            reason: "Unfinished changes to ${names([printable(f) for f in files])} in ${if in_main { "the main folder" } else { agent.name }} are gone. Sonar can't tell who removed them, or whether they meant to."
+            files: [printable(f) for f in files]
+            next: if command.is_empty() { "Git kept a copy in commit $copy." } else { "If nobody meant that, this notice's command brings them back." }
+            command
+        } })
+    }
+    notices
+}
+
+/// Text as one word of a shell command, whatever is in it.
+priv fn shell_quoted(raw: str) -> str { "'${raw.replace("'", "'\\''")}'" }

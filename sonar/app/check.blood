@@ -347,13 +347,25 @@ pub fn watch(folder: str, scratch: str) needs { std.sys.Process, std.sys.Fs, std
     // When to try again if Sonar couldn't check, and how many seconds to wait the time after.
     let retry_at: u64 = 0
     let wait: u64 = 30
+    // What each folder had unfinished on the last look, and what has gone missing from it since.
+    let unfinished: Vec<Unfinished> = []
+    let lost: Vec<Notice> = []
     let memory = Memory {}
     while true {
         let next = try {
             let repo = open_repo(folder, scratch)?
             let agents = find_agents(repo)?
             add_panes(mut agents)
-            notice(mut answer, notice_ports(agents, mut memory))
+            let folders = agents.clone()
+            // main's own edits aren't tested, but agents working in its folder can still lose them. An
+            // empty snapshot means that Git couldn't save it, and that mustn't stop the check.
+            folders.push(Agent { name: "", folder: repo.folder.clone(), snapshot: take_snapshot(repo, repo.folder, "--update") catch { Trouble { .. } => "" } })
+            // If Git can't answer now, what was noticed earlier still stands.
+            lost = notice_losses(repo, mut unfinished, folders) catch { Trouble { .. } => lost.clone() }
+            let noticed = lost.clone()
+            for n in notice_ports(agents, mut memory) { noticed.push(n.clone()) }
+            // Before a check, which shows the last answer's notices while it runs.
+            notice(mut answer, noticed)
             let work = "${repo.main} ${repo.branch} ${repo.here} ${repo.uncommitted} ${repo.test_command} ${repo.seconds} ${std.text.join(["${a.name} ${a.folder} ${a.snapshot} ${a.trouble}" for a in agents], " ")}"
             if work != checked || (worth_retrying(answer) && std.sys.Clock.now() >= retry_at) {
                 if work != checked { wait = 30 }
@@ -372,7 +384,12 @@ pub fn watch(folder: str, scratch: str) needs { std.sys.Process, std.sys.Fs, std
             }
             answer.clone()
         } catch {
-            Trouble { message, evidence } => { checked = ""; cannot_check(message, evidence) }
+            Trouble { message, evidence } => {
+                checked = ""
+                let stuck = cannot_check(message, evidence)
+                stuck.noticed = answer.noticed.clone()
+                stuck
+            }
             std.sys.IoError { kind, path } => fail std.sys.IoError { kind, path }
         }
         if unsaid || next != shown {

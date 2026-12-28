@@ -58,7 +58,7 @@ pub fn no_answer(code: u8, seconds: u64) -> str {
 
 /// Runs git. `index` replaces the list of staged files Git would normally use.
 /// The fixed dates give the same work the same commit ID every time.
-priv fn git_status(folder: str, index: str, args: Vec<str>) -> Finished needs { std.sys.Process } fails { Trouble } {
+pub fn git_status(folder: str, index: str, args: Vec<str>) -> Finished needs { std.sys.Process } fails { Trouble } {
     let all: Vec<str> = ["-u", "GIT_DIR", "-u", "GIT_WORK_TREE", "-u", "GIT_INDEX_FILE",
         "GIT_AUTHOR_DATE=@0 +0000", "GIT_COMMITTER_DATE=@0 +0000", "GIT_OPTIONAL_LOCKS=0"]
     if !index.is_empty() { all.push("GIT_INDEX_FILE=$index") }
@@ -69,7 +69,7 @@ priv fn git_status(folder: str, index: str, args: Vec<str>) -> Finished needs { 
     for a in args { all.push(a.clone()) }
     run("env", move all, folder, false)?
 }
-priv fn git(folder: str, index: str, args: Vec<str>) -> str needs { std.sys.Process } fails { Trouble } {
+pub fn git(folder: str, index: str, args: Vec<str>) -> str needs { std.sys.Process } fails { Trouble } {
     let done = git_status(folder, index, args)?
     if !done.ok { fail Trouble { message: "Git had a problem in ${printable(folder)}. ${reason(done)}" } }
     done.output.trim().clone()
@@ -78,7 +78,7 @@ priv fn git(folder: str, index: str, args: Vec<str>) -> str needs { std.sys.Proc
 /// Git's own explanation. The end of it says the most.
 priv fn reason(done: Finished) -> str { std.text.join(last_lines(done.errors, 3), " ") }
 
-priv fn after(line: str, prefix: str) -> str { line[prefix.len()..line.len()].clone() }
+pub fn after(line: str, prefix: str) -> str { line[prefix.len()..line.len()].clone() }
 
 /// Finds the repository around `folder`.
 pub fn open_repo(folder: str, scratch: str) -> Repo needs { std.sys.Process } fails { Trouble } {
@@ -110,7 +110,8 @@ pub fn open_repo(folder: str, scratch: str) -> Repo needs { std.sys.Process } fa
 }
 
 /// Saves one folder's files, finished or not, as a commit that no branch points to.
-priv fn take_snapshot(repo: Repo, folder: str) -> str needs { std.sys.Process, std.sys.Fs } fails { Trouble } {
+/// `which` is "--all", or "--update" to leave out new files.
+pub fn take_snapshot(repo: Repo, folder: str, which: str) -> str needs { std.sys.Process, std.sys.Fs } fails { Trouble } {
     let index = "${repo.scratch}/agent.index"
     // Starting from a copy of the agent's staged files keeps any it added despite .gitignore.
     let own = git(folder, "", ["rev-parse", "--path-format=absolute", "--git-path", "index"])?
@@ -118,14 +119,14 @@ priv fn take_snapshot(repo: Repo, folder: str) -> str needs { std.sys.Process, s
     if !(std.sys.Fs.exists(own) ?? false) { fail Trouble { message: "Git hasn't finished making it, or its list of files is missing. If that lasts, run git status in it." } }
     // -p keeps its time, which Git needs to notice an edit made in the same second.
     must("cp", ["-p", "$own", "$index"])?
-    git(folder, index, ["add", "--all"])?
+    git(folder, index, ["add", "$which"])?
     let tree = git(folder, index, ["write-tree"])?
     git(folder, "", ["commit-tree", "$tree", "-p", "HEAD", "-m", "sonar snapshot"])?
 }
 
 /// One folder's snapshot, and the names of the files it changes.
 priv fn read_work(repo: Repo, folder: str) -> (str, str) needs { std.sys.Process, std.sys.Fs } fails { Trouble } {
-    let snapshot = take_snapshot(repo, folder)?
+    let snapshot = take_snapshot(repo, folder, "--all")?
     let changed = git(folder, "", ["diff", "--name-only", "${repo.main}...$snapshot"])?
     (snapshot, changed)
 }
