@@ -26,6 +26,7 @@ while read -r what value; do
   case $$what in
     status) printf '\\033]7501;%s\\033\\\\' "$$value" > /dev/tty ;;
     focus) env -u REX_BLOCK rex focus "$$value" > /dev/null 2>&1 ;;
+    hear) printf '%s' "$$value" | rex --autostart=false block call -b plans hear - > /dev/null 2>&1 & ;;
   esac
 done
 """
@@ -35,7 +36,8 @@ done
 priv struct Screen {
     report: Report
     checker: std.sys.IoChild
-    /// A small shell loop that talks to Rex: "status ..." or "focus PANE", one on each line.
+    /// A small shell loop that talks to Rex: "status ...", "focus PANE" or "hear JSON", one on
+    /// each line. A report can be long, so it's sent in the background and never holds up the screen.
     helper: std.sys.IoChild
     unread: std.bytes.Bytes = std.bytes.Bytes.new()
     /// The chosen agent's name. A name, because the order changes with the problems.
@@ -102,6 +104,10 @@ priv fn Screen.catch_up(mut s: Screen) {
     let before = s.report.testing.clone()
     s.report = std.json.decode<Report>(lines[lines.len() - 2]) catch { std.json.Bad { .. } => { return } }
     if s.report.testing != before { s.since.ns = 0 }
+    // Agents can ask the plans block for this answer, instead of running the tests again.
+    if s.report.testing.is_empty() && s.report.scan.step == .Finished {
+        s.helper.write_all(std.bytes.of_str("hear {\"report\":${lines[lines.len() - 2]},\"next\":${std.json.encode(next_for_each(s.report))}}\n")) ?? ()
+    }
     s.tell_rex()
     s.unread.clear()
     s.unread.push_str(lines[lines.len() - 1])
