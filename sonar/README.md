@@ -287,6 +287,27 @@ bash -c 'grep -m1 "\"clash\".*\"checkout\"" <(rex events -s my-session --json)'
 The answer is about the files as they were in the last scan, and `seconds_ago` says when that was. Before
 work is merged, `sonar --json` is still the one to trust.
 
+### Show it in Claude Code
+
+![Claude Code in checkout's folder says that its tests pass. The line under its input box says in red that this work breaks with pricing.](demo/status-line.png)
+
+_This is Claude Code's own screen, but a script answers here instead of the model._
+
+Each agent's pane can show what Sonar last said about its work, so you see at a glance who's in a clash. Put
+this in `~/.claude/settings.json`. If you already have settings there, add only the `statusLine` part:
+
+```json
+{
+  "statusLine": { "type": "command", "command": "python3 ~/.config/rex/plans/status_line.py", "refreshInterval": 5 }
+}
+```
+
+If you copied the plans block earlier, copy it again to get `status_line.py`.
+
+The line asks the block every 5 seconds and runs no tests. It ends with the age of the scan, because the answer
+is about the files as they were then. It stays the same after a new change until Sonar's screen has tested that,
+and for as long as the screen is closed. Outside Rex, or if Rex doesn't answer, the line is empty.
+
 ## What it can miss
 
 - **It's only as good as your tests.** If no test covers the place where two agents' work meets, Sonar says

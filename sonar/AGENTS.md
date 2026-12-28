@@ -268,6 +268,7 @@ each other's plan.
 | [changes.blood](app/changes.blood) | Picks the lines of each agent's work that a clash is about |
 | [screen.blood](app/screen.blood) | Draws the facts |
 | [plans-block/init.lua](plans-block/init.lua) | The plans block. It's separate from the program and runs inside Rex |
+| [plans-block/status_line.py](plans-block/status_line.py) | Claude Code's status line. It asks the plans block |
 | [main.blood](app/main.blood) | Starts one of the three modes |
 | [shell.blood](app/shell.blood) | Runs other programs and cleans their output |
 
