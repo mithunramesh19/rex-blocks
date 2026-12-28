@@ -271,7 +271,7 @@ priv fn clean_copy(repo: Repo, tree: str) -> str needs { std.sys.Process } fails
 
 /// What Go prints for a package or test that passed, and TAP for a test. These come in order, so in
 /// a big repo hundreds can follow the error. Most other tools repeat their errors at the end.
-priv const PASSING: str = "^ok[[:space:]]+[^[:space:]]+[[:space:]]+([0-9.]+s|[(]cached[)])|^[?][[:space:]]+[^[:space:]]+[[:space:]]+.no test files.$$|^ *--- PASS: [^[:space:]]+ [(][0-9.]+s[)]$$|^PASS$$|^ok [0-9]+( |$$)"
+priv const PASSING: str = "^ok[[:space:]]+[^[:space:]]+[[:space:]]+([0-9.]+s|[(]cached[)])|^[?][[:space:]]+[^[:space:]]+[[:space:]]+.no test files.$$|^ *--- PASS: [^[:space:]]+ [(][0-9.]+s[)]$$|^PASS$$|^ok [0-9]+( - |$$)"
 
 /// The end of what the tests printed, without the lines about what passed unless that's all there is.
 priv fn evidence_in(log: str, folder: str) -> Vec<str> needs { std.sys.Process } fails { Trouble } {

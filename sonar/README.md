@@ -57,7 +57,8 @@ say main is broken, and keep saying so until you run `sonar --fresh`.
 git config sonar.test 'docker rm -f shop-test; docker run --rm --name shop-test -p 5433:5432 my-tests'
 ```
 
-For Go, add `-trimpath` to `go test`. Without it, Go can't reuse earlier work when Sonar starts again.
+For Go, add `-trimpath` to `go test`. Without it, Go builds your packages and runs their tests again each time
+Sonar starts.
 
 Then run `sonar` in the repo. When an agent saves a file, it checks again as soon as the current
 check ends.

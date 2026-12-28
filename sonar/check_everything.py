@@ -277,9 +277,9 @@ class Shop(InShop):
     def test_line_endings_follow_each_agents_own_settings(self):
         # Git doesn't rewrite a file when only the settings about it change.
         self.fix_the_clash()
-        self.sh("echo hello > notes && git add notes && git commit -qm notes")
-        self.sh("echo 'notes text eol=crlf' > .gitattributes", "search")
-        self.set_tests("test $(wc -c < notes) = $(test -e .gitattributes && echo 7 || echo 6)")
+        self.sh("mkdir docs && echo hello > docs/notes && git add docs && git commit -qm notes")
+        self.sh("mkdir docs && echo 'notes text eol=crlf' > docs/.gitattributes", "search")
+        self.set_tests("test $(wc -c < docs/notes) = $(test -e docs/.gitattributes && echo 7 || echo 6)")
         self.assertEqual(self.sonar()["verdict"], "Clear")
 
     def test_an_empty_submodule_is_empty_in_every_run(self):
@@ -635,7 +635,7 @@ class Shop(InShop):
                 self.assertEqual(self.sonar(code=1)["problems"][0]["evidence"], said)
 
     def test_the_evidence_keeps_a_line_that_only_looks_like_a_pass(self):
-        said = ["=== RUN   TestStuck", "ok but the total was 3", "PASS 10 FAIL 1", "FAILED t.py::t - expected PASSED", "Error: waiting... ok", "not ok 2 - till"]
+        said = ["=== RUN   TestStuck", "ok but the total was 3", "PASS 10 FAIL 1", "ok 3 of 4, 1 failed", "FAILED t.py::t - expected PASSED", "Error: waiting... ok", "not ok 2 - till"]
         pathlib.Path(self.root, "output").write_text("\n".join(said) + "\n")
         self.set_tests(f"cat {self.root}/output; false")
         self.assertEqual(self.sonar(code=1)["problems"][0]["evidence"], said)
