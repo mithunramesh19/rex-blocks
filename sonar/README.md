@@ -40,6 +40,8 @@ You should see `checkout` and `pricing` clash. Choose one with ↑ and ↓. Ente
 changes side by side, what the tests said, and how Sonar found who breaks it. In Rex, `o` opens the pane
 where that agent is working.
 
+![Both changes side by side: checkout imports total, and pricing has renamed it. Below, the tests' ImportError and the groups Sonar tested.](demo/look-closer.png)
+
 ## Use it on your own repo
 
 Give each agent its own [Git worktree](https://git-scm.com/docs/git-worktree), then tell Sonar how to
