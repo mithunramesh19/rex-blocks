@@ -381,8 +381,9 @@ Or let Docker do all of it on a clean Ubuntu, as an ordinary user and with the r
 docker build -t sonar-check . && docker run --rm sonar-check
 ```
 
-We've only run this on Linux with an x86-64 processor. Rex and Blood also offer Linux builds for ARM,
-which Docker uses on Apple silicon Macs, but nobody has tried them here.
+All of this passes on Linux with an x86-64 processor. On a Mac it doesn't yet: see
+[what's known](../README.md#on-a-mac). Rex and Blood also offer Linux builds for ARM, which Docker uses on
+Apple silicon Macs, but nobody has tried them here.
 
 Then use the verify-sonar skill, which opens Sonar in a real Rex pane.
 
