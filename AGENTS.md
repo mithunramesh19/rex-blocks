@@ -15,7 +15,7 @@ they're already there. Then use them at these points:
 | Writing a prompt for another agent | `prompt-master` |
 | Designing a web page | `hallmark` |
 | Writing or changing code | `ponytail` and `test-driven-development` |
-| Fixing a bug | `systematic-debugging`. After three failed fixes, stop and rethink. |
+| Fixing a bug | `systematic-debugging`. After two failed fixes, stop and tell mit what you know. |
 | Setting up or changing anything that runs in Docker | the `docker-` skills |
 | Before saying that something works | `verification-before-completion` |
 | Describing a pull request | `writing-pr-descriptions`, and the body outline and reviewer check in `create-pr`. Add a small diagram in the style of `show-me`. |
@@ -50,3 +50,14 @@ blood build sonar.main -o ./sonar && python3 check_everything.py
 ```
 
 `sonar/batatui` is someone else's code, pinned to one commit. Don't edit it.
+
+## How we work
+
+- If a change involves a design choice, send mit a brief of 15 lines or less and wait for "go": Goal /
+  Done when / Not doing / Decision for mit.
+- Build only the agreed slice. List extra ideas; don't build them.
+- If mit raises a new idea mid-slice, add one line under Parked in [VISION.md](VISION.md) and carry on.
+  If it means the current slice is wrong, stop and ask mit.
+- If mit changes the goal, update the brief before the code.
+- After two failed fixes, stop and tell mit what you know.
+- Finish with: what changed, the check and its output, what to read first.
