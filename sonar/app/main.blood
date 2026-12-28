@@ -43,6 +43,8 @@ priv struct Screen {
     /// Whether a person chose it. Until then, the worst problem stays open. If the agent they chose
     /// goes away, nothing is selected, so Enter can't open a pane they didn't pick.
     chosen: bool = false
+    /// Whether the clash of the chosen agent fills the screen.
+    closer: bool = false
     tick: u64 = 0
     /// When the current test run started, or 0 until it's first drawn.
     since: std.time.Timestamp = std.time.Timestamp { ns: 0 }
@@ -68,6 +70,13 @@ priv fn Screen.move_by(mut s: Screen, steps: u64) {
     for i in 0..order.len() { if order[i] == s.selected { next = (i + steps) % order.len() } }
     s.selected = order[next].clone()
     s.chosen = true
+}
+
+/// Shows the chosen agent's Rex pane, if it has one.
+priv fn Screen.open_pane(mut s: Screen) {
+    for a in s.report.agents {
+        if a.name == s.selected && !a.pane.is_empty() { s.helper.write_all(std.bytes.of_str("focus ${a.pane}\n")) ?? () }
+    }
 }
 
 /// Takes in whatever the checker has printed, and shows the newest complete line.
@@ -99,6 +108,10 @@ priv fn Screen.catch_up(mut s: Screen) {
 impl batatui.Application for Screen {
     fn view(mut s: Self, mut frame: batatui.Frame, now: std.time.Timestamp) {
         if s.since.ns == 0 { s.since = now }
+        // The clash may have been fixed while it was open.
+        let clash = clash_of(s.report, s.selected)
+        if s.closer && clash is .Some(p) { draw_closer(s.report, p, s.selected, mut frame.buffer); return }
+        s.closer = false
         draw(s.report, s.selected, s.tick, ((now.ns - s.since.ns) / 1000000000).to_u64(), mut frame.buffer)
     }
     fn on_event(mut s: Self, event: batatui.Event, area: batatui.Rect) -> batatui.Action {
@@ -111,11 +124,10 @@ impl batatui.Application for Screen {
             .Key("q") => { return .Quit }
             .Key("j" | "\x1b[B") if count > 0 => s.move_by(1)
             .Key("k" | "\x1b[A") if count > 0 => s.move_by(count - 1)
-            .Key("\r" | "\n") if count > 0 => {
-                for a in s.report.agents {
-                    if a.name == s.selected && !a.pane.is_empty() { s.helper.write_all(std.bytes.of_str("focus ${a.pane}\n")) ?? () }
-                }
-            }
+            .Key("\r" | "\n") if s.closer => { s.closer = false }
+            .Key("\x1b") => { s.closer = false }
+            .Key("\r" | "\n") if clash_of(s.report, s.selected) is .Some(_) => { s.closer = true }
+            .Key("\r" | "\n" | "o") if count > 0 => s.open_pane()
             _ => {}
         }
         .Redraw

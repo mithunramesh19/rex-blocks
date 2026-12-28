@@ -275,3 +275,48 @@ test "in a small pane, the agents in a clash matter more than how Sonar found th
     conclude(mut report)
     assert shown(report, "a1", 80, 24).contains("needs you")
 }
+
+/// Two agents in a clash, with what each one changed.
+priv fn fight() -> Report {
+    let report = hunt()
+    report.testing = []
+    report.scan.step = .Finished
+    report.problems = [Problem { kind: .Clash, agents: ["a1", "a2"], reason: "They break together.", evidence: ["cannot import name 'total'"], tried: ["breaks xx.."], changes: [
+        Change { agent: "a1", file: "checkout.py", lines: ["+from prices import total"] }
+        Change { agent: "a2", file: "prices.py", lines: ["-def total(items):", "+def total_price(items):"] }
+    ] }]
+    report.fit = ["a3", "a4"]
+    conclude(mut report)
+    report
+}
+priv fn close_up(report: Report, selected: str, wide: u64, high: u64) -> str {
+    let .Some(p) = clash_of(report, selected) else { return "nothing to look at" }
+    let b = batatui.Buffer.new(batatui.rect(0, 0, wide, high))
+    draw_closer(report, p, selected, mut b)
+    b.plain()
+}
+test "looking closer shows both changes side by side, and what the tests said" {
+    let screen = close_up(fight(), "a1", 120, 34)
+    for words in ["✕ a1, a2", "› a1", "checkout.py", "+from prices import total", "prices.py", "-def total(items):", "THE TESTS SAY", "cannot import name 'total'", "● ● · ·  ✕ breaks", "Enter back"] {
+        assert screen.contains(words)
+    }
+    let side_by_side = [l.clone() for l in screen.lines() if l.contains("checkout.py") && l.contains("prices.py")]
+    assert side_by_side.len() == 1
+}
+test "in a narrow pane the changes are below each other, with the chosen agent first" {
+    let screen = close_up(fight(), "a2", 60, 30)
+    let first = [l.clone() for l in screen.lines() if l.contains(".py")][0]
+    assert first.contains("prices.py") && screen.contains("checkout.py")
+    for wide in 1..100u64 { for high in [1u64, 3, 8, 24] { assert close_up(fight(), "a1", wide, high).lines().len() == high } }
+}
+test "only an agent in a clash can be looked at more closely" {
+    assert close_up(fight(), "a3", 120, 34) == "nothing to look at"
+    assert shown(fight(), "a1", 120, 34).contains("Enter look closer")
+    assert shown(fight(), "a3", 120, 34).contains("Enter open its pane")
+}
+test "in a small pane, the test output is still there" {
+    let report = fight()
+    for i in 0..2 { report.problems[0].changes[i].lines = ["+line $n" for n in 0..14] }
+    report.problems[0].evidence = ["output $n" for n in 0..6]
+    assert close_up(report, "a1", 80, 24).contains("output 5")
+}

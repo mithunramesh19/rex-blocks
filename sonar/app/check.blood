@@ -172,10 +172,24 @@ priv fn find_problems(repo: Repo, mut report: Report, last: Option<Report>)
         }
         let reason = if proof.conflict_files.is_empty() { "Each passes alone, but they ${how_they_break(clash.len())}, twice in a row." }
             else { "Git can't combine them because of ${names(proof.conflict_files)}." }
-        report.problems.push(Problem { kind: .Clash, agents: clash.clone(), reason, conflict_files: proof.conflict_files.clone(), evidence: proof.evidence.clone(), tried: report.scan.tried.clone() })
+        let changes = changes_in(repo, report.agents, clash, proof)?
+        report.problems.push(Problem { kind: .Clash, agents: clash.clone(), reason, changes, conflict_files: proof.conflict_files.clone(), evidence: proof.evidence.clone(), tried: report.scan.tried.clone() })
         ready = [a.clone() for a in ready if !clash.contains(a)]
     }
     report.fit = ready
+}
+
+/// The part of each agent's work that a clash is about. See `Problem.changes`.
+priv fn changes_in(repo: Repo, agents: Vec<Agent>, clash: Vec<str>, proof: Outcome) -> Vec<Change> needs { std.sys.Process } fails { Trouble } {
+    let work = [(a.name.clone(), work_in(repo, a.snapshot, proof.conflict_files)?) for a in agents if clash.contains(a.name)]
+    let result: Vec<Change> = []
+    for i in 0..work.len() {
+        let others = std.text.join([work[j].1.clone() for j in 0..work.len() if j != i], "\n")
+        // Git's conflicts have no test output, but the others changed the same lines.
+        let about = if proof.conflict_files.is_empty() { std.text.join(proof.evidence, "\n") } else { others.clone() }
+        if part_about(work[i].0, work[i].1, others, about) is .Some(change) { result.push(change) }
+    }
+    result
 }
 
 priv fn note_flaky(mut report: Report, group: Vec<str>, seen: Outcome) {

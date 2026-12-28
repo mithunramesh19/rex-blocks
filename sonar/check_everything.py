@@ -41,6 +41,9 @@ class RealRex:
     def press_enter(self):
         self.rex("send-key", "-b", self.first, "enter")
 
+    def press(self, key):
+        self.rex("send-key", "-b", self.first, key.decode())
+
     def close_sonar(self):
         self.rex("block", "close", self.first)
 
@@ -168,6 +171,10 @@ class Shop(InShop):
         self.assertIn("what checkout changed", report["next"])
         self.assertEqual({a["alone"] for a in report["agents"]}, {"Passes"})
         self.assertIn("cannot import name 'total'", "\n".join(clash["evidence"]))
+        checkout, pricing = clash["changes"]
+        self.assertEqual((checkout["agent"], checkout["file"], pricing["agent"], pricing["file"]), ("checkout", "checkout.py", "pricing", "prices.py"))
+        self.assertIn("+    from prices import total", checkout["lines"])
+        self.assertTrue([l for l in pricing["lines"] if l.startswith("-def total(")])
 
     def test_leaves_the_agents_work_alone(self):
         self.sh("git add prices.py", "pricing")  # a staged change has to survive too
@@ -725,7 +732,10 @@ class Shop(InShop):
             self.wait_until(lambda: said() and said()[0]["state"] == "blocked", "Sonar never told Rex about the clash")
             self.assertEqual((said()[0]["app"], said()[0]["msg"]), ("sonar", "checkout and pricing break together. search passes."))
         rex.press_enter()
-        self.wait_until(lambda: rex.focused() == pane, "Enter didn't open the pane")
+        self.wait_until(lambda: "THE TESTS SAY" in rex.screen(), "Enter didn't open the clash")
+        self.assertEqual(rex.focused(), first)
+        rex.press(b"o")
+        self.wait_until(lambda: rex.focused() == pane, "o didn't open the pane")
         if isinstance(rex, RealRex):
             self.fix_the_clash()
             self.wait_until(lambda: said()[0]["state"] == "idle", "Sonar kept calling after the fix")

@@ -179,6 +179,15 @@ pub fn combine(repo: Repo, snapshots: Vec<str>) -> Combined needs { std.sys.Proc
     .Tree(git(repo.folder, "", ["rev-parse", "$commit^{tree}"])?)
 }
 
+/// What an agent changed in these files, or in all of them if there are none, as Git prints it.
+pub fn work_in(repo: Repo, snapshot: str, files: Vec<str>) -> str needs { std.sys.Process } fails { Trouble } {
+    // Three dots: since the agent started, so what others added to main meanwhile isn't in it.
+    let args: Vec<str> = ["diff", "--no-color", "--no-ext-diff", "--no-textconv", "--no-renames", "--src-prefix=a/", "--dst-prefix=b/", "${repo.main}...$snapshot", "--"]
+    // The names are read as they are, even if one has a * in it.
+    for file in files { args.push(":(top,literal)$file") }
+    git(repo.folder, "", args)?
+}
+
 priv fn saved_result(repo: Repo, tree: str) -> str { "${repo.git_folder}/sonar/$tree.json" }
 
 /// The earlier result for exactly these files and this test command, if there is one.
