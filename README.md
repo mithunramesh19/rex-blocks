@@ -5,13 +5,22 @@
   </picture>
 </h1>
 
+<p align="center">
+  Sonar is a radar for coding agents, in your terminal. It tests their unfinished work together,
+  and shows you who collides before you merge. Built with <a href="https://github.com/orhun/batatui">Batatui</a>, for <a href="#made-for-rex">Rex</a>.
+</p>
+
 <p align="center"><b>Catch the bug that only exists when two agents' changes meet.</b></p>
 
-You have five coding agents on one repo. Each says it's done, and each one's tests pass. Then you merge
-them, and the build breaks.
+<p align="center">
+  <img src="sonar/demo/radar.png" width="560" alt="Sonar's radar, with main in the middle and three agents around it. A red line labeled break together joins checkout and pricing. search is green.">
+</p>
 
-Sonar finds that out while they're still working. It combines everyone's unfinished changes in a
-temporary folder, runs your tests there, and shows you who breaks whom.
+<p align="center"><i>Sonar's own screen in a small made-up shop, cropped to the radar. <code>checkout</code> and <code>pricing</code> each pass their tests, but break together.</i></p>
+
+You have five coding agents on one repo. Each says it's done, and each one's tests pass. Then you merge
+them, and the build breaks. Sonar finds that out while they're still working: it combines everyone's
+changes in a temporary folder and runs your tests there.
 
 ![Five agents work in a Rex window around Sonar's screen. Each says its tests pass. Sonar finds that their work breaks together and marks who is involved. Those agents read each other's changes and fix their own side, until all five fit.](sonar/demo/agents-at-work.gif)
 
