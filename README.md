@@ -71,8 +71,8 @@ Clang 18 and Python 3, or later versions. On a Mac [it's still early](#on-a-mac)
 
 ```sh
 # Blood, the language Sonar is written in
-curl -fsSLO https://raw.githubusercontent.com/anomalyco/blood/v0.0.25/tools/install/install.sh
-sh install.sh --version 0.0.25
+curl -fsSLO https://raw.githubusercontent.com/anomalyco/blood/v0.0.26/tools/install/install.sh
+sh install.sh --version 0.0.26
 export PATH="$HOME/.blood/bin:$PATH"
 
 # Sonar

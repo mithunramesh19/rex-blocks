@@ -369,7 +369,7 @@ only clash with others who have a problem to fix first, wait.py says that you ca
 After a change, run these from this folder:
 
 ```sh
-blood check
+blood check sonar             # plain `blood check` fails: batatui is a dependency with its own program
 blood test sonar              # includes every way four agents' work can break together
 blood build sonar.main -o ./sonar
 python3 check_everything.py   # real Git repositories, a fake Rex, and the real one if you have it
