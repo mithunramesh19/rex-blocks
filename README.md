@@ -95,7 +95,8 @@ why:
 ### On a Mac
 
 Sonar has been built and run on one Mac so far. It showed a clash in a Rex pane there, but we
-haven't finished testing, so expect rough edges:
+haven't finished testing. That was with Blood 0.0.25, and nobody has tried 0.0.26 on a Mac yet. So
+expect rough edges:
 
 - The tests for the [plans block](sonar/README.md#stop-clashes-before-they-start) fail there. That's probably
   because it needs the Rex 1.1 preview, and that Mac had Rex 1.0.1.
