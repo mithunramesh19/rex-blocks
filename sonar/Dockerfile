@@ -20,8 +20,8 @@ RUN curl -fsSLO https://pkgs.superlogical.com/rex/install.sh \
 # such as failing to delete a folder that tests made read-only.
 USER ubuntu
 WORKDIR /home/ubuntu
-RUN curl -fsSLO https://raw.githubusercontent.com/anomalyco/blood/v0.0.26/tools/install/install.sh \
-    && sh install.sh --version 0.0.26
+RUN curl -fsSLO https://raw.githubusercontent.com/anomalyco/blood/v0.0.27/tools/install/install.sh \
+    && sh install.sh --version 0.0.27
 ENV PATH="/home/ubuntu/.blood/bin:$PATH"
 
 COPY --chown=ubuntu:ubuntu . sonar/

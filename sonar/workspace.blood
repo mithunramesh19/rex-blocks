@@ -1,1 +1,1 @@
-Workspace { members: ["app", "batatui"], toolchain: "0.0.26" }
+Workspace { members: ["app", "batatui"], toolchain: "0.0.27" }

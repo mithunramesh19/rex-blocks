@@ -71,8 +71,8 @@ Clang 18 and Python 3, or later versions. On a Mac [it's still early](#on-a-mac)
 
 ```sh
 # Blood, the language Sonar is written in
-curl -fsSLO https://raw.githubusercontent.com/anomalyco/blood/v0.0.26/tools/install/install.sh
-sh install.sh --version 0.0.26
+curl -fsSLO https://raw.githubusercontent.com/anomalyco/blood/v0.0.27/tools/install/install.sh
+sh install.sh --version 0.0.27
 export PATH="$HOME/.blood/bin:$PATH"
 
 # Sonar
@@ -95,7 +95,7 @@ why:
 ### On a Mac
 
 Sonar has been built and run on one Mac so far. It showed a clash in a Rex pane there, but we
-haven't finished testing. That was with Blood 0.0.25, and nobody has tried 0.0.26 on a Mac yet. So
+haven't finished testing. That was with Blood 0.0.25, and nobody has tried 0.0.27 on a Mac yet. So
 expect rough edges:
 
 - The tests for the [plans block](sonar/README.md#stop-clashes-before-they-start) fail there. That's probably
