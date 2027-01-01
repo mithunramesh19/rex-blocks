@@ -27,10 +27,10 @@ jobs:
           submodules: true
       - name: Install Blood
         run: |
-          curl -fsSLO --retry 5 --retry-all-errors https://raw.githubusercontent.com/anomalyco/blood/v0.0.25/tools/install/install.sh
-          sh install.sh --version 0.0.25
+          curl -fsSLO --retry 5 --retry-all-errors https://raw.githubusercontent.com/anomalyco/blood/v0.0.30/tools/install/install.sh
+          sh install.sh --version 0.0.30
           echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
-      - run: blood check
+      - run: blood check sonar
       - run: blood test sonar
       - run: blood build sonar.main -o ./sonar
       # The fake Rex runs here. The two tests that need the real one are skipped.
