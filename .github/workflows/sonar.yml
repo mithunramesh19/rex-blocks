@@ -27,8 +27,8 @@ jobs:
           submodules: true
       - name: Install Blood
         run: |
-          curl -fsSLO --retry 5 --retry-all-errors https://raw.githubusercontent.com/anomalyco/blood/v0.0.27/tools/install/install.sh
-          sh install.sh --version 0.0.27
+          curl -fsSLO --retry 5 --retry-all-errors https://raw.githubusercontent.com/anomalyco/blood/v0.0.30/tools/install/install.sh
+          sh install.sh --version 0.0.30
           echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
       - run: blood check sonar
       - run: blood test sonar

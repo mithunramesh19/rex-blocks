@@ -71,8 +71,8 @@ Clang 18 and Python 3, or later versions. On a Mac [it's still early](#on-a-mac)
 
 ```sh
 # Blood, the language Sonar is written in
-curl -fsSLO https://raw.githubusercontent.com/anomalyco/blood/v0.0.27/tools/install/install.sh
-sh install.sh --version 0.0.27
+curl -fsSLO https://raw.githubusercontent.com/anomalyco/blood/v0.0.30/tools/install/install.sh
+sh install.sh --version 0.0.30
 export PATH="$HOME/.blood/bin:$PATH"
 
 # Sonar
@@ -95,7 +95,7 @@ why:
 ### On a Mac
 
 Sonar has been built and run on one Mac so far. It showed a clash in a Rex pane there, but we
-haven't finished testing. That was with Blood 0.0.25, and nobody has tried 0.0.27 on a Mac yet. So
+haven't finished testing. That was with Blood 0.0.25, and nobody has tried 0.0.30 on a Mac yet. So
 expect rough edges:
 
 - The tests for the [plans block](sonar/README.md#stop-clashes-before-they-start) fail there. That's probably
@@ -105,7 +105,7 @@ expect rough edges:
 - More than half of the tests that run Sonar from start to finish haven't been tried there yet.
 
 You need macOS 15 or later, Apple silicon and Xcode's Command Line Tools (`xcode-select --install`), which
-include Git, Clang and Python 3.
+include Git, Clang and Python 3. Clang has to be version 17 or later: `clang --version` shows yours.
 
 If the build fails while linking, try it with the Command Line Tools instead of Xcode. That helped when
 Xcode 16.3 was selected and the Mac also had the newer 27.3 SDK:
